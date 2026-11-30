@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFileTree, browseFiles, changeFilePriorities, folderRenamePaths, isEntryName } from '../src/app/file-tree.js';
+import { buildFileTree, browseFiles, changeFilePriorities, displayFilePriority, folderRenamePaths, isEntryName, planFileRename, reconcileFilePriorities } from '../src/app/file-tree.js';
 
 const files = [
   { path: 'Files/Season 1/Clip 01.mkv', index: 2, priority: 4 },
@@ -42,9 +42,35 @@ test('priority vectors use native indexes and preserve every other file', () => 
   assert.throws(() => changeFilePriorities([{ index: 1 }, { index: 1 }], new Set([0]), 0), /incomplete file indexes/);
 });
 
+test('file edits use live native priorities and stop when file paths or indexes are stale', () => {
+  const fresh = { files: [files[1], files[2], files[0], files[3]], file_priorities: [6, 2, 5, 4] };
+  const current = reconcileFilePriorities(files, fresh);
+  assert.deepEqual(changeFilePriorities(current, new Set([0]), 0).priorities, [6, 2, 0, 4]);
+  assert.deepEqual(current.map(file => displayFilePriority(file.priority)), [7, 7, 1, 4]);
+  assert.equal(current[3], files[3]);
+  assert.throws(() => reconcileFilePriorities(files, {
+    ...fresh, files: [{ ...files[1], path: 'Changed/Clip 02.mkv' }, ...fresh.files.slice(1)],
+  }), { code: 'FILE_LIST_CHANGED' });
+  assert.throws(() => reconcileFilePriorities(files, {
+    ...fresh, files: [files[2], ...fresh.files.slice(1)],
+  }), { code: 'FILE_LIST_CHANGED' });
+});
+
 test('rename paths use the directory boundary required by Deluge', () => {
   assert.deepEqual(folderRenamePaths('Pack/Bonus', 'Extras'), ['Pack/Bonus/', 'Pack/Extras/']);
   assert.deepEqual(folderRenamePaths('Files/', 'Data'), ['Files/', 'Data/']);
-  for (const name of ['.', '..', 'a/b', 'a\\b', 'a\0b', '']) assert.equal(isEntryName(name), false);
+  for (const name of ['.', '..', 'a/b', 'a\\b', 'a\0b', 'a\tb', 'a\u007fb', '']) assert.equal(isEntryName(name), false);
   assert.equal(isEntryName('My videos 🎬'), true);
+});
+
+test('renaming checks the existing namespace and still allows a case-only change', () => {
+  const [folder, , rootFile] = buildFileTree(files).children;
+  assert.throws(() => planFileRename(folder, 'other', files), /already uses that name/);
+  assert.throws(() => planFileRename(folder, 'README.txt', files), /already uses that name/);
+  assert.throws(() => planFileRename(rootFile, 'OTHER', files), /already uses that name/);
+  assert.deepEqual(planFileRename(folder, 'files', files), {
+    method: 'core.rename_folder',
+    args: ['Files/', 'files/'],
+    expectedPaths: new Map([[2, 'files/Season 1/Clip 01.mkv'], [1, 'files/readme.txt']]),
+  });
 });

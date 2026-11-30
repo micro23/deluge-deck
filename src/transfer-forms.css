@@ -79,6 +79,58 @@
   font-size: 12px;
 }
 .transfer-review .payload-page .review-bulk-actions { flex-direction: row; }
+.transfer-review .payload-file-list :is(.payload-file-row, .payload-folder-row) {
+  padding-inline-start: calc(8px + var(--payload-depth, 0) * 8px);
+}
+.transfer-review .payload-folder-row {
+  display: flex;
+  align-items: stretch;
+  min-height: 36px;
+  margin-bottom: 3px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--surface-2);
+}
+.transfer-review .payload-folder-check {
+  display: grid;
+  place-items: center start;
+  flex: 0 0 24px;
+  cursor: pointer;
+}
+.transfer-review .payload-folder-check input { margin: 0; }
+.transfer-review .payload-folder-check input:indeterminate {
+  border-color: var(--cyan);
+  background: var(--cyan-soft);
+}
+.transfer-review .payload-folder-check input:indeterminate::after {
+  content: '';
+  position: absolute;
+  inset: 5px 3px auto;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--cyan);
+}
+.transfer-review .payload-folder-toggle {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  font: 600 12px system-ui, sans-serif;
+}
+.transfer-review .payload-folder-toggle:hover:not(:disabled) { color: var(--cyan); }
+.transfer-review .payload-folder-toggle:disabled { cursor: default; }
+.transfer-review .payload-folder-toggle svg { flex: none; color: var(--cyan); }
+.transfer-review .payload-folder-toggle[aria-expanded="true"] svg:first-child { transform: rotate(90deg); }
+.transfer-review .payload-folder-toggle:disabled svg:first-child { visibility: hidden; }
+.transfer-review .payload-folder-toggle span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transfer-review .payload-folder-toggle small { color: var(--muted); font: 11px 'DM Mono', monospace; }
 .transfer-review .review-bulk-actions button:disabled { opacity: .5; }
 .transfer-review .link-panel { min-height: 0; grid-template-columns: 22px minmax(0, 1fr); }
 .transfer-review .paste-transfer-link { grid-column: 2; justify-self: start; min-height: 36px; margin-block: 5px; font-size: 12px; }
@@ -183,7 +235,12 @@
   .transfer-review .torrent-review-name small { font-size: 10px; }
   .transfer-review .torrent-review-card .add-file-priority { grid-column: 3; min-height: 42px; width: 70px; font-size: 12px; }
   .transfer-review .torrent-review-card .remove-review-torrent { grid-column: 4; width: 42px; min-height: 42px; }
-  .transfer-review .payload-file-list .payload-file-row { min-height: 44px; }
+  .transfer-review .payload-file-list :is(.payload-file-row, .payload-folder-row) {
+    min-height: 44px;
+    padding-inline-start: calc(8px + var(--payload-depth, 0) * 6px);
+  }
+  .transfer-review .payload-folder-check { flex-basis: 36px; }
+  .transfer-review .payload-folder-toggle { font-size: 13px; }
   .transfer-review .payload-file-list .payload-file-row span { font-size: 13px; }
   .transfer-review .payload-file-list .payload-file-row small { font-size: 11px; }
   .transfer-review .payload-state { min-height: 75px; }

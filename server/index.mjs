@@ -15,7 +15,7 @@ const MAX_BODY = 64 * 1024 * 1024;
 const ALLOWED_METHODS = new Set([
   'delugedeck.get_speed_history',
   'auth.login', 'auth.check_session', 'auth.delete_session', 'web.connected', 'web.connect', 'web.disconnect',
-  'web.update_ui', 'web.get_torrent_status', 'web.get_torrent_files', 'web.get_torrent_info',
+  'web.update_ui', 'web.get_torrent_status', 'web.get_torrent_files', 'web.get_torrent_info', 'core.get_torrent_status',
   'web.add_torrents', 'web.download_torrent_from_url', 'core.add_torrent_magnet', 'core.add_torrent_url',
   'core.pause_torrents', 'core.resume_torrents', 'core.remove_torrents', 'core.force_recheck',
   'core.force_reannounce', 'core.queue_top', 'core.queue_up', 'core.queue_down', 'core.queue_bottom',
@@ -251,6 +251,10 @@ function demoRpc(method, params) {
     return { payload_download_rate: stats.download_rate, payload_upload_rate: stats.upload_rate };
   }
   if (method === 'core.force_reannounce') { ids.forEach((id) => { if (demoTorrents.has(id)) demoTorrents.get(id).tracker_status = 'Announcing'; }); return true; }
+  if (method === 'core.get_torrent_status') {
+    const files = demoFiles(params[0]);
+    return { files, file_priorities: files.map(file => file.priority) };
+  }
   if (method === 'web.get_torrent_status') {
     const torrent = demoTorrents.get(params[0]);
     if (!torrent) return {};
@@ -274,6 +278,7 @@ function demoRpc(method, params) {
       if ('auto_managed' in options) torrent.is_auto_managed = Boolean(options.auto_managed);
       if ('sequential_download' in options) torrent.sequential_download = Boolean(options.sequential_download);
       if ('prioritize_first_last_pieces' in options) torrent.prioritize_first_last = Boolean(options.prioritize_first_last_pieces);
+      if (Array.isArray(options.file_priorities)) demoFilePriorities.set(id, [...options.file_priorities]);
     }
     return true;
   }

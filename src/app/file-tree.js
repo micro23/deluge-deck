@@ -1,4 +1,10 @@
 const wanted = file => Number(file.priority ?? 4) !== 0;
+const nativeIndex = (file, position) => file.index == null || file.index === '' ? position : Number(file.index);
+const delugePriorityLevels = [0, 1, 1, 1, 4, 7, 7, 7];
+
+export function displayFilePriority(priority) {
+  return delugePriorityLevels[Number(priority ?? 4)] ?? 4;
+}
 
 export function buildFileTree(files) {
   const root = { children: [] };
@@ -57,7 +63,7 @@ export function changeFilePriorities(files, indexes, priority) {
     indexes.has(position) ? { ...file, priority: Number(priority) } : file);
   const priorities = new Array(next.length);
   next.forEach((file, position) => {
-    const index = file.index == null || file.index === '' ? position : Number(file.index);
+    const index = nativeIndex(file, position);
     if (!Number.isInteger(index) || index < 0 || index >= priorities.length || priorities[index] !== undefined)
       throw new Error('Deluge returned incomplete file indexes. Refresh the file list before changing priorities.');
     priorities[index] = Number(file.priority ?? 4);
@@ -65,8 +71,28 @@ export function changeFilePriorities(files, indexes, priority) {
   return { next, priorities };
 }
 
+export function reconcileFilePriorities(files, snapshot) {
+  const current = snapshot?.files;
+  const priorities = snapshot?.file_priorities;
+  const changed = () => Object.assign(new Error('Deluge’s file list changed. Refresh the files before editing again.'), { code: 'FILE_LIST_CHANGED' });
+  if (!Array.isArray(current) || !Array.isArray(priorities) || current.length !== files.length || priorities.length !== files.length)
+    throw changed();
+
+  const paths = new Map(current.map((file, position) => [nativeIndex(file, position), file.path]));
+  const indexes = new Set();
+  return files.map((file, position) => {
+    const index = nativeIndex(file, position);
+    const priority = priorities[index];
+    if (!Number.isInteger(index) || index < 0 || index >= priorities.length || indexes.has(index) ||
+        paths.get(index) !== file.path || !Number.isInteger(priority) || priority < 0 || priority > 7)
+      throw changed();
+    indexes.add(index);
+    return file.priority === priority ? file : { ...file, priority };
+  });
+}
+
 export function isEntryName(name) {
-  return Boolean(name && !/^\.+$/.test(name) && !/[\/\\\0]/.test(name));
+  return Boolean(name && !/^\.+$/.test(name) && !/[\/\\\u0000-\u001f\u007f]/.test(name));
 }
 
 export function folderRenamePaths(folder, name) {
@@ -75,4 +101,35 @@ export function folderRenamePaths(folder, name) {
   // Deluge matches a raw prefix, so the slash protects folders like Bonus2
   // when renaming Bonus and also keeps the rest of the path separated.
   return [`${current}/`, `${parent}${name}/`];
+}
+
+export function planFileRename(entry, name, files) {
+  const expectedPaths = new Map();
+  let destination;
+  let method;
+  let args;
+  if (entry.type === 'folder') {
+    const [source, target] = folderRenamePaths(entry.folder, name);
+    destination = target.slice(0, -1);
+    for (const position of entry.indexes) {
+      const file = files[position];
+      expectedPaths.set(nativeIndex(file, position), target + file.path.slice(source.length));
+    }
+    method = 'core.rename_folder';
+    args = [source, target];
+  } else {
+    const index = nativeIndex(entry.file, entry.index);
+    const { path } = entry.file;
+    destination = path.slice(0, path.lastIndexOf('/') + 1) + name;
+    expectedPaths.set(index, destination);
+    method = 'core.rename_files';
+    args = [[[index, destination]]];
+  }
+  const key = destination.toLowerCase();
+  if (files.some((file, position) => {
+    if (expectedPaths.has(nativeIndex(file, position))) return false;
+    const path = file.path.toLowerCase();
+    return path === key || path.startsWith(`${key}/`);
+  })) throw new Error('A file or folder in this torrent already uses that name.');
+  return { method, args, expectedPaths };
 }

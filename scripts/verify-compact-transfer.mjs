@@ -73,12 +73,25 @@ try {
       if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({
         path: path.join(process.env.DECK_FILE_SCREENSHOTS, `add-contents-${width}.jpg`), quality: 90,
       });
-      await payload.getByRole('checkbox', { name: 'Download Season1/Scene-079.mkv', exact: true }).scrollIntoViewIfNeeded();
+      await payload.getByRole('checkbox', { name: 'Download Season1/Scene-078.mkv', exact: true }).scrollIntoViewIfNeeded();
+      assert.equal(await payload.getByRole('checkbox', { name: 'Download Season1/Scene-079.mkv', exact: true }).count(), 0);
       assert.ok(await dialog.locator('.add-form-body').evaluate(element => element.scrollTop > 0));
       assert.equal(await payload.locator('.payload-file-list').evaluate(element => element.scrollTop), 0);
       await assertVisibleButton(confirm, height);
+      const season = payload.getByRole('checkbox', { name: 'Download folder Season1', exact: true });
+      await season.uncheck();
+      await payload.getByRole('button', { name: 'Collapse Season1', exact: true }).tap();
+      assert.equal(await payload.getByRole('checkbox', { name: 'Download Season1/Scene-000.mkv' }).count(), 0);
       await search.fill('069');
-      await payload.getByRole('checkbox', { name: 'Download Season1/Scene-069.mkv', exact: true }).waitFor();
+      const scene = payload.getByRole('checkbox', { name: 'Download Season1/Scene-069.mkv', exact: true });
+      assert.equal(await scene.isChecked(), false);
+      await payload.getByRole('checkbox', { name: 'Download matches in Season1', exact: true }).check();
+      assert.ok(await scene.isChecked());
+      await search.clear();
+      assert.ok(await season.evaluate(box => box.indeterminate));
+      await payload.getByRole('button', { name: 'Expand Season1', exact: true }).tap();
+      assert.equal(await payload.getByRole('checkbox', { name: 'Download Season1/Scene-000.mkv', exact: true }).isChecked(), false);
+      await search.fill('069');
       await dialog.getByRole('button', { name: 'Queue 2', exact: true }).tap();
       assert.equal(await payload.count(), 0);
       await dialog.getByRole('button', { name: 'Contents', exact: true }).tap();

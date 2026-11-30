@@ -1,3 +1,10 @@
+## 1.0.110 — folder selection and safer file edits
+
+- Expand or collapse folders in Add Torrent. Select an entire folder or just the files that match your search.
+- Edit file priorities using the latest values from Deluge, preserving changes another client already made to other files.
+- Catch file and folder name collisions even when capitalization differs. Refresh the file list when paths change before an edit.
+- Keep the active Torrent Details tab open when switching torrents.
+
 ## 1.0.109 — Add Torrent and Files on phones and short windows
 
 - Keep Add to Deluge visible while you scroll through the review or use the on-screen keyboard.

@@ -637,7 +637,7 @@ test('torrent row menu renames native top-level files or folders', async () => {
   assert.match(ui, /initialFiles\?\.kind === 'rename'/);
   assert.match(ui, /rpc\('core\.rename_folder', \[torrent\.hash, \.\.\.folderRenamePaths\(target\.path, nextName\)\]\)/);
   assert.match(ui, /rpc\('core\.rename_files', \[\s*torrent\.hash,\s*\[\[target\.index,/);
-  assert.match(ui, /Use a name only, without folder separators/);
+  assert.match(ui, /Use a name without folder separators or control characters/);
   assert.match(ui, /aria-label="Close rename torrent"/);
   assert.match(server, /'core\.rename_files', 'core\.rename_folder'/);
 });
@@ -656,7 +656,8 @@ test('torrent row menu copies a magnet link with insecure-http fallback', async 
 test('torrent detail files expose skip and download priority toggles', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
   assert.match(ui, /const setFileWanted =/);
-  assert.match(ui, /rpc\('core\.set_torrent_file_priorities', \[torrent\.hash, priorities\]\)/);
+  assert.match(ui, /rpc\('core\.get_torrent_status', \[torrent\.hash, \['files', 'file_priorities'\]\]\)/);
+  assert.match(ui, /rpc\('core\.set_torrent_options', \[\[torrent\.hash\], \{ file_priorities: priorities \}\]\)/);
   assert.match(ui, /aria-pressed=\{!skipped\}/);
   assert.match(ui, /skipped \? 'Download file' : 'Skip file'/);
   assert.match(ui, /Skipped/);
@@ -680,7 +681,7 @@ test('torrent detail files support multi-select with clear selection', async () 
   assert.match(ui, /const toggleFileSelection = \(position\)/);
   assert.match(ui, /const setSelectedPriority =/);
   assert.match(ui, /Priority for selected files/);
-  assert.match(ui, /changeFilePriorities\(files, indexes, priority\)/);
+  assert.match(ui, /changeFilePriorities\(current, indexes, priority\)/);
   assert.match(ui, /selectedFiles\.has\(entry\.index\)/);
   assert.match(ui, /Clear selection/);
   assert.match(css, /\.files-selection-bar/);
@@ -690,7 +691,7 @@ test('torrent detail files support multi-select with clear selection', async () 
 test('torrent detail files expose a folder skip and download action', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
   assert.match(ui, /const setFolderPriority =/);
-  assert.match(ui, /core\.set_torrent_file_priorities/);
+  assert.match(ui, /setFolderPriority = entry => saveFilePriorities/);
   assert.match(ui, /folder-priority-button/);
   assert.doesNotMatch(ui, /'Sample folder'/);
   assert.match(css, /\.folder-actions/);
@@ -712,8 +713,7 @@ test('torrent detail files and folders support inline rename controls', async ()
   assert.match(ui, /function InlineRename/);
   assert.match(ui, /Rename file \$\{entry\.file\.path\}/);
   assert.match(ui, /Rename folder \$\{entry\.folder\}/);
-  assert.match(ui, /method = 'core\.rename_files'/);
-  assert.match(ui, /method = 'core\.rename_folder'/);
+  assert.match(ui, /planFileRename\(entry, trimmed, current\)/);
   assert.match(ui, /rpc\(method, \[torrent\.hash, \.\.\.args\]\)/);
   assert.match(css, /\.inline-rename/);
   assert.match(server, /'core\.rename_files', 'core\.rename_folder'/);

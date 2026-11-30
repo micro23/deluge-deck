@@ -107,14 +107,14 @@ try {
   await until(() => rpc('web.connected'), 'Deluge daemon connection');
   assert.ok((await rpc('core.get_enabled_plugins')).includes('DelugeDeck'));
 
-  const addFixture = async (page, filename, metainfo, firstPath, excludedPath) => {
+  const addFixture = async (page, filename, metainfo, firstPath, ...excludedPaths) => {
     await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
     const dialog = page.getByRole('dialog', { name: 'Review torrent', exact: true });
     await dialog.locator('input[type=file]').setInputFiles({
       name: filename, mimeType: 'application/x-bittorrent', buffer: metainfo,
     });
     await dialog.getByRole('checkbox', { name: `Download ${firstPath}`, exact: true }).waitFor();
-    if (excludedPath) await dialog.getByRole('checkbox', { name: `Download ${excludedPath}`, exact: true }).uncheck();
+    for (const path of excludedPaths) await dialog.getByRole('checkbox', { name: `Download ${path}`, exact: true }).uncheck();
     const options = dialog.getByRole('button', { name: 'Options', exact: true });
     const submit = dialog.getByRole('button', { name: 'Add to Deluge' });
     assert.ok(await submit.evaluate(button => {
@@ -191,36 +191,43 @@ try {
     {
       await page.getByRole('button', { name: 'Close details', exact: true }).click();
       await page.setViewportSize({ width: 820, height: 420 });
+      const folder = native ? 'deck-hosted-files' : 'deck-companion-files';
       const nested = Buffer.concat([
-        Buffer.from('d4:infod5:filesld6:lengthi1e4:pathl5:Files5:a.txteed6:lengthi1e4:pathl6:Files25:b.txteed6:lengthi1e4:pathl8:root.txteee4:name10:deck-files12:piece lengthi16384e6:pieces20:'),
-        createHash('sha1').update('abc').digest(), Buffer.from('ee'),
+        Buffer.from(`d4:infod5:filesld6:lengthi1e4:pathl5:Files5:a.txteed6:lengthi1e4:pathl5:Files5:c.txteed6:lengthi1e4:pathl6:Files25:b.txteed6:lengthi1e4:pathl8:root.txteee4:name${folder.length}:${folder}12:piece lengthi16384e6:pieces20:`),
+        createHash('sha1').update('acbr').digest(), Buffer.from('ee'),
       ]);
       const nestedHash = createHash('sha1').update(nested.subarray(7, -1)).digest('hex');
-      await addFixture(page, 'deck-files.torrent', nested, 'Files/a.txt', 'root.txt');
+      await addFixture(page, 'deck-files.torrent', nested, 'Files/a.txt', 'folder Files', 'root.txt');
       const filesStatus = () => rpc('core.get_torrent_status', [nestedHash, ['files', 'file_priorities']]);
-      await until(async () => (await filesStatus()).file_priorities?.join(',') === '4,4,0', 'compact Add file selection');
-      await page.getByRole('button', { name: 'Open details for deck-files', exact: true }).click();
+      await until(async () => (await filesStatus()).file_priorities?.join(',') === '0,0,4,0', 'compact Add folder and file selection');
+      await page.getByRole('button', { name: `Open details for ${folder}`, exact: true }).click();
       await page.getByRole('tab', { name: 'files', exact: true }).click();
-      await page.getByRole('checkbox', { name: 'Select deck-files/Files/a.txt', exact: true }).check();
+      await page.getByRole('checkbox', { name: `Select ${folder}/Files/a.txt`, exact: true }).check();
+      await rpc('core.set_torrent_options', [[nestedHash], { file_priorities: [0, 0, 7, 0] }]);
+      await until(async () => (await filesStatus()).file_priorities?.join(',') === '0,0,7,0', 'priority from another client');
       const selection = page.getByRole('group', { name: 'Selected files', exact: true });
-      await selection.getByRole('combobox', { name: 'Priority for selected files', exact: true }).selectOption('0');
-      await until(async () => (await filesStatus()).file_priorities?.join(',') === '0,4,0', 'scoped native file priorities');
+      await selection.getByRole('combobox', { name: 'Priority for selected files', exact: true }).selectOption('4');
+      await until(async () => (await filesStatus()).file_priorities?.join(',') === '4,0,7,0', 'scoped priorities preserve changes from another client');
       const filter = page.getByRole('combobox', { name: 'Filter torrent files', exact: true });
       await filter.selectOption('skipped');
-      assert.equal(await page.getByLabel('Priority for deck-files/Files2/b.txt', { exact: true }).count(), 0);
+      assert.equal(await page.getByLabel(`Priority for ${folder}/Files2/b.txt`, { exact: true }).count(), 0);
       await filter.selectOption('all');
-      await page.getByRole('button', { name: 'Rename folder deck-files/Files', exact: true }).click();
-      await page.getByRole('textbox', { name: 'New name for Files', exact: true }).fill('Docs');
+      await page.getByRole('button', { name: `Rename folder ${folder}/Files`, exact: true }).click();
+      const folderName = page.getByRole('textbox', { name: 'New name for Files', exact: true });
+      await folderName.fill('FILES2');
       await page.getByRole('button', { name: 'Save name for Files', exact: true }).click();
-      await page.getByLabel('Priority for deck-files/Docs/a.txt', { exact: true }).waitFor();
+      await page.getByRole('alert').getByText(/already uses that name/).waitFor();
+      await folderName.fill('Docs');
+      await page.getByRole('button', { name: 'Save name for Files', exact: true }).click();
+      await page.getByLabel(`Priority for ${folder}/Docs/a.txt`, { exact: true }).waitFor();
       assert.deepEqual((await filesStatus()).files.map(file => file.path),
-        ['deck-files/Docs/a.txt', 'deck-files/Files2/b.txt', 'deck-files/root.txt']);
-      await page.getByRole('button', { name: 'Rename file deck-files/Files2/b.txt', exact: true }).click();
+        ['Docs/a.txt', 'Docs/c.txt', 'Files2/b.txt', 'root.txt'].map(file => `${folder}/${file}`));
+      await page.getByRole('button', { name: `Rename file ${folder}/Files2/b.txt`, exact: true }).click();
       await page.getByRole('textbox', { name: 'New name for b.txt', exact: true }).fill('bonus.txt');
       await page.getByRole('button', { name: 'Save name for b.txt', exact: true }).click();
-      await page.getByLabel('Priority for deck-files/Files2/bonus.txt', { exact: true }).waitFor();
+      await page.getByLabel(`Priority for ${folder}/Files2/bonus.txt`, { exact: true }).waitFor();
       assert.deepEqual((await filesStatus()).files.map(file => file.path),
-        ['deck-files/Docs/a.txt', 'deck-files/Files2/bonus.txt', 'deck-files/root.txt']);
+        ['Docs/a.txt', 'Docs/c.txt', 'Files2/bonus.txt', 'root.txt'].map(file => `${folder}/${file}`));
       assert.deepEqual(await rpc('core.remove_torrents', [[nestedHash], false]), []);
     }
     assert.deepEqual(errors, []);

@@ -29,9 +29,12 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
       reads++;
       return route.fulfill({ json: failRead ? { error: { message: 'Fixture file service unavailable' } } : { result: files } });
     }
-    if (method === 'core.set_torrent_file_priorities') {
+    if (method === 'core.get_torrent_status') {
+      return route.fulfill({ json: { result: { files, file_priorities: files.map(file => file.priority) } } });
+    }
+    if (method === 'core.set_torrent_options' && Array.isArray(params[1].file_priorities)) {
       writes.push([method, params]);
-      files = files.map(file => ({ ...file, priority: params[1][file.index] }));
+      files = files.map(file => ({ ...file, priority: params[1].file_priorities[file.index] }));
       return route.fulfill({ json: { result: null } });
     }
     if (method === 'core.rename_folder') {
@@ -71,17 +74,21 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     assert.equal(await panel.locator('.file-row').count(), 2);
     assert.equal(await panel.getByText(/43% complete/).count(), 2);
     await panel.getByRole('button', { name: 'Select matches', exact: true }).click();
-    const priorityResponse = () => page.waitForResponse(response =>
-      response.request().method() === 'POST' && response.request().postDataJSON()?.method === 'core.set_torrent_file_priorities');
+    const priorityResponse = () => page.waitForResponse(response => {
+      const payload = response.request().postDataJSON();
+      return payload?.method === 'core.set_torrent_options' && Array.isArray(payload.params[1].file_priorities);
+    });
+    files[2] = { ...files[2], priority: 5 };
     const selectedPriority = priorityResponse();
     await page.getByLabel('Priority for selected files', { exact: true }).selectOption('7');
     await selectedPriority;
-    assert.deepEqual(writes.at(-1)[1][1].slice(0, 4), [7, 7, 1, 4]);
+    assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [7, 7, 5, 4]);
     await search.clear();
     const folderPriority = priorityResponse();
     await panel.getByRole('button', { name: 'Skip folder Files', exact: true }).click();
     await folderPriority;
-    assert.deepEqual(writes.at(-1)[1][1].slice(0, 4), [0, 0, 1, 4]);
+    assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [0, 0, 5, 4]);
+    await page.waitForFunction(() => document.querySelector('[aria-label="Priority for Files2/Leave intact.txt"]')?.value === '7');
     const filter = panel.getByRole('combobox', { name: 'Filter torrent files' });
     await filter.selectOption('skipped');
     assert.equal(await panel.locator('.file-row').count(), 2);
@@ -102,7 +109,7 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await page.getByRole('button', { name: 'Clear selection', exact: true }).click();
     const renameClip = panel.getByRole('button', { name: 'Rename file Files/Season One/Clip 01.mkv', exact: true });
     await renameClip.click();
-    await panel.getByRole('textbox', { name: 'New name for Clip 01.mkv', exact: true }).fill('Clip 02.mkv');
+    await panel.getByRole('textbox', { name: 'New name for Clip 01.mkv', exact: true }).fill('clip 02.mkv');
     const beforeCollision = writes.length;
     await panel.getByRole('button', { name: 'Save name for Clip 01.mkv', exact: true }).click();
     await panel.getByText(/already uses that name/).waitFor();
@@ -122,6 +129,26 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await search.fill('clip season one');
     assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'File controls fit');
     if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({ path: `${process.env.DECK_FILE_SCREENSHOTS}/file-browser-${theme}-${width}.jpg`, quality: 89 });
+    files[0] = { ...files[0], path: 'Media/Season One/Externally renamed.mkv' };
+    const beforeStaleEdit = writes.length;
+    await panel.getByLabel('Priority for Media/Season One/Clip 01.mkv', { exact: true }).selectOption('4');
+    await panel.getByRole('alert').getByText(/file list changed/).waitFor();
+    assert.equal(writes.length, beforeStaleEdit, 'A stale path must not send a file edit');
+    await panel.getByRole('button', { name: 'Refresh files', exact: true }).click();
+    await search.clear();
+    await panel.getByText('Externally renamed.mkv', { exact: true }).waitFor();
+    if (theme === 'darkhand') {
+      const secondTorrent = page.getByRole('button', { name: /^Open details for/ }).nth(1);
+      const drawerTitle = page.locator('.drawer-head h2');
+      const firstTitle = await drawerTitle.textContent();
+      await secondTorrent.click();
+      await page.waitForFunction(title => document.querySelector('.drawer-head h2')?.textContent !== title, firstTitle);
+      await panel.getByRole('searchbox').waitFor();
+      assert.equal(await page.getByRole('tab', { name: 'files', exact: true }).getAttribute('aria-selected'), 'true');
+      await page.getByRole('button', { name: 'Close details', exact: true }).click();
+      await secondTorrent.click();
+      assert.equal(await page.getByRole('tab', { name: 'overview', exact: true }).getAttribute('aria-selected'), 'true');
+    }
     assert.deepEqual(errors, []);
     console.log(`File browser passed on ${theme} at ${width}×${height}.`);
   } finally {

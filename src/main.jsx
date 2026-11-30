@@ -63,7 +63,7 @@ import { prepareTheme, activateTheme, loadThemeGallery } from './app/theme-loade
 import { filterTorrents, mapTorrents, queueRank, sortTorrents } from './app/torrent-model.js';
 import { api, pluginMode, rpc } from './app/api.js';
 import { readTransferLink } from './app/transfer-link.js';
-import { browseFiles, buildFileTree, changeFilePriorities, folderRenamePaths, isEntryName } from './app/file-tree.js';
+import { browseFiles, buildFileTree, changeFilePriorities, displayFilePriority, folderRenamePaths, isEntryName, planFileRename, reconcileFilePriorities } from './app/file-tree.js';
 import { decodeTorrentMetadata } from './app/torrent-metadata.js';
 import { daemonHostStatus, addedHostId } from '../server/hosted-contracts.mjs';
 import { proxyFormValues, proxyConfig } from './app/preferences.js';
@@ -2751,14 +2751,14 @@ function TorrentProgressSummary({ torrent }) {
     </section>
   );
 }
-function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs = false }) {
+function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAction, inline = false, networkTabs = false }) {
   const drawerRef = useRef(null);
   const compact = useViewportQuery(COMPACT_TRANSFER_QUERY) && !inline;
   useTransferViewport(drawerRef, compact);
   useModalFocus(drawerRef, !inline);
   useDialogDismiss(onClose, drawerRef, false, !inline);
-  const [tab, setTab] = useState('overview');
   const tabs = networkTabs ? ['overview', 'files', 'peers', 'trackers'] : ['overview', 'files'];
+  const tab = tabs.includes(selectedTab) ? selectedTab : 'overview';
   const [files, setFiles] = useState([]);
   const [fileState, setFileState] = useState({ status: 'idle', error: '' });
   const [fileAction, setFileAction] = useState({ index: null, error: '' });
@@ -2783,6 +2783,8 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
     error: '',
   });
   const gate = useRef(createRequestGate());
+  const readFileStateForEdit = async () => reconcileFilePriorities(files,
+    await rpc('core.get_torrent_status', [torrent.hash, ['files', 'file_priorities']]));
   const loadFiles = async ({ expectedPaths } = {}) => {
     const token = gate.current.begin();
     if (!expectedPaths) {
@@ -2824,10 +2826,14 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
   };
   const saveFilePriorities = async (indexes, priority, target) => {
     if (fileAction.index !== null || renameState.busy || !indexes.size) return;
+    const token = gate.current.begin();
     setFileAction({ index: target, error: '' });
     try {
-      const { next, priorities } = changeFilePriorities(files, indexes, priority);
-      const result = await rpc('core.set_torrent_file_priorities', [torrent.hash, priorities]);
+      const current = await readFileStateForEdit();
+      if (!gate.current.isCurrent(token)) return;
+      const { next, priorities } = changeFilePriorities(current, indexes, priority);
+      const result = await rpc('core.set_torrent_options', [[torrent.hash], { file_priorities: priorities }]);
+      if (!gate.current.isCurrent(token)) return;
       if (result === false) throw new Error('Deluge declined the priority change.');
       setFiles(next);
       if (filePriorityFilter !== 'all' && (Number(priority) !== 0) !== (filePriorityFilter === 'wanted')) {
@@ -2836,7 +2842,8 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
       const action = Number(priority) === 0 ? 'Skipped' : 'Updated';
       setFileAction({ index: null, error: '', message: `${action} ${indexes.size} ${indexes.size === 1 ? 'file' : 'files'}.` });
     } catch (reason) {
-      setFileAction({ index: null, error: reason.message || 'Deluge could not change file priorities.' });
+      if (!gate.current.isCurrent(token)) return;
+      setFileAction({ index: null, refresh: reason.code === 'FILE_LIST_CHANGED', error: reason.message || 'Deluge could not change file priorities.' });
     }
   };
   const setFilePriority = (position, priority) => saveFilePriorities(new Set([position]), priority, position);
@@ -2903,7 +2910,7 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
     if (!isEntryName(trimmed)) {
       setRenameState({
         busy: false,
-        error: 'Use a name only, without folder separators.',
+        error: 'Use a name without folder separators or control characters.',
       });
       return;
     }
@@ -2912,39 +2919,26 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
       setRenameState({ busy: false, error: '' });
       return;
     }
+    const token = gate.current.begin();
     setRenameState({ busy: true, error: '' });
+    let renameSent = false;
     try {
-      const expectedPaths = new Map();
-      let method;
-      let args;
-      if (entry.type === 'folder') {
-        const [current, destination] = folderRenamePaths(entry.folder, trimmed);
-        for (const position of entry.indexes) {
-          const file = files[position];
-          expectedPaths.set(Number(file.index ?? position), destination + file.path.slice(current.length));
-        }
-        method = 'core.rename_folder';
-        args = [current, destination];
-      } else {
-        const path = entry.file.path;
-        const index = Number(entry.file.index ?? entry.index);
-        const destination = path.slice(0, path.lastIndexOf('/') + 1) + trimmed;
-        expectedPaths.set(index, destination);
-        method = 'core.rename_files';
-        args = [[[index, destination]]];
-      }
-      const destinations = new Set(expectedPaths.values());
-      if (files.some((file, position) => destinations.has(file.path) && !expectedPaths.has(Number(file.index ?? position))))
-        throw new Error('A file in this torrent already uses that name in the destination folder.');
+      const current = await readFileStateForEdit();
+      if (!gate.current.isCurrent(token)) return;
+      const { method, args, expectedPaths } = planFileRename(entry, trimmed, current);
+      renameSent = true;
       const result = await rpc(method, [torrent.hash, ...args]);
+      if (!gate.current.isCurrent(token)) return;
       if (result === false) throw new Error('Deluge declined the rename.');
       const confirmed = await loadFiles({ expectedPaths });
       setEditingPath('');
       setRenameState({ busy: false, unconfirmed: confirmed === false, message: confirmed ? `Renamed to ${trimmed}.` : '',
         error: confirmed === false ? 'Deluge has not confirmed the new name.' : '' });
     } catch (reason) {
+      if (!gate.current.isCurrent(token)) return;
       setRenameState({
         busy: false,
+        refresh: renameSent || reason.code === 'FILE_LIST_CHANGED',
         error: reason.message || 'Deluge could not rename this item.',
       });
     }
@@ -2963,7 +2957,6 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
     }
   };
   useEffect(() => {
-    setTab('overview');
     setFileQuery('');
     setFilePriorityFilter('all');
     setFileAction({ index: null, error: '' });
@@ -3179,8 +3172,10 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
           >
             {(renameState.error || fileAction.error) && <div className="file-action-error" role="alert">
               {renameState.error || fileAction.error}
-              {renameState.unconfirmed && <button type="button" className="secondary-button small" onClick={() => {
+              {(renameState.unconfirmed || renameState.refresh || fileAction.refresh) && <button type="button" className="secondary-button small" disabled={fileEditsBusy} onClick={() => {
+                setFileAction({ index: null, error: '' });
                 setRenameState({ busy: false, error: '' });
+                setEditingPath('');
                 void loadFiles();
               }}>Refresh files</button>}
             </div>}
@@ -3289,7 +3284,7 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
                         {Number.isFinite(Number(entry.file.availability)) && entry.file.availability != null &&
                           ` · Availability ${Number(entry.file.availability).toFixed(2)}`}
                       </small>
-                      <select className="file-priority" value={Number(entry.file.priority ?? 4)}
+                      <select className="file-priority" value={displayFilePriority(entry.file.priority)}
                         onChange={event => setFilePriority(entry.index, event.target.value)}
                         disabled={fileAction.index !== null || renameState.busy}
                         aria-label={`Priority for ${entry.file.path}`}>
@@ -3614,8 +3609,8 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
       );
       return;
     }
-    if (nextName.includes('/') || nextName.includes('\\')) {
-      setError('Use a name only, without folder separators.');
+    if (!isEntryName(nextName)) {
+      setError('Use a name without folder separators or control characters.');
       return;
     }
     setBusy(true);
@@ -4491,25 +4486,34 @@ function AddModal({
 function PayloadReview({ name, payload, selection, setSelection, hidden }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
+  const [collapsed, setCollapsed] = useState(() => new Set());
   const list = useRef(null);
   const pageSize = 80;
-  const matches = useMemo(() => {
-    const entries = payload?.files || [];
-    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return terms.length ? entries.filter(entry => {
-      const path = entry.path.toLowerCase();
-      return terms.every(term => path.includes(term));
-    }) : entries;
-  }, [payload, query]);
+  const scoped = Boolean(query.trim());
+  const tree = useMemo(() => buildFileTree(payload?.files || []), [payload]);
+  const { rows, indexes } = useMemo(() => browseFiles(tree, query, collapsed), [tree, query, collapsed]);
+  const matchedPositions = useMemo(() => new Set(indexes), [indexes]);
   const selectedBytes = useMemo(() => payload?.files.reduce((bytes, entry) =>
     bytes + (selection.has(entry.index) ? entry.size : 0), 0) || 0, [payload, selection]);
-  const scoped = Boolean(query.trim());
-  const first = Math.min(page, Math.max(0, Math.ceil(matches.length / pageSize) - 1)) * pageSize;
-  const last = Math.min(first + pageSize, matches.length);
-  const selectMatches = selected => setSelection(current => {
-    if (!scoped) return new Set(selected ? matches.map(entry => entry.index) : []);
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const visiblePage = Math.min(page, pageCount - 1);
+  const first = visiblePage * pageSize;
+  const applySelection = (targets, selected) => setSelection(current => {
     const next = new Set(current);
-    matches.forEach(({ index }) => selected ? next.add(index) : next.delete(index));
+    for (const index of targets) {
+      if (selected) next.add(index);
+      else next.delete(index);
+    }
+    return next;
+  });
+  const selectMatches = selected => {
+    if (!scoped) setSelection(() => new Set(selected ? payload.files.map(file => file.index) : []));
+    else applySelection(indexes.map(position => payload.files[position].index), selected);
+  };
+  const toggleFolder = folder => setCollapsed(current => {
+    const next = new Set(current);
+    if (next.has(folder)) next.delete(folder);
+    else next.add(folder);
     return next;
   });
   const goToPage = next => {
@@ -4528,22 +4532,22 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
             : 'Reviewing torrent metadata'}</small>
         </div>
         {payload?.status === 'ready' && <div className="review-bulk-actions">
-          <button type="button" disabled={!matches.length} onClick={() => selectMatches(true)}>{scoped ? 'Select matches' : 'Select all'}</button>
-          <button type="button" disabled={!matches.length} onClick={() => selectMatches(false)}>{scoped ? 'Clear matches' : 'Select none'}</button>
+          <button type="button" disabled={scoped ? !indexes.length : !payload.files.length} onClick={() => selectMatches(true)}>{scoped ? 'Select matches' : 'Select all'}</button>
+          <button type="button" disabled={scoped ? !indexes.length : !payload.files.length} onClick={() => selectMatches(false)}>{scoped ? 'Clear matches' : 'Select none'}</button>
         </div>}
       </div>
-      {payload?.status === 'ready' && payload.files.length >= 10 && (
+      {payload?.status === 'ready' && (payload.files.length >= 10 || pageCount > 1) && (
         <div className="payload-browser-controls">
           <label className="payload-search">
             <Search size={15} aria-hidden="true" />
             <input type="search" aria-label="Search files to download" placeholder="Search file paths…"
               value={query} onChange={event => { setQuery(event.target.value); goToPage(0); }} />
           </label>
-          {(scoped || matches.length > pageSize) && <div className="payload-page" role="group" aria-label="File pages">
-            <span role="status">{matches.length ? `${first + 1}–${last} of ${matches.length}` : '0 matches'}</span>
-            {matches.length > pageSize && <div className="review-bulk-actions">
-              <button type="button" onClick={() => goToPage(first / pageSize - 1)} disabled={first === 0}>Previous files</button>
-              <button type="button" onClick={() => goToPage(first / pageSize + 1)} disabled={last === matches.length}>Next files</button>
+          {(scoped || pageCount > 1) && <div className="payload-page" role="group" aria-label="File pages">
+            <span role="status">{pageCount > 1 ? `Page ${visiblePage + 1} of ${pageCount}` : `${indexes.length} ${indexes.length === 1 ? 'match' : 'matches'}`}</span>
+            {pageCount > 1 && <div className="review-bulk-actions">
+              <button type="button" onClick={() => goToPage(visiblePage - 1)} disabled={visiblePage === 0}>Previous files</button>
+              <button type="button" onClick={() => goToPage(visiblePage + 1)} disabled={visiblePage === pageCount - 1}>Next files</button>
             </div>}
           </div>}
         </div>
@@ -4551,26 +4555,39 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
       <div className="payload-file-list" ref={list}>
         {payload?.status === 'loading' && <div className="payload-state"><RefreshCw className="spin" size={18} /> Reading torrent contents…</div>}
         {payload?.status === 'error' && <div className="payload-state payload-error"><AlertTriangle size={18} /> {payload.error}</div>}
-        {payload?.status === 'ready' && !matches.length && <div className="payload-state">
+        {payload?.status === 'ready' && !rows.length && <div className="payload-state">
           {scoped ? 'No file paths match your search.' : 'This torrent has no downloadable files.'}
         </div>}
-        {matches.slice(first, last).map(entry => (
-          <label className="payload-file-row" key={entry.index}>
-            <input type="checkbox" checked={selection.has(entry.index)} aria-label={`Download ${entry.path}`}
-              onChange={event => {
-                const checked = event.target.checked;
-                setSelection(current => {
-                  const next = new Set(current);
-                  if (checked) next.add(entry.index);
-                  else next.delete(entry.index);
-                  return next;
-                });
-              }} />
+        {rows.slice(first, first + pageSize).map(entry => {
+          const indent = { '--payload-depth': Math.min(entry.depth, 4) };
+          if (entry.type === 'folder') {
+            const targets = entry.indexes.filter(position => !scoped || matchedPositions.has(position))
+              .map(position => payload.files[position].index);
+            const selected = targets.reduce((count, index) => count + Number(selection.has(index)), 0);
+            return <div className="payload-folder-row" key={entry.folder} style={indent}>
+              <label className="payload-folder-check">
+                <input type="checkbox" aria-label={`${scoped ? 'Download matches in' : 'Download folder'} ${entry.folder}`}
+                  checked={selected === targets.length} ref={input => { if (input) input.indeterminate = selected > 0 && selected < targets.length; }}
+                  onChange={event => applySelection(targets, event.target.checked)} />
+              </label>
+              <button className="payload-folder-toggle" type="button" aria-expanded={!entry.collapsed} disabled={scoped}
+                aria-label={`${entry.collapsed ? 'Expand' : 'Collapse'} ${entry.folder}`} onClick={() => toggleFolder(entry.folder)}>
+                <ChevronRight size={14} aria-hidden="true" />
+                <FolderOpen size={15} aria-hidden="true" />
+                <span title={entry.folder}>{entry.name}</span>
+                <small>{selected}/{targets.length}</small>
+              </button>
+            </div>;
+          }
+          const { file } = entry;
+          return <label className="payload-file-row" key={file.index} style={indent}>
+            <input type="checkbox" checked={selection.has(file.index)} aria-label={`Download ${file.path}`}
+              onChange={event => applySelection([file.index], event.target.checked)} />
             <FileArchive size={14} aria-hidden="true" />
-            <span title={entry.path}>{entry.path}</span>
-            <small>{formatBytes(entry.size)}</small>
-          </label>
-        ))}
+            <span title={file.path}>{entry.name}</span>
+            <small>{formatBytes(file.size)}</small>
+          </label>;
+        })}
       </div>
     </section>
   );
@@ -5283,6 +5300,9 @@ function App() {
   const [selected, setSelected] = useState(new Set());
   const [actionBusy, setActionBusy] = useState('');
   const [detail, setDetail] = useState(null);
+  const [detailTab, setDetailTab] = useState('overview');
+  const detailOpen = Boolean(detail);
+  useEffect(() => { if (!detailOpen) setDetailTab('overview'); }, [detailOpen]);
   const [addFiles, setAddFiles] = useState(null);
   const [menuTorrent, setMenuTorrent] = useState(null);
   const [menuPosition, setMenuPosition] = useState(null);
@@ -5956,7 +5976,8 @@ function App() {
             {theme === 'darkhand' && <>
               <DarkhandOverview stats={stats} counts={torrentCounts} onPreferences={openPreferences} fresh={!refreshError} sourceKey={sessionData?.host?.id || sessionData?.delugeUrl || 'default'} />
               {!mobileLayout && <DarkhandDetails layout={darkhandLayout} setLayout={setDarkhandLayout} torrentHash={detail?.hash}>
-                {detail && <DetailDrawer key={detail.hash} torrent={detail} inline networkTabs onClose={() => setDetail(null)} onAction={action => act(action, [detail.hash])} />}
+                {detail && <DetailDrawer key={detail.hash} torrent={detail} selectedTab={detailTab} onTabChange={setDetailTab}
+                  inline networkTabs onClose={() => setDetail(null)} onAction={action => act(action, [detail.hash])} />}
               </DarkhandDetails>}
             </>}
           </PanelContainer>
@@ -6020,6 +6041,8 @@ function App() {
         <DetailDrawer
           key={detail.hash}
           torrent={detail}
+          selectedTab={detailTab}
+          onTabChange={setDetailTab}
           networkTabs={theme === 'darkhand'}
           onClose={() => setDetail(null)}
           onAction={(action) => act(action, [detail.hash])}

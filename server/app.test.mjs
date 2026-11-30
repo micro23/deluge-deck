@@ -93,7 +93,11 @@ test('file priority RPC toggles a demo file between wanted and skipped', async (
   const payload = await (await call('web.get_torrent_files', [hash])).json();
   assert.equal(payload.result[1].priority, 0);
   assert.ok(payload.result.every(file => Number.isFinite(file.progress) && Number.isFinite(file.availability)));
-  assert.equal((await call('core.set_torrent_file_priorities', [hash, [4, 4]])).ok, true);
+  const snapshot = (await (await call('core.get_torrent_status', [hash, ['files', 'file_priorities']])).json()).result;
+  assert.deepEqual(snapshot.files, payload.result);
+  assert.deepEqual(snapshot.file_priorities, [4, 0]);
+  assert.equal((await call('core.set_torrent_options', [[hash], { file_priorities: [4, 4] }])).ok, true);
+  assert.deepEqual((await (await call('core.get_torrent_status', [hash, ['file_priorities']])).json()).result.file_priorities, [4, 4]);
 });
 
 test('torrent status provides a copyable magnet URI', async () => {
