@@ -1,0 +1,193 @@
+// Runs against a new loopback-only Deluge profile and installs the release egg.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout } from 'node:timers/promises';
+import { chromium } from 'playwright';
+
+const children = [];
+const root = await mkdtemp(path.join(os.tmpdir(), 'deck-live-dashboard-'));
+const python = process.env.PYTHON || 'python';
+const loopback = '127.0.0.1';
+const [egg, ...extraEggs] = (await readdir('plugin/dist')).filter(name => name.endsWith('.egg'));
+assert.ok(egg && !extraEggs.length, 'Build or download exactly one release egg first.');
+const version = egg.match(/DelugeDeck-(\d+\.\d+\.\d+)-/)?.[1];
+assert.ok(version, 'Expected versioned Deluge Deck egg');
+
+function start(program, args, label, env = process.env) {
+  const child = spawn(program, args, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const output = [];
+  child.on('error', error => output.push(error.message));
+  for (const stream of [child.stdout, child.stderr]) {
+    createInterface({ input: stream }).on('line', line => {
+      output.push(line);
+      if (output.length > 25) output.shift();
+    });
+  }
+  children.push({ child, label, output });
+}
+async function getPort() {
+  const socket = net.createServer();
+  await new Promise((resolve, reject) => socket.listen(0, loopback, resolve).once('error', reject));
+  const { port } = socket.address();
+  await new Promise(resolve => socket.close(resolve));
+  return port;
+}
+async function until(check, label, timeout = 18000) {
+  const deadline = Date.now() + timeout;
+  let error;
+  do {
+    for (const { child, label, output } of children) {
+      if (child.exitCode !== null || child.signalCode) throw new Error(`${label} exited with ${child.signalCode || child.exitCode}: ${output.join('\n').replaceAll(profilePassword, '[fixture password]')}`);
+    }
+    try {
+      const value = await check();
+      if (value) return value;
+    } catch (reason) {
+      error = reason;
+    }
+    await setTimeout(125);
+  } while (Date.now() < deadline);
+  throw new Error(`Timed out waiting for ${label}: ${error?.message || 'condition unmet'}`);
+}
+const config = (file, data, fileVersion = 1) => writeFile(path.join(root, file), JSON.stringify({ file: fileVersion, format: 1 }) + '\n' + JSON.stringify(data));
+const profilePassword = randomBytes(16).toString('hex');
+const executable = entry => ['-c', entry, '-d', '-c', root, '-L', 'info'];
+
+let browser;
+try {
+  const daemonPort = await getPort();
+  const webPort = await getPort();
+  const companionPort = await getPort();
+  const transferPort = await getPort();
+  const downloadDir = path.join(root, 'downloads');
+  await mkdir(downloadDir);
+  await mkdir(path.join(root, 'plugins'));
+  await copyFile(path.join('plugin', 'dist', egg), path.join(root, 'plugins', egg));
+  await writeFile(path.join(root, 'auth'), `localclient:${profilePassword}:10\n`);
+  await config('core.conf', {
+    daemon_port: daemonPort, allow_remote: false, enabled_plugins: ['DelugeDeck'],
+    dht: false, lsd: false, upnp: false, natpmp: false, utpex: false, download_location: downloadDir,
+    random_port: false, listen_ports: [transferPort, transferPort],
+  });
+  await config('hostlist.conf', { hosts: [['deck-test', loopback, daemonPort, 'localclient', profilePassword]] }, 3);
+
+  start(python, [...executable('from deluge.core.daemon_entry import start_daemon; start_daemon()'),
+    '-p', String(daemonPort), '-u', loopback, '-i', loopback, '-o', loopback], 'Deluge daemon');
+  start(python, [...executable('from deluge.ui.web import start; start()'),
+    '-p', String(webPort), '-i', loopback, '--no-ssl'], 'Deluge WebUI');
+  const hosted = `http://${loopback}:${webPort}`;
+  const companion = `http://${loopback}:${companionPort}`;
+  start(process.execPath, ['server/index.mjs'], 'Node companion', {
+    ...process.env, HOST: loopback, PORT: String(companionPort), DELUGE_DEMO: '0', DELUGE_URL: hosted,
+  });
+  await until(async () => (await fetch(companion + '/api/health')).ok, 'companion');
+  await until(async () => (await fetch(hosted)).ok, 'Deluge WebUI');
+
+  browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const rpc = async (method, params = []) => {
+    const response = await context.request.post(hosted + '/json', { data: { method, params, id: Date.now() } });
+    const body = await response.json();
+    assert.ok(response.ok() && !body.error, `${method}: ${body.error?.message || response.status()}`);
+    return body.result;
+  };
+  assert.equal(await rpc('auth.login', ['deluge']), true);
+  const hosts = await rpc('web.get_hosts');
+  assert.equal(hosts[0][1], loopback);
+  await until(async () => (await rpc('web.get_host_status', [hosts[0][0]]))[1] !== 'Offline', 'daemon host');
+  await rpc('web.connect', [hosts[0][0]]);
+  await until(() => rpc('web.connected'), 'Deluge daemon connection');
+  assert.ok((await rpc('core.get_enabled_plugins')).includes('DelugeDeck'));
+
+  const pages = [];
+  for (const [url, native] of [[hosted, true], [companion, false]]) {
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(url);
+    if (native) {
+      const prompt = page.locator('.x-window').filter({ hasText: 'Change Default Password' });
+      await prompt.waitFor({ timeout: 1800 }).catch(() => {});
+      if (await prompt.isVisible()) await prompt.getByRole('button', { name: 'No', exact: true }).click();
+    } else {
+      await page.getByLabel('Web password', { exact: true }).fill('deluge');
+      await page.getByRole('button', { name: 'Connect to Deluge' }).click();
+    }
+    await page.locator('.app-shell').waitFor();
+    if (native) {
+      const manifest = await page.request.get(hosted + '/deluge-deck-resources/manifest.json');
+      assert.equal(manifest.ok(), true);
+      assert.equal(Object.keys((await manifest.json()).themes).length, 38);
+
+      const data = Buffer.from('Local Deluge Deck release smoke test');
+      const metainfo = Buffer.concat([
+        Buffer.from(`d4:infod6:lengthi${data.length}e4:name16:deck-fixture.txt12:piece lengthi16384e6:pieces20:`),
+        createHash('sha1').update(data).digest(), Buffer.from('ee'),
+      ]);
+      await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
+      await page.locator('.transfer-review input[type=file]').setInputFiles({
+        name: 'deck-fixture.torrent', mimeType: 'application/x-bittorrent', buffer: metainfo,
+      });
+      await page.getByText('deck-fixture.txt', { exact: true }).waitFor();
+      await page.getByText('Add paused', { exact: true }).click();
+      await page.getByRole('button', { name: 'Add to Deluge' }).click();
+      await page.locator('.transfer-review').waitFor({ state: 'hidden' });
+    }
+    const row = page.getByRole('button', { name: 'Open details for deck-fixture.txt', exact: true });
+    await row.waitFor();
+    const trigger = page.getByRole('button', { name: /Choose color theme/ });
+    for (const [label, id, width, height] of [['The Matrix', 'matrix', 1440, 900], ['Forest', 'forest', 820, 580], ['Paper', 'light', 390, 690]]) {
+      await page.setViewportSize({ width, height });
+      await trigger.click();
+      const gallery = page.getByRole('dialog', { name: 'Dashboard themes' });
+      await gallery.getByRole('searchbox').fill(label);
+      await gallery.getByRole('button', { name: label, exact: true }).click();
+      await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, id);
+      await page.evaluate(() => document.fonts.ready);
+      try {
+        await until(async () => {
+          const bounds = await row.boundingBox();
+          return bounds && bounds.y >= 0 && bounds.y + bounds.height <= height + 1;
+        }, `${label} transfer fits at ${width}×${height}`, 3500);
+      } catch (error) {
+        const bounds = await row.boundingBox();
+        const layout = await page.evaluate(() => {
+          const r = selector => document.querySelector(selector)?.getBoundingClientRect().toJSON();
+          return { theme: document.documentElement.dataset.theme, viewport: [innerWidth, innerHeight],
+            table: r('.table-shell, .mobile-transfers'), stats: r('.stats-grid'), mast: r('.forest-masthead') };
+        });
+        console.error('Dashboard geometry', JSON.stringify({ native, bounds, layout }));
+        throw error;
+      }
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    }
+    await row.click();
+    await page.getByRole('tab', { name: 'files', exact: true }).click();
+    await page.getByLabel('Priority for deck-fixture.txt', { exact: true }).waitFor();
+    assert.deepEqual(errors, []);
+    pages.push(page);
+  }
+  for (const page of pages) await page.close();
+  const { torrents } = await rpc('web.update_ui', [['name', 'state'], {}]);
+  const entries = Object.entries(torrents);
+  assert.equal(entries.length, 1);
+  assert.deepEqual(entries[0][1], { name: 'deck-fixture.txt', state: 'Paused' });
+  assert.deepEqual(await rpc('core.remove_torrents', [[entries[0][0]], false]), []);
+  console.log(`Deluge Deck ${version} passed real Deluge dashboard, add, details and remove checks on ${process.platform}.`);
+} catch (error) {
+  for (const { label, output } of children) console.error(label, output.join('\n').replaceAll(profilePassword, '[fixture password]'));
+  throw error;
+} finally {
+  await browser?.close();
+  await Promise.all(children.map(({ child }) => {
+    if (!child.pid || child.exitCode !== null || child.signalCode) return;
+    return new Promise(resolve => { child.once('exit', resolve); child.kill(); });
+  }));
+  await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
+}

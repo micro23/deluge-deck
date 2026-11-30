@@ -1,3 +1,11 @@
+## 1.0.107 — dashboard themes for full and compact windows
+
+- Browse all 38 themes in a larger gallery with dashboard previews, category filters, and search by theme, team, or sport.
+- Keep transfers in view in short desktop windows with smaller artwork and telemetry, narrower navigation rails, and a wider Terminal search field.
+- Give Forest wider transfer-rate instruments and clearer status colors at full size.
+- Add live download and seeding filters to the Matrix masthead while keeping its city artwork and code-rain progress bars.
+- Run the same release egg against a real Deluge 2.2 daemon and WebUI on Linux, macOS, and Windows before attaching the release assets.
+
 ## 1.0.106 — transfer review, mobile navigation and companion sessions
 
 - Feature the current download in the Forest dashboard, with progress and a direct link to its details. Fall back to the most recently added torrent when the download queue is idle.

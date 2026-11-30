@@ -46,11 +46,24 @@ export function MatrixIdentity() {
   </div>;
 }
 
-export function MatrixMasthead() {
+export function MatrixMasthead({ counts, filter, onFilter, loading, refreshError }) {
   return <header className="matrix-masthead" aria-label="The Matrix">
     <MatrixRain />
     <div className="matrix-masthead-copy">
       <h1>THE MATRIX</h1>
+      <div className="matrix-terminal-line">
+        <span className="matrix-feed-state" data-live={!loading && !refreshError}>
+          <i aria-hidden="true" />{loading ? 'Connecting' : refreshError ? 'Last synced' : 'Live feed'}
+        </span>
+        <div className="matrix-session-filters" role="group" aria-label="Filter the Matrix feed">
+          {[['downloading', 'Downloading'], ['seeding', 'Seeding']].map(([key, label]) =>
+            <button key={key} type="button" aria-pressed={filter === key}
+              onClick={() => onFilter(filter === key ? 'all' : key)}>
+              <b>{counts[key]}</b> {label}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   </header>;
 }

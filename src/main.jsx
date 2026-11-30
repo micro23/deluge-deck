@@ -121,6 +121,7 @@ import './windowed-list.css';
 import './menu-layout.css';
 import './fit-columns.css';
 import './transfer-forms.css';
+import './themes/dashboard-density.css';
 import { createPoller } from '../server/polling.mjs';
 
 const VERSION = APP_VERSION;
@@ -476,110 +477,132 @@ const signalPopover = (name) =>
   window.dispatchEvent(
     new CustomEvent('deluge-deck:close-popovers', { detail: name }),
   );
-function ThemeMenu({ theme, setTheme }) {
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef(null);
-  const selected = THEMES.find(([key]) => key === theme) || THEMES[0];
-  usePopoverDismiss(open, setOpen, menuRef);
-  const restoreTriggerFocus = () => menuRef.current?.querySelector('.theme-trigger')?.focus();
+const themesById = new Map(THEMES.map(theme => [theme[0], theme]));
+const galleryFilters = [['all', 'All'], ['regular', 'Regular'], ['holiday', 'Holiday'], ['sports', 'Sports']];
+
+function ThemeGallery({ theme, setTheme, onClose }) {
+  const dialogRef = useRef(null);
+  const scrollRef = useRef(null);
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [previewError, setPreviewError] = useState('');
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  useModalFocus(dialogRef);
+  useDialogDismiss(onClose, dialogRef);
+
   useEffect(() => {
-    if (!open) return undefined;
-    menuRef.current?.querySelector('[aria-checked="true"]')?.focus();
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-        restoreTriggerFocus();
-      }
-    };
-    // Restore focus before the shared document-level dismissal unmounts the menu.
-    window.addEventListener('keydown', closeOnEscape, true);
-    return () => window.removeEventListener('keydown', closeOnEscape, true);
-  }, [open]);
-  useEffect(() => {
-    const close = (event) => {
-      if (event.detail !== 'theme') setOpen(false);
-    };
-    window.addEventListener('deluge-deck:close-popovers', close);
-    return () =>
-      window.removeEventListener('deluge-deck:close-popovers', close);
-  }, []);
-  useEffect(() => {
-    if (open) loadThemeGallery().catch(error => window.dispatchEvent(new CustomEvent('deck-theme-load-error', { detail: error.message })));
-  }, [open]);
-  const navigateMenu = (event) => {
-    if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    let active = true;
+    loadThemeGallery().catch(error => { if (active) setPreviewError(error.message); });
+    return () => { active = false; };
+  }, [previewAttempt]);
+  useLayoutEffect(() => { scrollRef.current.scrollTop = 0; }, [search, categoryFilter]);
+
+  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visibleCategories = THEME_CATEGORIES
+    .filter(category => categoryFilter === 'all' || category.id === categoryFilter)
+    .map(category => ({
+      ...category,
+      groups: (category.groups || [{ id: category.id, themes: category.themes }]).map(group => ({
+        ...group,
+        themes: group.themes.map(id => themesById.get(id)).filter(([id, label, description]) => {
+          const text = `${id.replaceAll('-', ' ')} ${label} ${description} ${category.label} ${group.label || ''}`.toLowerCase();
+          return terms.every(term => text.includes(term));
+        }),
+      })).filter(group => group.themes.length),
+    })).filter(category => category.groups.length);
+  const navigateGallery = (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey ||
+        !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const items = [
-      ...menuRef.current.querySelectorAll(
-        '[role="menuitemradio"]',
-      ),
-    ];
+    const items = [...scrollRef.current.querySelectorAll('.theme-gallery-option')];
     const current = items.indexOf(event.currentTarget);
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? items.length - 1
-          : (current + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + items.length) %
-            items.length;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : (current + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + items.length) % items.length;
     items[next]?.focus();
   };
+
   return (
-    <div className="theme-menu" ref={menuRef}>
-      <button
-        className="icon-button theme-trigger"
-        onClick={() => {
-          signalPopover('theme');
-          setOpen((value) => !value);
-        }}
-        aria-label={`Choose color theme; current theme ${selected[1]}`}
-        title={`Theme: ${selected[1]}`}
-        aria-expanded={open}
-        aria-haspopup="menu"
-      >
-        <Palette size={17} />
-        <span className="theme-name">{selected[1]}</span>
-      </button>
-      {open && (
-        <div className="theme-popover" role="menu" aria-label="Color themes">
-          <div className="theme-gallery-heading" role="presentation">
-            <span>MAKE IT YOURS</span>
-            <strong>A different atmosphere.</strong>
-            <p>{THEMES.length} palettes. One familiar workspace.</p>
+    <div className="modal-backdrop theme-gallery-backdrop">
+      <section ref={dialogRef} className="theme-gallery-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-gallery-title">
+        <header className="theme-gallery-heading">
+          <div className="theme-gallery-title">
+            <div><h2 id="theme-gallery-title">Dashboard themes</h2>
+              <p>Current theme <strong>{themesById.get(theme)?.[1]}</strong></p>
+            </div>
+            <button type="button" className="theme-gallery-close" aria-label="Close themes" onClick={onClose}><X size={19} /></button>
           </div>
-          {THEME_CATEGORIES.map((category) => (
-            <div key={category.id} className="theme-category" role="group" aria-labelledby={`theme-category-${category.id}`}>
-              <div className="theme-category-heading" id={`theme-category-${category.id}`}>
-                <strong>{category.label}</strong><span aria-hidden="true">{category.themes.length}</span>
-              </div>
-              {(category.groups || [{ id: category.id, themes: category.themes }]).map((group) => (
-                <div key={group.id} className="theme-subcategory" role={category.groups ? 'group' : undefined} aria-labelledby={category.groups ? `theme-sport-${group.id}` : undefined}>
-                  {category.groups && <div className="theme-sport-heading" id={`theme-sport-${group.id}`}><strong>{group.label}</strong><span aria-hidden="true">{group.themes.length}</span></div>}
-                  {group.themes.map((id) => THEMES.find(([key]) => key === id)).map(([key, label, description]) => (
-                    <button
-                      key={key}
-                      className={`theme-gallery-option ${theme === key ? 'active' : ''}`}
-                      onKeyDown={navigateMenu}
-                      onClick={() => {
-                        setTheme(key);
-                        setOpen(false);
-                        restoreTriggerFocus();
-                      }}
-                      role="menuitemradio"
-                      aria-checked={theme === key}
-                      aria-label={`${label}: ${description}`}
-                    >
+          <div className="theme-gallery-tools">
+            <label className="theme-gallery-search">
+              <Search size={17} aria-hidden="true" />
+              <input type="search" data-initial-focus value={search} onChange={event => setSearch(event.target.value)}
+                aria-label="Search themes" placeholder="Search themes or teams…"
+                onKeyDown={event => {
+                  if (event.key !== 'ArrowDown') return;
+                  const first = scrollRef.current.querySelector('.theme-gallery-option');
+                  if (first) { event.preventDefault(); first.focus(); }
+                }} />
+            </label>
+            <div className="theme-gallery-filters" role="group" aria-label="Theme categories">
+              {galleryFilters.map(([key, label]) => <button type="button" key={key}
+                aria-pressed={categoryFilter === key} onClick={() => setCategoryFilter(key)}>{label}</button>)}
+            </div>
+          </div>
+        </header>
+        <div className="theme-gallery-scroll" ref={scrollRef}>
+          {previewError && <div className="theme-preview-error" role="status">
+            Theme previews are unavailable.
+            <button type="button" onClick={() => { setPreviewError(''); setPreviewAttempt(value => value + 1); }}>Retry previews</button>
+          </div>}
+          {visibleCategories.map(category => (
+            <section key={category.id} className="theme-category" aria-labelledby={`theme-category-${category.id}`}>
+              <h3 id={`theme-category-${category.id}`}>{category.label}</h3>
+              {category.groups.map(group => (
+                <div key={group.id} className="theme-subcategory" role={group.label ? 'group' : undefined}
+                  aria-labelledby={group.label ? `theme-sport-${group.id}` : undefined}>
+                  {group.label && <h4 id={`theme-sport-${group.id}`}>{group.label}</h4>}
+                  {group.themes.map(([key, label, description]) => (
+                    <button type="button" key={key} className="theme-gallery-option"
+                      aria-pressed={theme === key} aria-label={label} aria-description={description}
+                      onKeyDown={navigateGallery} onClick={() => { setTheme(key); onClose(); }}>
                       <span className={`theme-preview ${key}`} aria-hidden="true" />
                       <span className="theme-gallery-caption"><strong>{label}</strong><small>{description}</small></span>
-                      {theme === key && <Check size={14} />}
+                      {theme === key && <Check size={16} className="theme-gallery-active" aria-hidden="true" />}
                     </button>
                   ))}
                 </div>
               ))}
-            </div>
+            </section>
           ))}
+          {!visibleCategories.length && <div className="theme-gallery-empty" role="status">
+            <Search size={23} aria-hidden="true" />
+            <p>No matching themes</p>
+            <button type="button" onClick={() => {
+              setSearch('');
+              setCategoryFilter('all');
+              dialogRef.current.querySelector('input').focus();
+            }}>Clear filters</button>
+          </div>}
         </div>
-      )}
+      </section>
+    </div>
+  );
+}
+function ThemeMenu({ theme, setTheme }) {
+  const [open, setOpen] = useState(false);
+  const host = useViewportOverlayHost();
+  const selected = themesById.get(theme) || THEMES[0];
+  return (
+    <div className="theme-menu">
+      <button className="icon-button theme-trigger" onClick={() => {
+        signalPopover('theme');
+        setOpen(value => !value);
+      }}
+        aria-label={`Choose color theme; current theme ${selected[1]}`}
+        title={`Theme: ${selected[1]}`} aria-expanded={open} aria-haspopup="dialog">
+        <Palette size={17} />
+        <span className="theme-name">{selected[1]}</span>
+      </button>
+      {open && createPortal(<ThemeGallery theme={theme} setTheme={setTheme} onClose={() => setOpen(false)} />, host)}
     </div>
   );
 }
@@ -5624,7 +5647,8 @@ function App() {
               torrents={torrents}
               telemetryHistory={telemetryHistory}
             />
-            {theme === 'matrix' && <MatrixMasthead />}
+            {theme === 'matrix' && <MatrixMasthead counts={torrentCounts}
+              filter={filter} onFilter={setFilter} loading={loading} refreshError={refreshError} />}
             {theme === 'independence' && <USAMasthead />}
             {theme !== 'darkhand' && theme !== 'ocean' && <div className="stats-grid">
               <Stat

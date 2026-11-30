@@ -1,0 +1,149 @@
+/* A short desktop window keeps the full table and the theme's own materials.
+   Reduce the height of the framing and instruments before taking rows away. */
+@media (min-width:761px) and (min-height:541px) and (max-height:760px),
+       (min-width:951px) and (max-height:760px) {
+  :root[data-theme][data-theme] body .workspace > .stats-grid {
+    grid-template-columns:repeat(4,minmax(0,1fr))!important;
+    flex:none!important;
+    gap:7px!important;
+    margin-block:0 9px!important;
+  }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card:nth-child(n) {
+    height:76px!important;
+    min-height:0!important;
+    max-height:none!important;
+    display:flex!important;
+    flex-direction:row!important;
+    align-items:center!important;
+    justify-content:center!important;
+    padding:7px 8px!important;
+    gap:8px!important;
+  }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > div:nth-child(2) {
+    position:static!important;
+    display:flex!important;
+    flex:initial!important;
+    width:auto!important;
+    min-width:0!important;
+    max-width:100%;
+    align-items:flex-start!important;
+    justify-content:center!important;
+    gap:3px!important;
+    overflow:visible;
+    text-align:left!important;
+  }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > div:nth-child(2) :is(span,strong,small) {
+    position:static!important;
+    margin:0!important;
+    transform:none!important;
+    text-align:left!important;
+  }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card span { font-size:11px!important; letter-spacing:.04em!important; }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card strong { font-size:clamp(15px,1.7vw,23px)!important; line-height:1.1!important; }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card small { display:none!important; }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > .stat-icon {
+    position:static!important;
+    flex:none;
+    width:27px!important;
+    height:27px!important;
+    margin:0!important;
+    inset:auto!important;
+  }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > .stat-icon svg { width:21px!important; height:21px!important; }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > .stat-spark {
+    position:absolute!important;
+    inset:auto 8px 4px!important;
+    width:calc(100% - 16px)!important;
+    height:8px!important;
+    margin:0!important;
+    pointer-events:none;
+  }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > .theme-detail { display:none!important; }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card:hover { transform:none!important; }
+
+  :root[data-theme][data-theme] body .workspace > :is(.forest-masthead,.matrix-masthead,.usa-masthead) {
+    flex:none!important;
+    height:clamp(78px,15dvh,114px)!important;
+    min-height:0!important;
+    margin-bottom:9px!important;
+  }
+  :root[data-theme][data-theme] body .workspace > :is(.sports-masthead,.mets-masthead,.yankees-masthead) {
+    flex:none;
+    height:clamp(70px,12dvh,91px)!important;
+    min-height:0!important;
+    margin-bottom:9px!important;
+  }
+  :root[data-theme] body .workspace > :is(.sports-masthead,.mets-masthead,.yankees-masthead) .sports-stadium-thumb {
+    max-height:54px!important;
+  }
+  :root[data-theme="forest"] .forest-feature { padding-block:8px; }
+  :root[data-theme="forest"] .forest-feature h2 { font-size:clamp(20px,2.5vw,30px); margin-block:3px 5px; }
+  :root[data-theme="forest"][data-theme] body .workspace > .stats-grid .stat-card > .stat-spark {
+    inset:auto 9px 4px!important;
+    height:9px!important;
+  }
+  :root[data-theme="terminal"][data-theme] body .workspace > .stats-grid .stat-card:nth-child(n) { height:65px!important; }
+  :root[data-theme="terminal"][data-theme] body .workspace > .stats-grid .stat-card > div:nth-child(2) { align-items:center!important; }
+  :root[data-theme="terminal"][data-theme] body .workspace > .stats-grid .stat-card span { font-size:13px!important; }
+
+  :root[data-theme="sunset"][data-theme] body .sunset-masthead { height:clamp(76px,15dvh,110px); }
+  :root[data-theme="sunset"] .sunset-poster-title { font-size:clamp(52px,9dvh,83px); }
+  :root[data-theme="sunset"][data-theme] body .sunset-ticket-strip .stats-grid .stat-card {
+    min-height:68px!important;
+    padding-block:8px 10px!important;
+  }
+  :root[data-theme="sunset"][data-theme] body .sunset-ticket-strip .stats-grid .stat-card strong {
+    font-size:clamp(17px,2.45vw,26px)!important;
+    margin-block:2px!important;
+  }
+  :root[data-theme="sunset"][data-theme] body .sunset-ticket-strip .stat-card :is(small,.stat-spark) { display:none!important; }
+}
+
+@media (min-width:761px) and (min-height:541px) and (max-height:760px) and (max-width:900px) {
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card:nth-child(n) { gap:5px!important; }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > .stat-icon { width:21px!important; height:21px!important; }
+  :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > .stat-icon svg { width:16px!important; height:16px!important; }
+}
+
+/* A readable command input remains useful even before it is focused. */
+@media (min-width:761px) and (min-height:541px), (min-width:951px) {
+  :root[data-theme="terminal"][data-theme] body .topbar .search-wrap {
+    flex:1 1 240px!important;
+    min-width:0!important;
+    max-width:360px!important;
+  }
+  :root[data-theme="terminal"][data-theme] body .topbar .search-wrap input { flex:1 1 auto; min-width:0; width:100%; }
+  :root[data-theme="terminal"][data-theme] body .topbar .search-wrap input::placeholder { color:var(--muted); opacity:1; }
+}
+
+@media (min-width:761px) and (min-height:541px) and (max-height:760px) and (max-width:980px) {
+  :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]):not([data-theme="light"]):not([data-theme="darkhand"]) .app-shell { --deck-sidebar-size:152px; }
+  :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]):not([data-theme="light"]):not([data-theme="darkhand"]) .app-shell.sidebar-collapsed { --deck-sidebar-size:74px; }
+  :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]) body .sidebar:not(.collapsed) > nav .nav-item {
+    grid-template-columns:15px minmax(0,1fr) 20px;
+    gap:5px;
+    padding-inline:4px!important;
+  }
+  :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]) body .sidebar .nav-item span { font-size:12px; }
+  :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]):not([data-theme="darkhand"]) body .sidebar-bottom .nav-item { width:auto; }
+}
+
+/* Keep every enabled column and supply the full state when text wraps. */
+@media (min-width:761px) and (max-width:1200px) {
+  :root[data-theme][data-theme] body .table-shell .table-state-label {
+    min-width:0;
+    white-space:normal!important;
+    overflow-wrap:anywhere;
+    overflow:visible;
+  }
+}
+
+@media (min-width:1201px) {
+  :root[data-theme="forest"][data-theme] .table-shell .state-badge.downloading { color:#b9f5b6!important; }
+  :root[data-theme="forest"][data-theme] .table-shell .state-badge.seeding { color:#b6eaf7!important; }
+  :root[data-theme="forest"][data-theme] .table-shell .state-badge.paused { color:#f8d5a6!important; }
+}
+
+@media (min-width:761px) and (min-height:541px) and (max-height:760px) and (max-width:980px) {
+  :root[data-theme][data-theme] body .deck-status-rail > .status-ip { display:none!important; }
+}

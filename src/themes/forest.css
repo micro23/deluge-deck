@@ -659,3 +659,47 @@
     display: none!important;
   }
 }
+
+@media (min-width:1100px) and (min-height:761px) {
+  :root[data-theme="forest"][data-theme] body .workspace > .stats-grid {
+    grid-template-columns:1.2fr 1.2fr .85fr .85fr!important;
+    gap:12px!important;
+    margin-bottom:16px!important;
+  }
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card {
+    height:112px!important;
+    min-height:112px!important;
+    padding:14px clamp(10px,1.3vw,22px) 23px!important;
+    flex-direction:row!important;
+    justify-content:flex-start!important;
+    gap:13px!important;
+    background:radial-gradient(ellipse at 13% 108%,#305c4870,transparent 66%),linear-gradient(145deg,#1d3a31,#11271f)!important;
+    border-color:#6f875c!important;
+  }
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card > .stat-icon {
+    width:38px!important; height:38px!important; flex:none;
+    margin:0!important; border-radius:50%!important; background:#223d31!important;
+    border-color:#81975e!important;
+  }
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card > div:nth-child(2) {
+    width:auto!important; min-width:0; align-items:flex-start!important;
+  }
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card > div:nth-child(2) :is(span,strong,small) {
+    text-align:left!important;
+  }
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card > div:nth-child(2) span {
+    color:#d4e5bc!important;
+    font-size:10px!important;
+    letter-spacing:.09em;
+  }
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card strong {
+    font-size:clamp(20px,2vw,31px)!important;
+    text-shadow:none;
+  }
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card > .stat-spark {
+    inset:auto 15px 8px!important;
+    width:calc(100% - 30px)!important;
+    height:12px!important;
+    opacity:.8;
+  }
+}

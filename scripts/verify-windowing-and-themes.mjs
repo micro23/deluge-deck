@@ -93,7 +93,7 @@ try {
     await page.locator('.search-wrap input').first().fill('');
     await page.locator('tbody tr[data-virtual-index]').first().waitFor();
 
-    const choose = async label => { await page.locator('.theme-trigger').click(); await page.getByRole('menuitemradio', { name: new RegExp(`^${label}:`) }).click(); };
+    const choose = async label => { await page.locator('.theme-trigger').click(); await page.getByRole('dialog', { name: 'Dashboard themes' }).getByRole('button', { name: label, exact: true }).click(); };
     // Simulate a failed theme request: the current theme remains intact.
     await page.route('**/themes/sunset-*.json', route => route.fulfill({ status: 503, body: '' }));
     await choose('Sunset');

@@ -42,8 +42,8 @@ test('theme categories cover every persistent theme once with stable sports iden
   const required = { Baseball: ['yankees','mets','dodgers','red-sox','blue-jays','cubs'], Basketball: ['knicks','lakers','warriors','bulls','cavaliers','heat'], Football: ['giants','cowboys','eagles','patriots','chiefs','steelers'], Hockey: ['rangers','blackhawks','penguins','bruins','maple-leafs','canadiens'] };
   for (const [sport, teams] of Object.entries(required)) assert.deepEqual(SPORTS_GROUPS.find(group => group.label === sport).themes, teams);
   const ui = await source();
-  assert.match(ui, /role="group" aria-labelledby=\{`theme-category-\$\{category.id\}`\}/);
-  assert.match(ui, /querySelectorAll\(\s*'\[role="menuitemradio"\]'/);
+  assert.match(ui, /className="theme-category" aria-labelledby=\{`theme-category-\$\{category.id\}`\}/);
+  assert.match(ui, /querySelectorAll\('.theme-gallery-option'\)/);
   const sports = (await Promise.all(['sports.css','sports-expansion.css','mets.css','sports-bespoke.css','yankees.css','sports-heritage.css'].map(file => readFile(path.join(root, 'src/themes', file), 'utf8')))).join('\n');
   assert.doesNotMatch(sports, /data-theme="(?:dark|light|ocean|forest|sunset|terminal|christmas|halloween|valentine|st-patricks|independence|new-year)"/);
   for (const team of THEME_CATEGORIES.find(({ id }) => id === 'sports').themes) {
@@ -231,13 +231,13 @@ test('torrent table exposes current sort direction to assistive technology', asy
 
 test('theme menu supports arrow, Home, and End keyboard navigation', async () => {
   const ui = await source();
-  const theme = ui.slice(ui.indexOf('function ThemeMenu'), ui.indexOf('function SearchField'));
-  assert.match(theme, /const navigateMenu = \(event\)/);
+  const theme = ui.slice(ui.indexOf('function ThemeGallery'), ui.indexOf('function SearchField'));
+  assert.match(theme, /const navigateGallery = \(event\)/);
   assert.match(theme, /ArrowDown/);
   assert.match(theme, /ArrowUp/);
   assert.match(theme, /event\.key === 'Home'/);
   assert.match(theme, /event\.key === 'End'/);
-  assert.match(theme, /role="menuitemradio"/);
+  assert.match(theme, /aria-pressed=\{theme === key\}/);
 });
 
 test('preferences restore focus to the opener when dismissed', async () => {
@@ -408,7 +408,7 @@ test('action shortcuts are modal-aware, busy-aware, and ignore interactive contr
   assert.match(ui, /input,textarea,select,button,a,\[contenteditable="true"\]/);
   assert.match(ui, /const panelOpen = Boolean\(addFiles \|\| detail \|\| menuTorrent\)/);
   assert.match(ui, /if \(event\.key === 'Escape'\) \{[\s\S]*setAddFiles\(null\);[\s\S]*setDetail\(null\);[\s\S]*setMenuTorrent\(null\)/);
-  assert.match(ui, /function ThemeMenu[\s\S]*closeOnEscape[\s\S]*event\.key === 'Escape'/);
+  assert.match(ui, /function ThemeGallery[\s\S]*useDialogDismiss\(onClose, dialogRef\)/);
   assert.match(ui, /onClick=\{\(\) => \{\s*openDetails\(menuTorrent\);\s*setMenuTorrent\(null\);\s*\}\}/);
   assert.match(ui, /useEffect\(\(\) => \{\s*const locked = busy \|\| Boolean\(error\);\s*deckModalState\.locked = locked/);
   const shortcutBlock = ui.slice(ui.indexOf('const keys ='), ui.indexOf('const act ='));
@@ -1018,7 +1018,7 @@ test('every Deck overlay supports Escape and outside-pointer dismissal', async (
     const end = ui.indexOf('\nfunction ', start + 1);
     assert.match(ui.slice(start, end < 0 ? undefined : end), /useDialogDismiss\(onClose, (modalRef|drawerRef|dialogRef)(?:, Boolean\(busy\)|, false, !inline)?\)/, `${name} should use shared dismissal`);
   }
-  assert.match(ui, /function ThemeMenu[\s\S]*usePopoverDismiss\(open, setOpen, menuRef\)/);
+  assert.match(ui, /function ThemeGallery[\s\S]*useDialogDismiss\(onClose, dialogRef\)/);
   assert.match(ui, /function ColumnChooser[\s\S]*useDialogDismiss\(onClose, dialogRef\)/);
   assert.match(ui, /closest\('\.context-menu, \.row-menu'\)/);
   const sidebar = ui.slice(ui.indexOf('function Sidebar'), ui.indexOf('const signalPopover'));

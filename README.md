@@ -4,7 +4,7 @@ Deluge Deck is a keyboard-friendly WebUI for Deluge 2.1 and 2.2. It gives you a 
 
 [Download the latest Deluge Deck plugin](https://github.com/micro23/deluge-deck/releases/latest) · [Release history](CHANGELOG.md) · [Release and build guide](docs/RELEASE.md)
 
-Current version: **1.0.106**
+Current version: **1.0.107**
 
 ## Features
 
@@ -73,7 +73,7 @@ One current preview is shown for each sport.
 4. If your Deluge build lists WebUI plugins separately, enable **DelugeDeck** there too, then reload Deluge Web.
 5. Open your usual Deluge Web address. The plugin uses that same host, port, password, cookies, and SSL configuration; it does not start another listener.
 
-The egg includes Python source and WebUI assets, with no native extensions or bundled interpreter. CI checks plugin loading against Deluge 2.2 on Python 3.11–3.14. The `py3.14` part of the egg filename identifies the build interpreter; it does not require Python 3.14 at runtime. Deluge 1.x / Python 2 is not supported.
+The same egg serves Linux, macOS, and Windows. It contains Python source and WebUI assets. CI checks plugin loading against Deluge 2.2 on Python 3.11–3.14 and exercises the hosted and standalone dashboards against real Deluge 2.2 on all three platforms. The `py3.14` part of the egg filename identifies the build interpreter; it does not require Python 3.14 at runtime. Deluge 1.x / Python 2 is not supported.
 
 ## Run the standalone companion
 

@@ -43,8 +43,17 @@ SHA-256 checksum. Separate Python 3.11–3.14 jobs download that exact artifact,
 reject native extensions and bytecode, verify its checksum, and load all five
 entry points using real Deluge 2.2 plugin base classes. Isolated RPC registrars
 allow resource and lifecycle checks without a running daemon or GTK display.
-These checks establish cross-version plugin loading, not end-to-end daemon or
-Windows compatibility. Packaging tools and GitHub actions are pinned.
+A separate job installs that same egg into a temporary Deluge 2.2 profile on
+Linux, macOS, and Windows. Chromium exercises the hosted plugin and standalone
+companion at full size, in a short desktop window, and at phone width. It also
+adds a paused torrent, opens the file list, and removes the torrent with the
+daemon. The profile, fixture torrent, and services are disposable.
+
+To reproduce the native check locally, install Python 3.12, npm dependencies,
+and a Chromium browser. Build the application and egg, then run
+`node scripts/verify-live-dashboard.mjs` with the same Python dependencies as
+the dashboard smoke job. Set `PYTHON` to the virtual environment’s interpreter
+and `CHROME_PATH` if using an existing Chrome installation.
 
 Deluge 2 disables Python-version filtering during egg discovery. The `py3.14`
 filename suffix identifies the build interpreter; users do not need a different
@@ -52,12 +61,11 @@ egg for each supported Python version. Keep that standard setuptools filename
 rather than merely renaming it. See [Deluge's plugin compatibility guide](https://deluge.readthedocs.io/en/latest/devguide/how-to/update-1.3-plugin.html).
 
 Publishing a GitHub release runs the same checks against the release tag. The
-tag must equal the package version, with an optional `v` prefix. After the build
-and all load checks pass, a separate job verifies the checksum and attaches the
+tag must equal the package version, with an optional `v` prefix. After the build, load checks, and all three native
+platform jobs pass, a separate job verifies the checksum and attaches the
 single egg and checksum using GitHub CLI. Builds and load checks have read-only
 repository access; only the upload job has `contents: write`. It does not install
-dependencies or execute repository code. Duplicate asset filenames fail rather
-than replacing an existing download. Manual runs create CI artifacts only.
+dependencies or execute repository code. The workflow uploads both verified assets. Manual runs create CI artifacts only.
 
 ## Publishing checklist
 

@@ -1,20 +1,110 @@
-/* Preview colors belong to their candidate theme, independent of the active palette. */
-.theme-popover { width: min(440px, calc(100vw - 24px)); display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; padding: 16px; border-radius: 18px; max-height: min(78dvh,720px); overscroll-behavior: contain; }
-.theme-gallery-heading { grid-column: 1/-1; padding: 4px 2px 10px; }
-.theme-gallery-heading>span { display:block; color:var(--cyan); font-size:9px; letter-spacing:.16em; font-weight:800; }
-.theme-gallery-heading>strong { display:block; margin-top:8px; color:var(--text); font-size:20px; letter-spacing:-.04em; }
-.theme-gallery-heading>p { margin:6px 0 0; color:var(--muted); font-size:11px; }
-.theme-popover .theme-gallery-option { display:flex; position:relative; flex-direction:column; align-items:stretch; gap:0; padding:5px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--surface-2); }
-.theme-popover .theme-gallery-option:hover { border-color:var(--cyan); }
-.theme-popover .theme-gallery-option.active { border-color:var(--cyan); background:var(--cyan-soft); }
-.theme-popover .theme-gallery-option:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
-.theme-gallery-option>svg:last-child { position:absolute; top:12px; right:12px; padding:3px; width:22px; height:22px; border-radius:50%; color:var(--accent-fg)!important; background:var(--cyan); }
-.theme-gallery-caption { padding:9px 6px 7px; }
-.theme-gallery-caption strong { display:block; color:var(--text); font-size:12px; }
-.theme-gallery-caption small { display:block; margin-top:4px; color:var(--muted); font-size:10px; line-height:1.5; min-height:30px; }
-/* Actual dashboard captures from the fictional demo library. The candidate
-   image remains independent of the currently selected theme. */
-.theme-preview { display:block; width:100%; height:auto; aspect-ratio:1456 / 900; flex:none; padding:0; border:1px solid #ffffff20; border-radius:7px; background-position:center; background-size:cover; background-repeat:no-repeat; }
+/* The catalog uses the active dashboard palette. Preview art keeps its own colors. */
+.theme-gallery-dialog {
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr);
+  width:min(1040px,100%);
+  height:min(760px,calc(100dvh - 42px));
+  overflow:hidden;
+  border:1px solid var(--line-strong);
+  border-radius:16px;
+  background:var(--surface);
+  color:var(--text);
+  box-shadow:0 28px 90px #0008;
+  font:14px/1.4 system-ui,sans-serif;
+}
+.theme-gallery-heading {
+  display:grid;
+  gap:16px;
+  padding:20px clamp(14px,2.8vw,28px) 16px;
+  background:linear-gradient(155deg,var(--surface-2),var(--surface));
+  border-bottom:1px solid var(--line);
+}
+.theme-gallery-title, .theme-gallery-tools {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+}
+.theme-gallery-title h2 { margin:0; font:650 clamp(22px,3vw,30px)/1.2 system-ui,sans-serif; letter-spacing:-.04em; }
+.theme-gallery-title p { margin:4px 0 0; color:var(--muted); font-size:13px; }
+.theme-gallery-title p strong { margin-left:.45em; color:var(--text); font-weight:650; }
+.theme-gallery-close {
+  display:grid; place-items:center; flex:none; width:44px; height:44px;
+  border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--text);
+}
+.theme-gallery-search {
+  display:flex; align-items:center; flex:1 1 245px; min-width:0; max-width:438px;
+  gap:8px; min-height:44px; padding-inline:12px; border:1px solid var(--line);
+  border-radius:9px; color:var(--muted); background:var(--bg);
+}
+.theme-gallery-search svg { flex:none; }
+.theme-gallery-search input {
+  width:100%; min-width:0; min-height:40px; border:0; outline:0; color:var(--text); background:none; font:inherit;
+}
+.theme-gallery-search input:focus-visible { outline:none!important; }
+.theme-gallery-search input::placeholder { color:var(--muted); opacity:1; }
+.theme-gallery-search:focus-within { border-color:var(--cyan); box-shadow:0 0 0 1px var(--cyan); }
+.theme-gallery-filters {
+  display:flex; flex:none; gap:3px; padding:3px; border:1px solid var(--line); border-radius:9px; background:var(--bg);
+}
+.theme-gallery-filters button {
+  flex:1; min-height:36px; padding:0 clamp(8px,1.5vw,13px); border:0; border-radius:6px;
+  background:none; color:var(--muted); font:600 13px/1 system-ui,sans-serif;
+}
+.theme-gallery-filters button[aria-pressed="true"] { background:var(--cyan); color:var(--accent-fg); }
+.theme-gallery-scroll { overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; padding:16px clamp(12px,2.8vw,28px) 24px; }
+.theme-category + .theme-category { margin-top:24px; }
+.theme-category h3 { margin:0 0 10px; font:650 17px/1.3 system-ui,sans-serif; }
+.theme-subcategory {
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr)); gap:12px; align-items:stretch;
+}
+.theme-subcategory + .theme-subcategory { margin-top:17px; }
+.theme-subcategory h4 { grid-column:1/-1; margin:0; color:var(--muted); font:600 13px/1.35 system-ui,sans-serif; }
+.theme-gallery-option {
+  position:relative; display:flex; flex-direction:column; min-width:0; gap:0; padding:5px;
+  border:1px solid var(--line); border-radius:10px; background:var(--surface-2); color:var(--text);
+  text-align:left; scroll-margin-block:8px;
+}
+.theme-gallery-option:hover, .theme-gallery-option[aria-pressed="true"], .theme-gallery-close:hover { border-color:var(--cyan); }
+.theme-gallery-option[aria-pressed="true"] { box-shadow:inset 0 0 0 1px var(--cyan); }
+.theme-gallery-dialog button:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
+.theme-gallery-active {
+  position:absolute; top:11px; right:11px; width:25px; height:25px; padding:5px;
+  border-radius:50%; color:var(--accent-fg); background:var(--cyan);
+}
+.theme-gallery-caption { padding:9px 7px 7px; }
+.theme-gallery-caption strong { display:block; font-size:14px; }
+.theme-gallery-caption small { display:block; color:var(--muted); margin-top:3px; font-size:12px; line-height:1.4; }
+.theme-preview {
+  display:block; width:100%; aspect-ratio:1456 / 900; flex:none;
+  border:1px solid var(--line); border-radius:6px;
+  background:var(--bg) center / cover no-repeat;
+}
+.theme-preview-error, .theme-gallery-empty {
+  padding:12px; margin-bottom:12px; border:1px solid var(--line); border-radius:9px; color:var(--muted);
+}
+.theme-gallery-empty { display:grid; justify-items:center; gap:8px; padding:36px 12px; }
+.theme-gallery-empty p { margin:0; font-size:16px; font-weight:650; }
+.theme-gallery-dialog :is(.theme-preview-error,.theme-gallery-empty) button {
+  min-height:36px; padding:0 10px; margin-inline-start:5px;
+  border:1px solid var(--line); border-radius:6px; background:var(--surface-2); color:var(--text);
+}
+@media (max-width:640px) {
+  .theme-gallery-dialog { height:min(760px,calc(100dvh - 20px)); border-radius:12px; }
+  .theme-gallery-heading { gap:9px; padding:12px; }
+  .theme-gallery-tools { flex-direction:column; align-items:stretch; gap:7px; }
+  .theme-gallery-search { flex:auto; max-width:none; }
+  .theme-gallery-search input { font-size:16px; }
+  .theme-gallery-filters button { min-height:38px; }
+  .theme-gallery-scroll { padding-top:12px; }
+  .theme-subcategory { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .theme-gallery-caption { padding:7px 4px 5px; }
+}
+@media (max-height:470px) and (min-width:641px) {
+  .theme-gallery-heading { gap:8px; padding-block:10px; }
+  .theme-gallery-dialog { height:calc(100dvh - 20px); }
+}
+
 .theme-preview.dark { background-image:url('./assets/theme-previews/dark-optimized.webp'); }
 .theme-preview.light { background-image:url('./assets/theme-previews/light-optimized.webp'); }
 .theme-preview.ocean { background-image:url('./assets/theme-previews/ocean-optimized.webp'); }
@@ -51,21 +141,11 @@
 .theme-preview.bruins { background-image:url('./assets/theme-previews/bruins-optimized.webp'); }
 .theme-preview.maple-leafs { background-image:url('./assets/theme-previews/maple-leafs-optimized.webp'); }
 .theme-preview.canadiens { background-image:url('./assets/theme-previews/canadiens-optimized.webp'); }
-.theme-gallery-heading { position:sticky; top:-16px; z-index:2; margin:-4px -4px 0; padding:12px 6px; background:var(--surface); border-bottom:1px solid var(--line); }
-.theme-gallery-caption { font-family:system-ui,sans-serif; }
-.theme-category { grid-column:1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-.theme-category-heading { grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; margin-top:8px; padding:7px 2px; border-bottom:1px solid var(--line); color:var(--text); font:700 12px/1.4 system-ui,sans-serif; }
-.theme-category-heading>span { color:var(--muted); font-size:10px; font-weight:500; }
-.theme-subcategory { grid-column:1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-.theme-sport-heading { grid-column:1/-1; display:flex; justify-content:space-between; padding:7px 2px 0; color:var(--muted); font:600 11px/1.4 system-ui,sans-serif; }
-.theme-sport-heading>span { font-size:10px; font-weight:500; }
+.theme-preview.darkhand { background-image:url("./assets/theme-previews/darkhand-optimized.webp"); }
+
 .connection-recovery { display:flex; align-items:center; gap:12px; margin-bottom:20px; padding:14px 16px; border:1px solid var(--amber); border-radius:12px; color:var(--amber); background:var(--surface); }
 .connection-recovery>div { flex:1; min-width:0; }
 .connection-recovery strong { display:block; font-size:13px; }
 .connection-recovery span { display:block; margin-top:4px; color:var(--muted); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 .connection-recovery>svg { flex:none; }
 @media(max-width:480px) { .connection-recovery { flex-wrap:wrap; } .connection-recovery .secondary-button { margin-left:30px; } }
-@media(max-width:760px) { .theme-menu .theme-popover { position:fixed; top:66px; left:12px; right:12px; width:auto; max-height:calc(100dvh - 82px); padding:12px; } }
-@media(prefers-reduced-motion:no-preference) { .theme-gallery-option { transition:border-color .15s,background .15s; } }
-
-.theme-preview.darkhand { background-image:url("./assets/theme-previews/darkhand-optimized.webp"); }

@@ -68,7 +68,7 @@ try {
   assert.equal(await page.getByLabel('Speed chart range', { exact: true }).inputValue(), '129600');
   await page.getByRole('button', { name: /Choose color theme/ }).click();
   const regular = page.getByRole('group', { name: 'Regular themes' });
-  assert.match(await regular.getByRole('menuitemradio').nth(1).getAttribute('aria-label'), /^Darkhand:/);
+  assert.match(await regular.locator('.theme-gallery-option').first().getAttribute('aria-label'), /^Darkhand$/);
   await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
   assert.deepEqual(external, [], 'Darkhand should make no third-party font/icon/telemetry requests');

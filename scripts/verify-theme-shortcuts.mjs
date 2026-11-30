@@ -19,11 +19,9 @@ try {
     assert.equal(await page.evaluate(() => localStorage.getItem('deck-theme')), expected);
   };
   await page.getByRole('button', { name: /Choose color theme/ }).click();
-  const labels = await page.getByRole('menuitemradio').evaluateAll(items => items.map(item => item.getAttribute('aria-label')));
-  assert.deepEqual(labels, THEME_ORDER.map(id => {
-    const [, label, description] = THEMES.find(([key]) => key === id);
-    return `${label}: ${description}`;
-  }));
+  const labels = await page.locator('.theme-gallery-option').evaluateAll(items => items.map(item => item.getAttribute('aria-label')));
+  assert.deepEqual(labels, THEME_ORDER.map(id => THEMES.find(([key]) => key === id)[1]));
+  await page.locator('.theme-gallery-option').first().focus();
   // Keep focus in the picker: each key must visit exactly the next/previous item.
   for (const id of [...THEME_ORDER.slice(1), THEME_ORDER[0]]) await press('t', id);
   for (const id of [...THEME_ORDER.slice(1).reverse(), THEME_ORDER[0]]) await press('Shift+T', id);

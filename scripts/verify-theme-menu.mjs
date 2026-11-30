@@ -11,29 +11,41 @@ const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(`${origin}/api/health`).then(r => r.json())).mode, 'demo');
 const browser = await chromium.launch({ channel:'chrome', headless:true });
 try {
-  for (const width of [1456, 820, 390, 320]) {
-    const page = await browser.newPage({ viewport:{width,height:900}, reducedMotion:'reduce' });
+  for (const [width, height] of [[1600, 900], [1024, 600], [820, 580], [390, 844], [320, 568]]) {
+    const page = await browser.newPage({ viewport:{width,height}, reducedMotion:'reduce' });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('response', response => { if (response.url().startsWith(origin) && response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
     await page.goto(origin, {waitUntil:'networkidle'});
     const trigger = page.getByRole('button', {name:/Choose color theme/});
+    const gallery = page.getByRole('dialog', {name:'Dashboard themes'});
+    const search = gallery.getByRole('searchbox', {name:'Search themes'});
+    const cards = gallery.locator('.theme-gallery-option');
     const open = async () => {
       await trigger.click();
-      await page.getByRole('menu', {name:'Color themes'}).waitFor();
+      await gallery.waitFor();
     };
     await open();
-    assert.equal(await page.getByRole('menuitemradio').count(), THEMES.length);
+    assert.equal(await cards.count(), THEMES.length);
     for (const category of THEME_CATEGORIES) {
-      assert.equal(await page.getByRole('group', {name:category.label}).getByRole('menuitemradio').count(), category.themes.length);
+      assert.equal(await gallery.getByRole('region', {name:category.label}).locator('.theme-gallery-option').count(), category.themes.length);
     }
-    for (const group of SPORTS_GROUPS) assert.equal(await page.getByRole('group', {name:group.label, exact:true}).getByRole('menuitemradio').count(), group.themes.length);
+    for (const group of SPORTS_GROUPS) assert.equal(await gallery.getByRole('group', {name:group.label, exact:true}).locator('.theme-gallery-option').count(), group.themes.length);
+    assert.equal(await search.evaluate(el => el === document.activeElement), true);
+    await gallery.getByRole('button', {name:'Sports', exact:true}).click();
+    await search.fill('Hockey');
+    assert.equal(await cards.count(), SPORTS_GROUPS.find(group => group.label === 'Hockey').themes.length);
+    await search.fill('xyz misses everything');
+    await gallery.getByText('No matching themes').waitFor();
+    await gallery.getByRole('button', {name:'Clear filters'}).click();
+    assert.equal(await cards.count(), THEMES.length);
+    await cards.first().focus();
     await page.keyboard.press('End');
-    assert.equal(await page.locator(':focus').getAttribute('aria-label'), `${last[1]}: ${last[2]}`);
+    assert.equal(await page.locator(':focus').getAttribute('aria-label'), last[1]);
     await page.keyboard.press('ArrowRight');
-    assert.match(await page.locator(':focus').getAttribute('aria-label'), /^Darkhand:/);
+    assert.equal(await page.locator(':focus').getAttribute('aria-label'), 'Darkhand');
     await page.keyboard.press('ArrowLeft');
-    assert.equal(await page.locator(':focus').getAttribute('aria-label'), `${last[1]}: ${last[2]}`);
+    assert.equal(await page.locator(':focus').getAttribute('aria-label'), last[1]);
     await page.keyboard.press('Escape');
     assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
     assert.equal(await trigger.evaluate(el => el === document.activeElement), true);
@@ -41,12 +53,14 @@ try {
       if (requested && !requested.includes(id)) continue;
       await open();
       const [ , label ] = THEMES.find(([key]) => key === id);
-      const item = page.getByRole('menuitemradio', {name:new RegExp(`^${label}:`)});
+      const item = gallery.getByRole('button', {name:label, exact:true});
       await item.scrollIntoViewIfNeeded();
-      const popover = await page.getByRole('menu', {name:'Color themes'}).boundingBox();
+      const popover = await gallery.boundingBox();
       assert.ok(popover.x >= 0 && popover.x + popover.width <= width + 1);
-      assert.ok(popover.y >= 0 && popover.y + popover.height <= 901);
-      assert.match(await item.locator('.theme-preview').evaluate(el => getComputedStyle(el).backgroundImage), /url\(/);
+      assert.ok(popover.y >= 0 && popover.y + popover.height <= height + 1);
+      await page.waitForFunction(label => [...document.querySelectorAll('.theme-gallery-option')]
+        .some(option => option.getAttribute('aria-label') === label &&
+          getComputedStyle(option.querySelector('.theme-preview')).backgroundImage.includes('url(')), label);
       await item.click();
       await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, id);
       assert.equal(await page.locator('html').getAttribute('data-theme'), id);
@@ -60,7 +74,7 @@ try {
       }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
       await open();
-      assert.equal(await page.locator('[aria-checked="true"]').evaluate(el => el === document.activeElement), true);
+      assert.equal(await gallery.getByRole('button', { name: label, exact: true }).getAttribute('aria-pressed'), 'true');
       await page.keyboard.press('Escape');
     }
     assert.deepEqual(errors, []);

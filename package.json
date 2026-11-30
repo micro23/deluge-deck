@@ -1,6 +1,6 @@
 {
   "name": "deluge-deck",
-  "version": "1.0.106",
+  "version": "1.0.107",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "predemo": "npm run build",
     "demo": "node server/index.mjs --demo",
     "verify:deluge": "node scripts/verify-deluge.mjs",
+    "verify:dashboard": "node scripts/verify-compact-dashboard.mjs",
     "verify:themes": "node scripts/verify-theme-layout.mjs",
     "verify:theme-menu": "node scripts/verify-theme-menu.mjs",
     "verify:package-styles": "node scripts/verify-package-styles.mjs",
