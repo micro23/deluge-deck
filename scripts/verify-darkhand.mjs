@@ -67,7 +67,7 @@ try {
   await page.reload();
   assert.equal(await page.getByLabel('Speed chart range', { exact: true }).inputValue(), '129600');
   await page.getByRole('button', { name: /Choose color theme/ }).click();
-  const regular = page.getByRole('group', { name: 'Regular themes' });
+  const regular = page.getByRole('region', { name: 'Regular themes' });
   assert.match(await regular.locator('.theme-gallery-option').first().getAttribute('aria-label'), /^Darkhand$/);
   await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
