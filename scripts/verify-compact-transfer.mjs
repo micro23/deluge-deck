@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { chromium, firefox, webkit } from 'playwright';
+
+const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
+assert.equal((await fetch(`${origin}/api/health`).then(response => response.json())).mode, 'demo');
+const engine = { chromium, firefox, webkit }[process.env.DECK_BROWSER || 'chromium'];
+assert.ok(engine, 'Choose chromium, firefox, or webkit');
+const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {});
+const magnet = 'magnet:?xt=urn:btih:0123456789012345678901234567890123456789&dn=Compact+review';
+const mimeType = 'application/x-bittorrent';
+const album = {
+  name: 'A long torrent title for the complete season.torrent', mimeType,
+  buffer: Buffer.from(`d4:infod5:filesl${Array.from({ length: 100 }, (_, index) => {
+    const name = `Scene-${String(index).padStart(3, '0')}.mkv`;
+    return `d6:lengthi13000e4:pathl7:Season1${name.length}:${name}ee`;
+  }).join('')}eee`),
+};
+const subtitle = { name: 'Subtitles.torrent', mimeType, buffer: Buffer.from('d4:infod6:lengthi12e4:name12:subtitle.txtee') };
+
+async function assertVisibleButton(button, viewportBottom) {
+  const position = await button.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const target = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    const backdrop = element.closest('.transfer-backdrop');
+    const modal = element.closest('.transfer-review');
+    return { bottom: bounds.bottom, hit: element.contains(target), viewport: window.visualViewport.height,
+      sheet: modal.getBoundingClientRect().toJSON(), maxHeight: getComputedStyle(modal).maxHeight,
+      backdrop: backdrop.getBoundingClientRect().toJSON(), viewportStyle: backdrop.getAttribute('style'),
+      top: getComputedStyle(backdrop).top, transition: getComputedStyle(backdrop).transition,
+      variable: getComputedStyle(backdrop).getPropertyValue('--transfer-sheet-height') };
+  });
+  assert.ok(position.bottom <= viewportBottom + 1 && position.hit,
+    `Confirmation stays reachable without scrolling the dialog: ${JSON.stringify({ ...position, viewportBottom })}`);
+}
+
+try {
+  for (const [theme, width, height] of [['light', 320, 568], ['forest', 390, 740], ['ocean', 820, 420], ['darkhand', 1280, 480]]) {
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, reducedMotion: 'reduce' });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(({ theme, magnet }) => {
+      localStorage.setItem('deck-theme', theme);
+      Object.defineProperty(navigator, 'clipboard', { value: { readText: async () => magnet } });
+      // Emulate the visual viewport change produced by an on-screen keyboard.
+      const viewport = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0 });
+      Object.defineProperty(window, 'visualViewport', { value: viewport });
+    }, { theme, magnet });
+    try {
+      await page.goto(origin);
+      const openAdd = () => page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
+      await openAdd();
+      const dialog = page.getByRole('dialog', { name: 'Review torrent', exact: true });
+      const footer = dialog.locator('.modal-foot');
+      const confirm = footer.getByRole('button', { name: 'Add to Deluge', exact: true });
+      await dialog.getByRole('button', { name: 'Paste torrent link', exact: true }).tap();
+      assert.equal(await dialog.getByLabel('Magnet URI').inputValue(), magnet);
+      assert.equal(await dialog.getByLabel('Magnet URI').evaluate(field => document.activeElement === field), false);
+      await assertVisibleButton(confirm, height);
+      await dialog.getByRole('button', { name: 'Torrent files', exact: true }).tap();
+      await dialog.locator('input[type=file]').setInputFiles([album, subtitle]);
+
+      const payload = dialog.getByRole('region', { name: 'Files to download', exact: true });
+      const search = payload.getByRole('searchbox');
+      await search.waitFor();
+      assert.ok(await confirm.isEnabled());
+      assert.equal(await dialog.getByRole('complementary', { name: 'Torrents to add' }).count(), 0);
+      if (width >= 620 && height <= 480) {
+        const firstFile = await payload.getByRole('checkbox', { name: 'Download Season1/Scene-000.mkv' }).boundingBox();
+        assert.ok(firstFile.y + firstFile.height < (await footer.boundingBox()).y,
+          'A visible payload file fits above confirmation in short landscape windows');
+      }
+      if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({
+        path: path.join(process.env.DECK_FILE_SCREENSHOTS, `add-contents-${width}.jpg`), quality: 90,
+      });
+      await payload.getByRole('checkbox', { name: 'Download Season1/Scene-079.mkv', exact: true }).scrollIntoViewIfNeeded();
+      assert.ok(await dialog.locator('.add-form-body').evaluate(element => element.scrollTop > 0));
+      assert.equal(await payload.locator('.payload-file-list').evaluate(element => element.scrollTop), 0);
+      await assertVisibleButton(confirm, height);
+      await search.fill('069');
+      await payload.getByRole('checkbox', { name: 'Download Season1/Scene-069.mkv', exact: true }).waitFor();
+      await dialog.getByRole('button', { name: 'Queue 2', exact: true }).tap();
+      assert.equal(await payload.count(), 0);
+      await dialog.getByRole('button', { name: 'Contents', exact: true }).tap();
+      assert.equal(await search.inputValue(), '069');
+
+      await footer.getByRole('button', { name: 'Options', exact: true }).tap();
+      await dialog.getByText('Add paused', { exact: true }).tap();
+      const destination = dialog.getByRole('textbox', { name: 'Download to', exact: true });
+      await destination.fill('/media/torrents');
+      const keyboardBottom = height - 144;
+      await page.evaluate(({ height }) => {
+        window.visualViewport.height = height;
+        window.visualViewport.offsetTop = 14;
+        window.visualViewport.dispatchEvent(new Event('resize'));
+      }, { height: keyboardBottom - 14 });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await assertVisibleButton(confirm, keyboardBottom);
+      await footer.getByRole('button', { name: 'Back to review', exact: true }).tap();
+      assert.equal(await search.inputValue(), '069');
+      assert.match(await footer.getByRole('status').textContent(), /Paused/);
+      assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+      assert.deepEqual(errors, []);
+      console.log(`Compact Add passed for ${theme} at ${width}×${height}, including the keyboard viewport.`);
+    } finally {
+      await page.close();
+    }
+  }
+} finally {
+  await browser.close();
+}

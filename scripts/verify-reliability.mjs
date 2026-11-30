@@ -255,10 +255,8 @@ try {
     await page.locator('input[type="file"]').setInputFiles([metadata('first.torrent'), metadata('second.torrent')]);
     await page.getByText('test.txt', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Select none', exact: true }).click();
-    await submitAdd();
-    await addError.waitFor();
-    assert.match(await addError.textContent(), /Select at least one payload file in first.torrent/);
-    await returnToReview();
+    await page.getByText('Select at least one file in first.torrent.', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Add to Deluge' }).isDisabled(), true);
     await page.getByRole('button', { name: 'Select all', exact: true }).click();
     freeBytes = -1;
     await submitAdd();
@@ -309,6 +307,7 @@ try {
     await review.getByRole('button', { name: 'Select matches', exact: true }).click();
     assert.equal(await review.getByRole('checkbox', { name: 'Download track-151.flac' }).isChecked(), true);
     assert.ok(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await page.getByRole('button', { name: 'Queue 1', exact: true }).click();
     const priority = page.getByRole('combobox', { name: 'Priority for album.torrent', exact: true });
     await priority.selectOption('0');
     assert.equal(await page.getByRole('button', { name: 'Add to Deluge' }).isDisabled(), true);

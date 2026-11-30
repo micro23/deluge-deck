@@ -27,6 +27,10 @@ test('search can find a collapsed descendant and ignores unrelated branches', ()
   ]);
   assert.equal(view.rows[0].collapsed, false);
   assert.deepEqual(browseFiles(buildFileTree(files), 'missing', new Set()).rows, []);
+  const skipped = browseFiles(buildFileTree(files), 'readme', new Set(['Files']), 'skipped');
+  assert.deepEqual(skipped.indexes, [2]);
+  assert.deepEqual(skipped.rows.map(row => row.name), ['Files', 'readme.txt']);
+  assert.deepEqual(browseFiles(buildFileTree(files), '', new Set(), 'wanted').indexes, [0, 1, 3]);
 });
 
 test('priority vectors use native indexes and preserve every other file', () => {

@@ -132,7 +132,7 @@ test('hosted requests are base-aware and a dashboard drop only opens a review mo
   const dropBlock = source.slice(dropStart, source.indexOf('if (!connected) return', dropStart));
   assert.notEqual(dropBlock.length, 0);
   assert.doesNotMatch(dropBlock, /api\.upload|web\.add_torrents|core\.add_torrent/);
-  assert.match(source, /Nothing is added until you confirm/);
+  assert.match(source, /onClick=\{submit\} disabled=\{busy \|\| !canSubmit\}/);
   assert.match(source, /preferences\.show\(\)/);
   assert.match(source, /authenticateAndConnectHosted\(rpc, password\)/);
 });

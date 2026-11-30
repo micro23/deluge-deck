@@ -699,7 +699,7 @@ test('torrent detail files expose a folder skip and download action', async () =
 test('torrent detail files expose an action for each discovered folder', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
   assert.match(ui, /useMemo\(\(\) => buildFileTree\(files\)/);
-  assert.match(ui, /browseFiles\(fileTree, fileQuery, collapsedFolders\)/);
+  assert.match(ui, /browseFiles\(fileTree, fileQuery, collapsedFolders, filePriorityFilter\)/);
   assert.match(ui, /--file-depth/);
   assert.match(ui, /setFolderPriority\(entry\)/);
   assert.match(ui, /folder-priority-button/);
@@ -712,8 +712,9 @@ test('torrent detail files and folders support inline rename controls', async ()
   assert.match(ui, /function InlineRename/);
   assert.match(ui, /Rename file \$\{entry\.file\.path\}/);
   assert.match(ui, /Rename folder \$\{entry\.folder\}/);
-  assert.match(ui, /rpc\('core\.rename_files'/);
-  assert.match(ui, /rpc\('core\.rename_folder'/);
+  assert.match(ui, /method = 'core\.rename_files'/);
+  assert.match(ui, /method = 'core\.rename_folder'/);
+  assert.match(ui, /rpc\(method, \[torrent\.hash, \.\.\.args\]\)/);
   assert.match(css, /\.inline-rename/);
   assert.match(server, /'core\.rename_files', 'core\.rename_folder'/);
 });
@@ -729,8 +730,8 @@ test('torrent detail files show completion and availability', async () => {
 test('add torrent review supports selecting individual torrent files', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
   assert.match(ui, /selectedAddFiles/);
-  assert.match(ui, /Select at least one torrent file to add/);
-  assert.match(ui, /files\.filter\(\(file\) =>\s*selectedAddFiles\.has\(file\.name\),?\s*\)/);
+  assert.match(ui, /Select at least one file in \$\{emptyPayload\.name\}/);
+  assert.match(ui, /files\.filter\(file => selectedAddFiles\.has\(file\.name\)\)/);
   assert.match(ui, /Select .* for adding/);
   assert.match(css, /\.add-file-chip/);
 });
@@ -746,8 +747,9 @@ test('add torrent review supports per-file priorities', async () => {
   assert.match(css, /\.add-file-priority/);
 });
 
-test('add torrent review keeps large torrent and payload lists independently scrollable', async () => {
+test('add torrent review splits wide panes and uses one scroll surface in compact windows', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/dashboard-polish.css'), 'utf8')]);
+  const transferCss = await readFile(path.join(root, 'src/transfer-forms.css'), 'utf8');
   assert.match(ui, /className="add-review-grid"/);
   assert.match(ui, /className="torrent-review-list"/);
   assert.match(ui, /className="payload-file-list"/);
@@ -756,6 +758,7 @@ test('add torrent review keeps large torrent and payload lists independently scr
   assert.match(css, /\.add-files-panel\s*\{[\s\S]*min-height:0/);
   assert.match(css, /\.torrent-review-list,[\s\S]*\.payload-file-list\s*\{[\s\S]*overflow:auto/);
   assert.match(css, /\.add-modal\s*\{[\s\S]*max-height:min\(900px,calc\(100dvh - 32px\)\)/);
+  assert.match(transferCss, /\.transfer-review \.add-form-body \{ display: block; overflow: auto/);
 });
 
 test('add torrent review supports full and compact storage allocation', async () => {

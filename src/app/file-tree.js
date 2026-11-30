@@ -25,24 +25,26 @@ export function buildFileTree(files) {
   return root;
 }
 
-export function browseFiles(tree, query, collapsed) {
+export function browseFiles(tree, query, collapsed, priorityFilter = 'all') {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const filtering = terms.length || priorityFilter !== 'all';
   const rows = [];
   const indexes = [];
   function visit(parent, depth) {
     for (const entry of parent.children) {
       if (entry.type === 'file') {
-        if (terms.every(term => entry.searchText.includes(term))) {
+        const matchesPriority = priorityFilter === 'all' || wanted(entry.file) === (priorityFilter === 'wanted');
+        if (matchesPriority && terms.every(term => entry.searchText.includes(term))) {
           rows.push({ ...entry, depth });
           indexes.push(entry.index);
         }
-      } else if (!terms.length && collapsed.has(entry.folder)) {
+      } else if (!filtering && collapsed.has(entry.folder)) {
         rows.push({ ...entry, depth, collapsed: true });
       } else {
         const start = rows.length;
         rows.push({ ...entry, depth, collapsed: false });
         visit(entry, depth + 1);
-        if (terms.length && rows.length === start + 1) rows.pop();
+        if (filtering && rows.length === start + 1) rows.pop();
       }
     }
   }

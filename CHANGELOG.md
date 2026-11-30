@@ -1,3 +1,11 @@
+## 1.0.109 — Add Torrent and Files on phones and short windows
+
+- Keep Add to Deluge visible while you scroll through the review or use the on-screen keyboard.
+- Switch between Contents, Queue, and Options in compact windows. Paste a magnet link or torrent URL directly from the clipboard.
+- Keep file rows in view in short landscape windows and show incomplete file selections before submission.
+- Filter files by Wanted or Skipped, tap a filename to select it, and set priorities from a toolbar that stays in reach.
+- Keep the file list visible while Deluge confirms a rename. Catch duplicate destination names before submitting a rename.
+
 ## 1.0.108 — searchable files and faster live updates
 
 - See progress, downloaded size, and ETA in torrent details at desktop and compact sizes.

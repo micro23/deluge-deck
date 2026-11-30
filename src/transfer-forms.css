@@ -2,8 +2,11 @@
 .transfer-review.compact-review { width: min(600px, 100%); }
 .transfer-review .modal-head { align-items: center; padding-bottom: 12px; }
 .transfer-review .modal-head h2 { margin: 0; font-size: 22px; line-height: 1.2; }
-.transfer-review .add-tabs { gap: 4px; }
+.transfer-review .add-form-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.transfer-review .add-tabs { flex: none; gap: 4px; padding-inline: 18px; }
 .transfer-review .add-tabs button { min-height: 42px; font-size: 13px; }
+.transfer-review .review-pane-heading { flex-direction: row; }
+.transfer-review .review-pane-heading > div:first-child { flex: 1; min-width: 0; }
 .transfer-review.compact-review .add-files-panel { flex: 0 0 auto; min-height: 0; border: 0; background: transparent; }
 .transfer-review .empty-torrent-drop {
   width: 100%;
@@ -30,6 +33,7 @@
   background: var(--cyan-soft);
 }
 .transfer-review .empty-torrent-drop strong { font-size: 16px; }
+.transfer-review .add-empty-source { display: grid; justify-items: start; gap: 4px; }
 .transfer-review .empty-torrent-drop span, .transfer-review .modal-foot > span,
 .transfer-review .toggle-row, .transfer-review .path-label, .transfer-review .allocation-label,
 .transfer-review .link-panel label, .transfer-review .link-panel > span { font-size: 13px; }
@@ -77,13 +81,18 @@
 .transfer-review .payload-page .review-bulk-actions { flex-direction: row; }
 .transfer-review .review-bulk-actions button:disabled { opacity: .5; }
 .transfer-review .link-panel { min-height: 0; grid-template-columns: 22px minmax(0, 1fr); }
+.transfer-review .paste-transfer-link { grid-column: 2; justify-self: start; min-height: 36px; margin-block: 5px; font-size: 12px; }
 .transfer-review .link-panel [aria-invalid="true"] { border-color: var(--danger); }
 .transfer-review .link-panel:has([aria-invalid="true"]) > span { color: var(--danger); }
-.transfer-review .add-options { align-items: center; }
+.transfer-review .add-options { flex: none; align-items: center; }
+.transfer-review :is(.add-options, .torrent-review-queue, .torrent-payload-review)[hidden] { display: none; }
 .transfer-review .free-space-status { font-size: 12px; line-height: 1.4; }
 .transfer-review .allocation-label { gap: 8px; }
 .transfer-review .allocation-label select { max-width: 100%; }
 .transfer-review .modal-foot { align-items: center; }
+.transfer-review .add-footer-summary { overflow-wrap: anywhere; }
+.transfer-review .add-footer-actions { display: flex; gap: 8px; justify-content: end; margin-inline-start: auto; }
+.transfer-review .add-footer-summary:empty { display: none; }
 .transfer-review .primary-button:disabled { opacity: .54; cursor: default; }
 .transfer-review .toggle-row { position: relative; min-height: 32px; }
 .transfer-review .toggle-row input {
@@ -121,18 +130,98 @@
   color: var(--muted);
   background: transparent;
 }
-@media (max-width: 760px), (max-height: 550px) {
+@media (max-width: 760px), (max-height: 540px) {
+  .modal-backdrop.transfer-backdrop {
+    --transfer-inset-top: max(8px, env(safe-area-inset-top));
+    --transfer-inset-bottom: max(8px, env(safe-area-inset-bottom));
+    --transfer-sheet-height: calc(var(--transfer-viewport-height, 100dvh) - var(--transfer-inset-top) - var(--transfer-inset-bottom));
+    top: var(--transfer-viewport-top, 0px);
+    bottom: auto;
+    height: var(--transfer-viewport-height, 100dvh);
+    grid-template-rows: minmax(0, 1fr);
+    padding: var(--transfer-inset-top) max(8px, env(safe-area-inset-right)) var(--transfer-inset-bottom) max(8px, env(safe-area-inset-left)) !important;
+  }
+  body .add-modal.transfer-review { width: min(720px, 100%); max-height: var(--transfer-sheet-height) !important; overflow: hidden !important; }
+  body .transfer-review.has-files { height: min(750px, var(--transfer-sheet-height)); }
+  .transfer-backdrop .add-modal.modal-message { max-height: var(--transfer-sheet-height) !important; }
+  .transfer-review .add-form-body { display: block; overflow: auto; overscroll-behavior: contain; }
+  .transfer-review .add-form-body[data-options-view="true"] > :not(.add-options) { display: none; }
+  .transfer-review .modal-head { padding: 8px 12px; }
   .transfer-review .modal-head h2 { font-size: 20px; }
-  .transfer-review .add-tabs button { flex: 1; justify-content: center; padding-inline: 4px; font-size: 12px; }
+  .transfer-review .modal-head .icon-button { width: 44px; height: 44px; }
+  .transfer-review .add-tabs { padding-inline: 9px; }
+  .transfer-review .add-tabs button { flex: 1; justify-content: center; padding-inline: 4px; font-size: 12px; white-space: nowrap; }
+  .transfer-review .add-tabs button svg { width: 14px; height: 14px; }
   .transfer-review .empty-torrent-drop { min-height: 112px; }
+  .transfer-review .add-files-panel { min-height: 0; margin: 8px 9px; overflow: visible; }
+  .transfer-review .add-review-toolbar { min-height: 0; padding: 5px; gap: 5px; }
+  .transfer-review .add-review-toolbar :is(.drop-icon, .add-review-intro, .add-review-summary) { display: none; }
+  .transfer-review .choose-torrent-button { min-height: 42px; padding-inline: 7px; font-size: 12px; }
+  .transfer-review .add-review-views { display: flex; flex: 1; min-width: 0; gap: 4px; }
+  .transfer-review .add-review-views button {
+    display: flex; flex: 1; align-items: center; justify-content: center; gap: 5px;
+    min-height: 42px; padding-inline: 5px; border: 1px solid var(--line);
+    border-radius: 7px; background: var(--surface); color: var(--text); font: 600 12px system-ui, sans-serif;
+  }
+  .transfer-review .add-review-views button[aria-pressed="true"] { border-color: var(--cyan); background: var(--cyan-soft); color: var(--text); }
+  .transfer-review .add-review-views button span { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .transfer-review .add-review-grid { display: block; }
+  .transfer-review .torrent-review-queue { border: 0; }
+  .transfer-review :is(.torrent-review-list, .payload-file-list) { max-height: none; overflow: visible; }
+  .transfer-review .review-pane-heading { min-height: 0; padding: 7px 8px; align-items: center; }
+  .transfer-review .review-pane-heading > div:first-child > span { display: none; }
+  .transfer-review .review-pane-heading > div:first-child > strong { font-size: 12px; }
+  .transfer-review .review-pane-heading > div:first-child > small { font-size: 11px; }
+  .transfer-review .payload-review-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .transfer-review .payload-review-heading > div:first-child { display: contents; }
+  .transfer-review .payload-review-heading strong { grid-column: 1 / -1; }
+  .transfer-review .review-bulk-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+  .transfer-review .review-bulk-actions button { min-height: 36px; padding-inline: 6px; font-size: 11px; }
+  .transfer-review .torrent-review-card { grid-template-columns: 18px minmax(0,1fr) auto 42px; gap: 6px; }
+  .transfer-review .torrent-review-name { min-height: 44px; }
+  .transfer-review .torrent-review-name strong { font-size: 12px; }
+  .transfer-review .torrent-review-name small { font-size: 10px; }
+  .transfer-review .torrent-review-card .add-file-priority { grid-column: 3; min-height: 42px; width: 70px; font-size: 12px; }
+  .transfer-review .torrent-review-card .remove-review-torrent { grid-column: 4; width: 42px; min-height: 42px; }
+  .transfer-review .payload-file-list .payload-file-row { min-height: 44px; }
+  .transfer-review .payload-file-list .payload-file-row span { font-size: 13px; }
+  .transfer-review .payload-file-list .payload-file-row small { font-size: 11px; }
+  .transfer-review .payload-state { min-height: 75px; }
+  .transfer-review .link-panel { margin: 8px 11px; padding: 11px; }
+  .transfer-review .paste-transfer-link { min-height: 42px; }
   .transfer-review :is(.link-panel input, .link-panel textarea, .path-label input, .payload-search input), .login-form input { font-size: 16px; }
   .transfer-review .payload-search input, .transfer-review .payload-page button { min-height: 42px; }
   .transfer-review .toggle-row { min-height: 40px; }
-  .transfer-review .modal-foot { flex-direction: row; }
-  .transfer-review .modal-foot > span { align-self: center; }
-  .transfer-review .modal-foot .primary-button { width: auto; flex-shrink: 0; }
+  .transfer-review .add-options select { font-size: 16px; }
+  .transfer-review .add-options { margin: 0 11px; padding-block: 10px; border-top: 0; }
+  .transfer-review .add-options h3 { grid-column: 1 / -1; margin: 0; font-size: 16px; }
+  .transfer-review .modal-foot {
+    flex-direction: row; flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px;
+    border-top: 1px solid var(--line); background: var(--surface);
+  }
+  .transfer-review .modal-foot > span { min-width: 0; }
+  .transfer-review .add-footer-actions :is(.primary-button, .secondary-button) { width: auto; flex-shrink: 0; min-height: 44px; padding-inline: 10px; }
 }
 @media (max-width: 420px) {
   .transfer-review .modal-foot > span { font-size: 12px; }
+  .transfer-review .add-footer-actions { flex: 1 0 100%; }
+  .transfer-review .add-footer-actions .primary-button { flex: 1; justify-content: center; }
   .transfer-review .allocation-label { grid-column: 1 / -1; }
+}
+
+@media (min-width: 620px) and (max-height: 480px) {
+  .transfer-review .modal-head { padding-block: 4px; }
+  .transfer-review .add-tabs button { min-height: 38px; }
+  .transfer-review .add-files-panel { margin-block: 5px; }
+  .transfer-review .add-review-toolbar { padding-block: 3px; }
+  .transfer-review .payload-review-heading { display: flex; padding-block: 4px; }
+  .transfer-review .payload-review-heading > div:first-child { display: flex; }
+  .transfer-review .payload-browser-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding-block: 4px;
+  }
+  .transfer-review .payload-page { flex-wrap: nowrap; }
+  .transfer-review .payload-page > span { white-space: nowrap; }
+  .transfer-review .modal-foot { padding-block: 5px; }
 }

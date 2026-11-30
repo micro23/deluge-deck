@@ -107,15 +107,27 @@ try {
   await until(() => rpc('web.connected'), 'Deluge daemon connection');
   assert.ok((await rpc('core.get_enabled_plugins')).includes('DelugeDeck'));
 
-  const addFixture = async (page, filename, metainfo, firstPath) => {
+  const addFixture = async (page, filename, metainfo, firstPath, excludedPath) => {
     await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
-    await page.locator('.transfer-review input[type=file]').setInputFiles({
+    const dialog = page.getByRole('dialog', { name: 'Review torrent', exact: true });
+    await dialog.locator('input[type=file]').setInputFiles({
       name: filename, mimeType: 'application/x-bittorrent', buffer: metainfo,
     });
-    await page.getByRole('checkbox', { name: `Download ${firstPath}`, exact: true }).waitFor();
-    await page.getByText('Add paused', { exact: true }).click();
-    await page.getByRole('button', { name: 'Add to Deluge' }).click();
-    await page.locator('.transfer-review').waitFor({ state: 'hidden' });
+    await dialog.getByRole('checkbox', { name: `Download ${firstPath}`, exact: true }).waitFor();
+    if (excludedPath) await dialog.getByRole('checkbox', { name: `Download ${excludedPath}`, exact: true }).uncheck();
+    const options = dialog.getByRole('button', { name: 'Options', exact: true });
+    const submit = dialog.getByRole('button', { name: 'Add to Deluge' });
+    assert.ok(await submit.evaluate(button => {
+      const bounds = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      return button.contains(hit);
+    }), 'Add stays in reach during review');
+    if (await options.isVisible()) await options.click();
+    await dialog.getByText('Add paused', { exact: true }).click();
+    if (await dialog.getByRole('button', { name: 'Back to review', exact: true }).isVisible())
+      await dialog.getByRole('button', { name: 'Back to review', exact: true }).click();
+    await submit.click();
+    await dialog.waitFor({ state: 'hidden' });
   };
   const pages = [];
   for (const [url, native] of [[hosted, true], [companion, false]]) {
@@ -142,6 +154,7 @@ try {
         Buffer.from(`d4:infod6:lengthi${data.length}e4:name16:deck-fixture.txt12:piece lengthi16384e6:pieces20:`),
         createHash('sha1').update(data).digest(), Buffer.from('ee'),
       ]);
+      await page.setViewportSize({ width: 390, height: 690 });
       await addFixture(page, 'deck-fixture.torrent', metainfo, 'deck-fixture.txt');
     }
     const row = page.getByRole('button', { name: 'Open details for deck-fixture.txt', exact: true });
@@ -175,20 +188,27 @@ try {
     await row.click();
     await page.getByRole('tab', { name: 'files', exact: true }).click();
     await page.getByLabel('Priority for deck-fixture.txt', { exact: true }).waitFor();
-    if (native) {
+    {
       await page.getByRole('button', { name: 'Close details', exact: true }).click();
-      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.setViewportSize({ width: 820, height: 420 });
       const nested = Buffer.concat([
         Buffer.from('d4:infod5:filesld6:lengthi1e4:pathl5:Files5:a.txteed6:lengthi1e4:pathl6:Files25:b.txteed6:lengthi1e4:pathl8:root.txteee4:name10:deck-files12:piece lengthi16384e6:pieces20:'),
         createHash('sha1').update('abc').digest(), Buffer.from('ee'),
       ]);
       const nestedHash = createHash('sha1').update(nested.subarray(7, -1)).digest('hex');
-      await addFixture(page, 'deck-files.torrent', nested, 'Files/a.txt');
+      await addFixture(page, 'deck-files.torrent', nested, 'Files/a.txt', 'root.txt');
+      const filesStatus = () => rpc('core.get_torrent_status', [nestedHash, ['files', 'file_priorities']]);
+      await until(async () => (await filesStatus()).file_priorities?.join(',') === '4,4,0', 'compact Add file selection');
       await page.getByRole('button', { name: 'Open details for deck-files', exact: true }).click();
       await page.getByRole('tab', { name: 'files', exact: true }).click();
-      await page.getByRole('button', { name: 'Skip folder deck-files/Files', exact: true }).click();
-      const filesStatus = () => rpc('core.get_torrent_status', [nestedHash, ['files', 'file_priorities']]);
-      await until(async () => (await filesStatus()).file_priorities?.join(',') === '0,4,4', 'scoped native file priorities');
+      await page.getByRole('checkbox', { name: 'Select deck-files/Files/a.txt', exact: true }).check();
+      const selection = page.getByRole('group', { name: 'Selected files', exact: true });
+      await selection.getByRole('combobox', { name: 'Priority for selected files', exact: true }).selectOption('0');
+      await until(async () => (await filesStatus()).file_priorities?.join(',') === '0,4,0', 'scoped native file priorities');
+      const filter = page.getByRole('combobox', { name: 'Filter torrent files', exact: true });
+      await filter.selectOption('skipped');
+      assert.equal(await page.getByLabel('Priority for deck-files/Files2/b.txt', { exact: true }).count(), 0);
+      await filter.selectOption('all');
       await page.getByRole('button', { name: 'Rename folder deck-files/Files', exact: true }).click();
       await page.getByRole('textbox', { name: 'New name for Files', exact: true }).fill('Docs');
       await page.getByRole('button', { name: 'Save name for Files', exact: true }).click();

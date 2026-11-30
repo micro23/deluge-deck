@@ -74,7 +74,7 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     const priorityResponse = () => page.waitForResponse(response =>
       response.request().method() === 'POST' && response.request().postDataJSON()?.method === 'core.set_torrent_file_priorities');
     const selectedPriority = priorityResponse();
-    await panel.getByLabel('Priority for selected files', { exact: true }).selectOption('7');
+    await page.getByLabel('Priority for selected files', { exact: true }).selectOption('7');
     await selectedPriority;
     assert.deepEqual(writes.at(-1)[1][1].slice(0, 4), [7, 7, 1, 4]);
     await search.clear();
@@ -82,6 +82,32 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await panel.getByRole('button', { name: 'Skip folder Files', exact: true }).click();
     await folderPriority;
     assert.deepEqual(writes.at(-1)[1][1].slice(0, 4), [0, 0, 1, 4]);
+    const filter = panel.getByRole('combobox', { name: 'Filter torrent files' });
+    await filter.selectOption('skipped');
+    assert.equal(await panel.locator('.file-row').count(), 2);
+    assert.equal(await panel.getByText('Leave intact.txt').count(), 0);
+    await panel.getByText('Clip 01.mkv', { exact: true }).click();
+    const selectedFile = panel.getByRole('checkbox', { name: 'Select Files/Season One/Clip 01.mkv', exact: true });
+    assert.ok(await selectedFile.isChecked());
+    await page.waitForFunction(() => {
+      const input = document.querySelector('.file-row-selected .file-select:checked');
+      return input && getComputedStyle(input).backgroundColor !== 'rgba(0, 0, 0, 0)';
+    });
+    if (width <= 760 || height <= 540) {
+      const dock = page.getByRole('group', { name: 'Selected files', exact: true });
+      assert.ok(await dock.getByText('1 selected').isVisible());
+      const bounds = await dock.boundingBox();
+      assert.ok(bounds.y + bounds.height <= height + 1, 'File actions stay visible during scrolling');
+    }
+    await page.getByRole('button', { name: 'Clear selection', exact: true }).click();
+    const renameClip = panel.getByRole('button', { name: 'Rename file Files/Season One/Clip 01.mkv', exact: true });
+    await renameClip.click();
+    await panel.getByRole('textbox', { name: 'New name for Clip 01.mkv', exact: true }).fill('Clip 02.mkv');
+    const beforeCollision = writes.length;
+    await panel.getByRole('button', { name: 'Save name for Clip 01.mkv', exact: true }).click();
+    await panel.getByText(/already uses that name/).waitFor();
+    assert.equal(writes.length, beforeCollision, 'A duplicate name must not send a rename RPC');
+    await filter.selectOption('all');
     await panel.getByRole('button', { name: 'Rename folder Files', exact: true }).click();
     await panel.getByRole('textbox', { name: 'New name for Files', exact: true }).press('Escape');
     assert.ok(await panel.getByRole('button', { name: 'Rename folder Files', exact: true }).isVisible());
