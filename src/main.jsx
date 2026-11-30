@@ -63,6 +63,7 @@ import { prepareTheme, activateTheme, loadThemeGallery } from './app/theme-loade
 import { filterTorrents, mapTorrents, queueRank, sortTorrents } from './app/torrent-model.js';
 import { api, pluginMode, rpc } from './app/api.js';
 import { readTransferLink } from './app/transfer-link.js';
+import { browseFiles, buildFileTree, changeFilePriorities, folderRenamePaths, isEntryName } from './app/file-tree.js';
 import { decodeTorrentMetadata } from './app/torrent-metadata.js';
 import { daemonHostStatus, addedHostId } from '../server/hosted-contracts.mjs';
 import { proxyFormValues, proxyConfig } from './app/preferences.js';
@@ -122,6 +123,7 @@ import './menu-layout.css';
 import './fit-columns.css';
 import './transfer-forms.css';
 import './themes/dashboard-density.css';
+import './torrent-details.css';
 import { createPoller } from '../server/polling.mjs';
 
 const VERSION = APP_VERSION;
@@ -487,6 +489,7 @@ function ThemeGallery({ theme, setTheme, onClose }) {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [previewError, setPreviewError] = useState('');
   const [previewAttempt, setPreviewAttempt] = useState(0);
+  const [nearbyPreviews, setNearbyPreviews] = useState(() => new Set());
   useModalFocus(dialogRef);
   useDialogDismiss(onClose, dialogRef);
 
@@ -496,6 +499,18 @@ function ThemeGallery({ theme, setTheme, onClose }) {
     return () => { active = false; };
   }, [previewAttempt]);
   useLayoutEffect(() => { scrollRef.current.scrollTop = 0; }, [search, categoryFilter]);
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!window.IntersectionObserver) return undefined;
+    const observer = new IntersectionObserver(entries => {
+      const visible = entries.filter(entry => entry.isIntersecting);
+      if (!visible.length) return;
+      setNearbyPreviews(current => new Set([...current, ...visible.map(entry => entry.target.dataset.preview)]));
+      visible.forEach(entry => observer.unobserve(entry.target));
+    }, { root: scroller, rootMargin: '160px 0px' });
+    scroller.querySelectorAll('[data-preview]').forEach(preview => observer.observe(preview));
+    return () => observer.disconnect();
+  }, [search, categoryFilter]);
 
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const visibleCategories = THEME_CATEGORIES
@@ -564,7 +579,8 @@ function ThemeGallery({ theme, setTheme, onClose }) {
                     <button type="button" key={key} className="theme-gallery-option"
                       aria-pressed={theme === key} aria-label={label} aria-description={description}
                       onKeyDown={navigateGallery} onClick={() => { setTheme(key); onClose(); }}>
-                      <span className={`theme-preview ${key}`} aria-hidden="true" />
+                      <span className={`theme-preview${!window.IntersectionObserver || nearbyPreviews.has(key) ? ` ${key}` : ''}`}
+                        data-preview={key} aria-hidden="true" />
                       <span className="theme-gallery-caption"><strong>{label}</strong><small>{description}</small></span>
                       {theme === key && <Check size={16} className="theme-gallery-active" aria-hidden="true" />}
                     </button>
@@ -689,6 +705,7 @@ function useDialogDismiss(onClose, ref, blocked = false, enabled = true) {
     if (!enabled) return;
     const dismiss = (event) => {
       const escape = event.type === 'keydown' && event.key === 'Escape';
+      if (escape && event.target.closest?.('[data-local-escape]')) return;
       const outside =
         event.type === 'pointerdown' &&
         ref.current &&
@@ -1008,7 +1025,7 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
     </div>
   );
 }
-function ConnectionManagerModal({ onClose, onConnected }) {
+function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
   const modalRef = useRef(null);
   useModalFocus(modalRef);
   const [hosts, setHosts] = useState([]);
@@ -1054,15 +1071,17 @@ function ConnectionManagerModal({ onClose, onConnected }) {
   const connect = async (host) => {
     setBusy(host.id);
     setError('');
+    onChanging();
     try {
       const connected = await rpc('web.connected').catch(() => false);
       if (connected) await rpc('web.disconnect');
       const result = await rpc('web.connect', [host.id]);
       if (result === false || !await rpc('web.connected'))
         throw new Error(`Deluge could not connect to ${host.host}.`);
-      await onConnected(host);
+      onChanged(host);
       onClose();
     } catch (reason) {
+      onChanged(null);
       setError(reason.message);
     } finally {
       setBusy('');
@@ -1416,6 +1435,7 @@ function Topbar({
   disconnect,
   onPreferences,
   onRefresh,
+  onConnectionChanging,
   onConnectionChanged,
   layoutControls,
 }) {
@@ -1471,7 +1491,8 @@ function Topbar({
         createPortal(
           <ConnectionManagerModal
             onClose={() => setConnectionsOpen(false)}
-            onConnected={onConnectionChanged}
+            onChanging={onConnectionChanging}
+            onChanged={onConnectionChanged}
           />,
           viewportOverlayHost,
         )}
@@ -1897,6 +1918,34 @@ function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, 
   );
 }
 
+const COLUMN_MEASURE_ROWS = 16;
+const measurementText = {
+  name: torrent => torrent.name,
+  state: torrent => torrent.state,
+  size: torrent => formatBytes(torrent.total_size),
+  progress: torrent => `${Number(torrent.progress || 0).toFixed(1)}%`,
+  download: torrent => rate(torrent.download_payload_rate),
+  upload: torrent => rate(torrent.upload_payload_rate),
+  eta: torrent => eta(torrent.eta),
+  ratio: torrent => Number(torrent.ratio || 0).toFixed(2),
+  seeds: torrent => `${torrent.num_seeds || 0} / ${torrent.total_seeds || 0}`,
+  peers: torrent => `${torrent.num_peers || 0} / ${torrent.total_peers || 0}`,
+  added: torrent => torrent.time_added ? '00 September 0000, 00:00' : '—',
+  seedingTime: torrent => elapsedTime(torrent.seeding_time),
+  tracker: torrent => `${torrent.tracker_status || ''} ${torrent.tracker_host || ''}`,
+  queue: torrent => queueRank(torrent) === Number.MAX_SAFE_INTEGER ? '—' : queueRank(torrent) + 1,
+  uploaded: torrent => formatBytes(torrent.total_uploaded),
+};
+function columnMeasureKey(torrents, visibleColumns) {
+  const sample = torrents.slice(0, COLUMN_MEASURE_ROWS);
+  // Changes to the shape of a number can affect the layout. New digits within
+  // the same format and unrendered RPC fields do not need another layout probe.
+  return JSON.stringify(visibleColumns.map(column => sample.map(torrent => {
+    const text = String(measurementText[column](torrent) ?? '');
+    return ['name', 'state', 'tracker'].includes(column) ? text : text.replace(/\d/g, '0');
+  })));
+}
+
 function TorrentTable({
   torrents,
   theme,
@@ -2113,9 +2162,12 @@ function TorrentTable({
     return Object.fromEntries(visibleColumns.map((key, position) => [key, next[position]]));
   };
 
-  // Measure an unconstrained clone so auto widths can both grow and shrink as
-  // data changes. Measuring the live fixed-layout table would only ever report
-  // its already assigned width and would slowly ratchet columns larger.
+  const measureKey = useMemo(
+    () => mobile || theme === 'terminal' ? '' : columnMeasureKey(sortedTorrents, visibleColumns),
+    [sortedTorrents, visibleColumns, mobile, theme],
+  );
+  // An intrinsic probe avoids measuring assigned widths and bounds the amount
+  // of HTML copied even when a non-virtual table contains hundreds of rows.
   useLayoutEffect(() => {
     const table = tableRef.current;
     if (!table || mobile || loading || theme === 'terminal') return undefined;
@@ -2123,8 +2175,14 @@ function TorrentTable({
     let frame = 0;
     const measure = () => {
       if (cancelled || !table.isConnected) return;
-      const clone = table.cloneNode(true);
+      const clone = table.cloneNode(false);
       clone.removeAttribute('style');
+      clone.setAttribute('aria-hidden', 'true');
+      clone.appendChild(table.tHead.cloneNode(true));
+      const body = clone.createTBody();
+      const rows = table.tBodies[0].querySelectorAll('[data-virtual-index]');
+      for (let index = 0; index < Math.min(rows.length, COLUMN_MEASURE_ROWS); index += 1)
+        body.appendChild(rows[index].cloneNode(true));
       clone.classList.add('column-measure-table');
       clone.querySelectorAll('th[data-column]').forEach((header) => {
         header.style.width = 'auto';
@@ -2159,7 +2217,7 @@ function TorrentTable({
       cancelled = true;
       cancelAnimationFrame(frame);
     };
-  }, [loading, sortedTorrents, visibleColumns, mobile, theme]);
+  }, [loading, measureKey, visibleColumns, compactColumns, mobile, theme]);
   const sortLabel =
     (Object.entries(TABLE_SORT_KEYS).find(
       ([, sortKey]) => sortKey === sort.key,
@@ -2602,25 +2660,6 @@ function torrentDate(value, emptyLabel = '—') {
     timeStyle: 'short',
   }).format(date);
 }
-function fileTreeRows(files) {
-  const rows = [];
-  const seenFolders = new Set();
-  files.forEach((file, index) => {
-    const parts = String(file.path || '')
-      .split('/')
-      .filter(Boolean);
-    const folderParts = parts.length > 1 ? parts.slice(0, -1) : ['Files'];
-    for (let depth = 1; depth <= folderParts.length; depth += 1) {
-      const folder = folderParts.slice(0, depth).join('/');
-      if (!seenFolders.has(folder)) {
-        rows.push({ type: 'folder', folder, depth });
-        seenFolders.add(folder);
-      }
-    }
-    rows.push({ type: 'file', file, index, depth: folderParts.length });
-  });
-  return rows;
-}
 function InlineRename({ initialName, onSave, onCancel, busy = false }) {
   const [name, setName] = useState(initialName);
   const input = useRef(null);
@@ -2629,17 +2668,22 @@ function InlineRename({ initialName, onSave, onCancel, busy = false }) {
     input.current?.select();
   }, []);
   return (
-    <span className="inline-rename">
+    <span className="inline-rename" data-local-escape onKeyDown={event => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      if (event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      if (!busy) onCancel();
+    }}>
       <input
         ref={input}
         value={name}
         onChange={(event) => setName(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && !busy) {
             event.preventDefault();
             onSave(name);
           }
-          if (event.key === 'Escape') onCancel();
         }}
         aria-label={`New name for ${initialName}`}
         disabled={busy}
@@ -2663,6 +2707,24 @@ function InlineRename({ initialName, onSave, onCancel, busy = false }) {
     </span>
   );
 }
+function TorrentProgressSummary({ torrent }) {
+  const progress = Math.max(0, Math.min(100, Number(torrent.progress) || 0));
+  const remaining = torrent.state === 'Downloading' ? eta(torrent.eta) : '—';
+  return (
+    <section className="torrent-progress-summary" aria-label="Transfer status">
+      <div className="torrent-progress-heading">
+        <span className={`state-badge ${stateKey(torrent.state)}`}><i />{torrent.state}</span>
+        <strong>{progress.toFixed(1)}%</strong>
+      </div>
+      <progress aria-label="Torrent progress" value={progress} max={100} />
+      <div className="torrent-progress-meta">
+        {torrent.total_done != null && <span>{formatBytes(torrent.total_done)} downloaded</span>}
+        {torrent.total_size > 0 && <span>{formatBytes(torrent.total_size)} total</span>}
+        {remaining !== '—' && <span>{remaining} left</span>}
+      </div>
+    </section>
+  );
+}
 function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs = false }) {
   const drawerRef = useRef(null);
   useModalFocus(drawerRef, !inline);
@@ -2673,6 +2735,12 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
   const [fileState, setFileState] = useState({ status: 'idle', error: '' });
   const [fileAction, setFileAction] = useState({ index: null, error: '' });
   const [selectedFiles, setSelectedFiles] = useState(new Set());
+  const [fileQuery, setFileQuery] = useState('');
+  const [collapsedFolders, setCollapsedFolders] = useState(new Set());
+  const [filePage, setFilePage] = useState(0);
+  const fileSearch = useRef(null);
+  const fileList = useRef(null);
+  const filePanel = useRef(null);
   const [editingPath, setEditingPath] = useState('');
   const [renameState, setRenameState] = useState({ busy: false, error: '' });
   const [options, setOptions] = useState({
@@ -2686,22 +2754,37 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
     error: '',
   });
   const gate = useRef(createRequestGate());
-  const loadFiles = async () => {
+  const loadFiles = async ({ expectedPaths } = {}) => {
     const token = gate.current.begin();
     setFileState({ status: 'loading', error: '' });
-    setFiles([]);
+    if (!expectedPaths) {
+      setFiles([]);
+      setSelectedFiles(new Set());
+      setCollapsedFolders(new Set());
+      setFilePage(0);
+    }
+    // Deluge Web's SessionProxy can serve file paths cached for 1.5 seconds.
+    const delays = expectedPaths ? [0, 150, 350, 1150] : [0, 0];
     let failure;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < delays.length; attempt += 1) {
+      if (delays[attempt]) await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+      if (!gate.current.isCurrent(token)) return;
       try {
         const result = normalizeTorrentFiles(
           await rpc('web.get_torrent_files', [torrent.hash]),
         );
         if (!gate.current.isCurrent(token)) return;
+        const confirmed = !expectedPaths || result.filter((file, position) =>
+          expectedPaths.get(Number(file.index ?? position)) === file.path).length === expectedPaths.size;
+        if (!confirmed && attempt < delays.length - 1) continue;
         setFiles(result);
+        if (expectedPaths) setSelectedFiles(new Set());
         setFileState({ status: 'ready', error: '' });
-        return;
+        return confirmed;
       } catch (error) {
+        if (!gate.current.isCurrent(token)) return;
         failure = error;
+        if (error.status === 401) break;
       }
     }
     if (gate.current.isCurrent(token))
@@ -2710,84 +2793,46 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
         error: failure?.message || 'Deluge did not return file details.',
       });
   };
-  const setFilePriority = async (position, priority) => {
-    const next = files.map((file, index) =>
-      index === position ? { ...file, priority: Number(priority) } : file,
-    );
-    const priorities = [];
-    next.forEach((file, index) => {
-      priorities[
-        Number.isInteger(Number(file.index)) ? Number(file.index) : index
-      ] = Number(file.priority ?? 4);
-    });
-    setFileAction({ index: position, error: '' });
+  const saveFilePriorities = async (indexes, priority, target) => {
+    if (fileAction.index !== null || renameState.busy || !indexes.size) return;
+    setFileAction({ index: target, error: '' });
     try {
-      await rpc('core.set_torrent_file_priorities', [torrent.hash, priorities]);
+      const { next, priorities } = changeFilePriorities(files, indexes, priority);
+      const result = await rpc('core.set_torrent_file_priorities', [torrent.hash, priorities]);
+      if (result === false) throw new Error('Deluge declined the priority change.');
       setFiles(next);
       setFileAction({ index: null, error: '' });
     } catch (reason) {
-      setFileAction({
-        index: null,
-        error: reason.message || 'Deluge could not update this file.',
-      });
+      setFileAction({ index: null, error: reason.message || 'Deluge could not change file priorities.' });
     }
   };
-  const setFileWanted = async (position) =>
-    setFilePriority(position, Number(files[position]?.priority) === 0 ? 4 : 0);
-  const setSelectedPriority = async (priority) => {
-    if (!selectedFiles.size) return;
-    const value = Number(priority);
-    const next = files.map((file, index) =>
-      selectedFiles.has(index) ? { ...file, priority: value } : file,
-    );
-    const priorities = [];
-    next.forEach((file, index) => {
-      priorities[
-        Number.isInteger(Number(file.index)) ? Number(file.index) : index
-      ] = Number(file.priority ?? 4);
-    });
-    setFileAction({ index: 'selection', error: '' });
-    try {
-      await rpc('core.set_torrent_file_priorities', [torrent.hash, priorities]);
-      setFiles(next);
-      setFileAction({ index: null, error: '' });
-    } catch (reason) {
-      setFileAction({
-        index: null,
-        error: reason.message || 'Deluge could not update the selected files.',
-      });
-    }
+  const setFilePriority = (position, priority) => saveFilePriorities(new Set([position]), priority, position);
+  const setFileWanted = (position) => setFilePriority(position, Number(files[position]?.priority ?? 4) === 0 ? 4 : 0);
+  const setSelectedPriority = priority => saveFilePriorities(selectedFiles, priority, 'selection');
+  const setFolderPriority = entry => saveFilePriorities(
+    new Set(entry.indexes), entry.wantedCount > 0 ? 0 : 4, entry.folder,
+  );
+
+  const fileTree = useMemo(() => buildFileTree(files), [files]);
+  const fileView = useMemo(
+    () => browseFiles(fileTree, fileQuery, collapsedFolders),
+    [fileTree, fileQuery, collapsedFolders],
+  );
+  const filePageSize = 80;
+  const filePageCount = Math.max(1, Math.ceil(fileView.rows.length / filePageSize));
+  const visibleFilePage = Math.min(filePage, filePageCount - 1);
+  const visibleFileRows = fileView.rows.slice(visibleFilePage * filePageSize, (visibleFilePage + 1) * filePageSize);
+  const toggleFolder = folder => setCollapsedFolders(current => {
+    const next = new Set(current);
+    if (next.has(folder)) next.delete(folder);
+    else next.add(folder);
+    return next;
+  });
+  const moveFilePage = page => {
+    setFilePage(page);
+    if (filePanel.current) filePanel.current.scrollTop = 0;
+    fileList.current?.focus({ preventScroll: true });
   };
-  const folderFiles = (folder) =>
-    folder === 'Files'
-      ? files
-      : files.filter((file) => file.path.startsWith(`${folder}/`));
-  const setFolderPriority = async (folder, priority) => {
-    const members = new Set(folderFiles(folder));
-    const next = files.map((file) =>
-      members.has(file)
-        ? { ...file, priority: Number(priority) }
-        : file,
-    );
-    const priorities = [];
-    next.forEach((file, index) => {
-      priorities[
-        Number.isInteger(Number(file.index)) ? Number(file.index) : index
-      ] = Number(file.priority ?? 4);
-    });
-    setFileAction({ index: `folder:${folder}`, error: '' });
-    try {
-      await rpc('core.set_torrent_file_priorities', [torrent.hash, priorities]);
-      setFiles(next);
-      setFileAction({ index: null, error: '' });
-    } catch (reason) {
-      setFileAction({
-        index: null,
-        error: reason.message || 'Deluge could not update this folder.',
-      });
-    }
-  };
-  const treeRows = useMemo(() => fileTreeRows(files), [files]);
   const toggleFileSelection = (position) =>
     setSelectedFiles((current) => {
       const next = new Set(current);
@@ -2797,33 +2842,41 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
     });
   const renameEntry = async (entry, nextName) => {
     const trimmed = String(nextName || '').trim();
-    if (!trimmed || trimmed.includes('/') || trimmed.includes('\\')) {
+    if (!isEntryName(trimmed)) {
       setRenameState({
         busy: false,
         error: 'Use a name only, without folder separators.',
       });
       return;
     }
-    setRenameState({ busy: true, error: '' });
-    try {
-      if (entry.type === 'folder')
-        await rpc('core.rename_folder', [
-          torrent.hash, entry.folder,
-          `${entry.folder.slice(0, entry.folder.lastIndexOf('/') + 1)}${trimmed}`,
-        ]);
-      else {
-        const path = entry.file.path;
-        const parent = path.includes('/')
-          ? `${path.slice(0, path.lastIndexOf('/') + 1)}`
-          : '';
-        await rpc('core.rename_files', [
-          torrent.hash,
-          [[Number(entry.file.index ?? entry.index), `${parent}${trimmed}`]],
-        ]);
-      }
-      await loadFiles();
+    if (trimmed === entry.name) {
       setEditingPath('');
       setRenameState({ busy: false, error: '' });
+      return;
+    }
+    setRenameState({ busy: true, error: '' });
+    try {
+      const expectedPaths = new Map();
+      let result;
+      if (entry.type === 'folder') {
+        const [current, destination] = folderRenamePaths(entry.folder, trimmed);
+        for (const position of entry.indexes) {
+          const file = files[position];
+          expectedPaths.set(Number(file.index ?? position), destination + file.path.slice(current.length));
+        }
+        result = await rpc('core.rename_folder', [torrent.hash, current, destination]);
+      } else {
+        const path = entry.file.path;
+        const index = Number(entry.file.index ?? entry.index);
+        const destination = path.slice(0, path.lastIndexOf('/') + 1) + trimmed;
+        expectedPaths.set(index, destination);
+        result = await rpc('core.rename_files', [torrent.hash, [[index, destination]]]);
+      }
+      if (result === false) throw new Error('Deluge declined the rename.');
+      const confirmed = await loadFiles({ expectedPaths });
+      setEditingPath('');
+      setRenameState({ busy: false, unconfirmed: confirmed === false,
+        error: confirmed === false ? 'Deluge has not confirmed the new name.' : '' });
     } catch (reason) {
       setRenameState({
         busy: false,
@@ -2846,6 +2899,7 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
   };
   useEffect(() => {
     setTab('overview');
+    setFileQuery('');
     setFileAction({ index: null, error: '' });
     setSelectedFiles(new Set());
     setEditingPath('');
@@ -2856,9 +2910,15 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
       is_auto_managed: torrent.is_auto_managed !== false,
     });
     setOptionsState({ busy: false, message: '', error: '' });
-    loadFiles();
+    setFiles([]);
+    setFileState({ status: 'idle', error: '' });
+    setCollapsedFolders(new Set());
+    setFilePage(0);
     return () => gate.current.cancel();
   }, [torrent.hash]);
+  useEffect(() => {
+    if (tab === 'files' && fileState.status === 'idle') void loadFiles();
+  }, [tab, fileState.status, torrent.hash]);
   return (
     <>
       {!inline && <div
@@ -2868,6 +2928,7 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
       />}
       <aside
         ref={drawerRef}
+        data-drawer-tab={tab}
         className={`detail-drawer ${inline ? 'dh-inline-details' : ''}`}
         aria-label="Torrent details"
         role={inline ? 'region' : 'dialog'}
@@ -2883,22 +2944,23 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
             <X size={18} />
           </button>
         </div>
-        <div className="drawer-tabs" role="tablist">
+        <div className="drawer-tabs" role="tablist" aria-label="Torrent details views">
           {tabs.map((name) => (
             <button
               key={name}
               id={`drawer-tab-${name}`}
               onClick={() => setTab(name)}
               onKeyDown={(event) => {
-                if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-                  event.preventDefault();
-                  const next = tabs[(tabs.indexOf(name) + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
-                  setTab(next);
-                  document.getElementById(`drawer-tab-${next}`)?.focus();
-                }
+                if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1)
+                  : tabs[(tabs.indexOf(name) + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+                setTab(next);
+                document.getElementById(`drawer-tab-${next}`)?.focus();
               }}
               role="tab"
               aria-selected={tab === name}
+              tabIndex={tab === name ? 0 : -1}
               aria-controls={`drawer-panel-${name}`}
             >
               {name}
@@ -2912,8 +2974,8 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
             role="tabpanel"
             aria-labelledby="drawer-tab-overview"
           >
+            <TorrentProgressSummary torrent={torrent} />
             <div className="detail-grid">
-              <Detail label="Status" value={torrent.state} />
               <Detail
                 label="Seeds"
                 value={swarmCount(torrent.num_seeds, torrent.total_seeds)}
@@ -3044,186 +3106,142 @@ function DetailDrawer({ torrent, onClose, onAction, inline = false, networkTabs 
           <div
             className="drawer-content"
             id="drawer-panel-files"
+            ref={filePanel}
             role="tabpanel"
             aria-labelledby="drawer-tab-files"
           >
-            <div className="files-selection-bar">
-              <span>
-                {selectedFiles.size
-                  ? `${selectedFiles.size} selected`
-                  : 'Select files'}
-              </span>
-              <div className="folder-actions">
-                {selectedFiles.size > 0 && (
-                  <>
+            {(renameState.error || fileAction.error) && <div className="file-action-error" role="alert">
+              {renameState.error || fileAction.error}
+              {renameState.unconfirmed && <button type="button" className="secondary-button small" onClick={() => {
+                setRenameState({ busy: false, error: '' });
+                void loadFiles();
+              }}>Refresh files</button>}
+            </div>}
+            {fileState.status === 'ready' && <div className="files-browser">
+              <label className="files-search">
+                <Search size={16} aria-hidden="true" />
+                <input ref={fileSearch} type="search" value={fileQuery}
+                  aria-label="Search torrent files" placeholder="Search file or folder names…"
+                  onChange={event => { setFileQuery(event.target.value); setFilePage(0); setSelectedFiles(new Set()); setEditingPath(''); }} />
+              </label>
+              <div className="files-selection-bar">
+                <span role="status">
+                  {fileQuery.trim() ? `${fileView.indexes.length} of ${files.length} files` : `${files.length} ${files.length === 1 ? 'file' : 'files'}`}
+                  {selectedFiles.size > 0 && ` · ${selectedFiles.size} selected`}
+                </span>
+                <div className="folder-actions">
+                  {fileView.indexes.length > 1 && <button type="button" className="secondary-button small"
+                    disabled={fileAction.index !== null || renameState.busy}
+                    onClick={() => setSelectedFiles(new Set(fileView.indexes))}>
+                    {fileQuery.trim() ? 'Select matches' : fileView.indexes.length === files.length ? 'Select all files' : 'Select expanded files'}
+                  </button>}
+                  {selectedFiles.size > 0 && <>
                     <select
                       className="file-priority bulk-file-priority"
                       value=""
-                      onChange={(event) =>
-                        setSelectedPriority(event.target.value)
-                      }
-                      disabled={fileAction.index !== null}
+                      onChange={(event) => setSelectedPriority(event.target.value)}
+                      disabled={fileAction.index !== null || renameState.busy}
                       aria-label="Priority for selected files"
                     >
-                      <option value="" disabled>
-                        Set priority…
-                      </option>
+                      <option value="" disabled>Set priority…</option>
                       <option value="0">Skip selected</option>
                       <option value="1">Low selected</option>
                       <option value="4">Normal selected</option>
                       <option value="7">High selected</option>
                     </select>
-                    <button
-                      className="secondary-button small"
-                      onClick={() => setSelectedFiles(new Set())}
-                    >
-                      Clear selection
-                    </button>
-                  </>
-                )}
+                    <button className="secondary-button small" onClick={() => {
+                      setSelectedFiles(new Set());
+                      fileSearch.current?.focus();
+                    }}>Clear selection</button>
+                  </>}
+                </div>
               </div>
-            </div>
-            <div className="file-list">
-              {treeRows.map((entry) =>
-                entry.type === 'folder' ? (
-                  <div
-                    className="file-folder-row"
-                    key={`folder-${entry.folder}`}
-                    style={{ paddingLeft: `${10 + (entry.depth || 1) * 16}px` }}
-                  >
-                    {editingPath === entry.folder ? (
-                      <InlineRename
-                        initialName={
-                          entry.folder.split('/').pop() || entry.folder
-                        }
-                        onSave={(name) => renameEntry(entry, name)}
-                        onCancel={() => setEditingPath('')}
-                        busy={renameState.busy}
-                      />
-                    ) : (
-                      <>
-                        <FolderOpen size={14} />
-                        <strong>{entry.folder}</strong>
-                        <button
-                          className="folder-priority-button"
-                          onClick={() =>
-                            setFolderPriority(
-                              entry.folder,
-                              folderFiles(entry.folder).every(
-                                (file) => Number(file.priority) === 0,
-                              )
-                                ? 4
-                                : 0,
-                            )
-                          }
-                          disabled={fileAction.index !== null}
-                          aria-label={`${folderFiles(entry.folder).every((file) => Number(file.priority) === 0) ? 'Download' : 'Skip'} folder ${entry.folder}`}
-                        >
-                          {folderFiles(entry.folder).every(
-                            (file) => Number(file.priority) === 0,
-                          )
-                            ? 'Download'
-                            : 'Skip'}
-                        </button>
-                        <button
-                          className="icon-button"
-                          onClick={() => setEditingPath(entry.folder)}
-                          disabled={renameState.busy}
-                          aria-label={`Rename folder ${entry.folder}`}
-                        >
-                          <Pencil size={13} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <div
-                    className="file-row"
-                    key={`${entry.file.path}-${entry.index}`}
-                    style={{ paddingLeft: `${10 + (entry.depth || 0) * 16}px` }}
-                  >
-                    <input
-                      className="file-select"
-                      type="checkbox"
-                      checked={selectedFiles.has(entry.index)}
-                      onChange={() => toggleFileSelection(entry.index)}
-                      aria-label={`Select ${entry.file.path}`}
-                    />
-                    {editingPath === entry.file.path ? (
-                      <InlineRename
-                        initialName={
-                          entry.file.path.split('/').pop() || entry.file.path
-                        }
-                        onSave={(name) => renameEntry(entry, name)}
-                        onCancel={() => setEditingPath('')}
-                        busy={renameState.busy}
-                      />
-                    ) : (
-                      <>
-                        <FileArchive size={15} />
-                        <span>{entry.file.path}</span>
-                        <button
-                          className="icon-button"
-                          onClick={() => setEditingPath(entry.file.path)}
-                          disabled={renameState.busy}
-                          aria-label={`Rename file ${entry.file.path}`}
-                        >
-                          <Pencil size={13} />
-                        </button>
-                      </>
-                    )}
-                    <select
-                      className="file-priority"
-                      value={Number(entry.file.priority ?? 4)}
-                      onChange={(event) =>
-                        setFilePriority(entry.index, event.target.value)
-                      }
-                      disabled={fileAction.index !== null || renameState.busy}
-                      aria-label={`Priority for ${entry.file.path}`}
-                    >
-                      <option value="0">Skip</option>
-                      <option value="1">Low</option>
-                      <option value="4">Normal</option>
-                      <option value="7">High</option>
-                    </select>
-                    <button
-                      className="file-wanted-toggle"
-                      onClick={() => setFileWanted(entry.index)}
-                      disabled={fileAction.index !== null || renameState.busy}
-                      aria-pressed={Number(entry.file.priority) !== 0}
-                      aria-label={
-                        Number(entry.file.priority) === 0
-                          ? 'Download file'
-                          : 'Skip file'
-                      }
-                    >
-                      {fileAction.index === entry.index ? (
-                        <RefreshCw className="spin" size={12} />
-                      ) : Number(entry.file.priority) === 0 ? (
-                        'Skipped'
-                      ) : (
-                        'Download'
-                      )}
-                    </button>
-                    <small>
-                      {formatBytes(entry.file.size)} ·{' '}
-                      {Number(entry.file.progress ?? 0).toFixed(0)}% complete ·{' '}
-                      {entry.file.availability == null
-                        ? 'Availability —'
-                        : `Availability ${Number(entry.file.availability).toFixed(2)}`}
-                    </small>
-                  </div>
-                ),
-              )}
-            </div>
-            {renameState.error && (
-              <div className="file-action-error" role="alert">
-                {renameState.error}
-              </div>
-            )}
-            {fileAction.error && (
-              <div className="file-action-error" role="alert">
-                {fileAction.error}
+            </div>}
+            {fileState.status === 'ready' && filePageCount > 1 && <nav className="file-pagination" aria-label="File pages">
+              <button className="secondary-button small" onClick={() => moveFilePage(visibleFilePage - 1)} disabled={visibleFilePage === 0}>Previous</button>
+              <span role="status">Page {visibleFilePage + 1} of {filePageCount}</span>
+              <button className="secondary-button small" onClick={() => moveFilePage(visibleFilePage + 1)} disabled={visibleFilePage === filePageCount - 1}>Next</button>
+            </nav>}
+            {fileState.status === 'loading' && <p className="file-status" role="status">Loading files…</p>}
+            {fileState.status === 'error' && <div className="file-action-error" role="alert">
+              {fileState.error} <button className="secondary-button small" onClick={() => loadFiles()}>Retry files</button>
+            </div>}
+            {fileState.status === 'ready' && (
+              <div className="file-list" ref={fileList} tabIndex={-1} role="region" aria-label="Torrent files">
+                {!visibleFileRows.length && <p className="file-status">
+                  {files.length ? 'No files match this search.' : 'Deluge has not reported any files for this torrent.'}
+                </p>}
+                {visibleFileRows.map(entry => {
+                  const indent = { '--file-depth': Math.min(entry.depth, 4) };
+                  if (entry.type === 'folder') {
+                    const folderAction = entry.wantedCount > 0 ? 'Skip' : 'Download';
+                    return (
+                      <div className="file-folder-row" key={`folder-${entry.folder}`} style={indent}>
+                        {editingPath === entry.folder ? <InlineRename
+                          initialName={entry.name} onSave={name => renameEntry(entry, name)}
+                          onCancel={() => setEditingPath('')} busy={renameState.busy} />
+                          : <>
+                            <button className="file-folder-expand" type="button" disabled={Boolean(fileQuery.trim())}
+                              aria-expanded={!entry.collapsed} aria-label={`${entry.collapsed ? 'Expand' : 'Collapse'} ${entry.folder}`}
+                              onClick={() => toggleFolder(entry.folder)}>
+                              <ChevronRight size={14} aria-hidden="true" />
+                              <FolderOpen size={16} aria-hidden="true" />
+                              <strong title={entry.folder}>{entry.name}</strong>
+                              <span>{entry.indexes.length}</span>
+                            </button>
+                            <button className="folder-priority-button"
+                              onClick={() => setFolderPriority(entry)}
+                              disabled={fileAction.index !== null || renameState.busy}
+                              aria-label={`${folderAction} folder ${entry.folder}`}>{folderAction}</button>
+                            <button className="icon-button" onClick={() => setEditingPath(entry.folder)}
+                              disabled={fileAction.index !== null || renameState.busy} aria-label={`Rename folder ${entry.folder}`}>
+                              <Pencil size={14} />
+                            </button>
+                          </>}
+                      </div>
+                    );
+                  }
+                  const skipped = Number(entry.file.priority ?? 4) === 0;
+                  return (
+                    <div className={`file-row${selectedFiles.has(entry.index) ? ' file-row-selected' : ''}`}
+                      key={`${entry.file.path}-${entry.index}`} style={indent}>
+                      <input className="file-select" type="checkbox"
+                        checked={selectedFiles.has(entry.index)}
+                        onChange={() => toggleFileSelection(entry.index)}
+                        aria-label={`Select ${entry.file.path}`} />
+                      {editingPath === entry.file.path ? <InlineRename
+                        initialName={entry.name} onSave={name => renameEntry(entry, name)}
+                        onCancel={() => setEditingPath('')} busy={renameState.busy} />
+                        : <>
+                          <FileArchive size={16} aria-hidden="true" />
+                          <span className="file-row-name" title={entry.file.path}>{entry.name}</span>
+                          <button className="icon-button" onClick={() => setEditingPath(entry.file.path)}
+                            disabled={fileAction.index !== null || renameState.busy} aria-label={`Rename file ${entry.file.path}`}>
+                            <Pencil size={14} />
+                          </button>
+                        </>}
+                      <small>
+                        {formatBytes(entry.file.size)} · {Math.round((Number(entry.file.progress) || 0) * 100)}% complete
+                        {Number.isFinite(Number(entry.file.availability)) && entry.file.availability != null &&
+                          ` · Availability ${Number(entry.file.availability).toFixed(2)}`}
+                      </small>
+                      <select className="file-priority" value={Number(entry.file.priority ?? 4)}
+                        onChange={event => setFilePriority(entry.index, event.target.value)}
+                        disabled={fileAction.index !== null || renameState.busy}
+                        aria-label={`Priority for ${entry.file.path}`}>
+                        <option value="0">Skip</option>
+                        <option value="1">Low</option>
+                        <option value="4">Normal</option>
+                        <option value="7">High</option>
+                      </select>
+                      <button className="file-wanted-toggle" onClick={() => setFileWanted(entry.index)}
+                        disabled={fileAction.index !== null || renameState.busy}
+                        aria-pressed={!skipped} aria-label={skipped ? 'Download file' : 'Skip file'}>
+                        {fileAction.index === entry.index ? <RefreshCw className="spin" size={12} /> : skipped ? 'Skipped' : 'Wanted'}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -3537,7 +3555,7 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
     setError('');
     try {
       if (target.kind === 'folder')
-        await rpc('core.rename_folder', [torrent.hash, target.path, nextName]);
+        await rpc('core.rename_folder', [torrent.hash, ...folderRenamePaths(target.path, nextName)]);
       else {
         const parent = target.path.includes('/')
           ? `${target.path.slice(0, target.path.lastIndexOf('/') + 1)}`
@@ -4403,6 +4421,93 @@ function AddModal({
     />
   );
 }
+function PayloadReview({ name, payload, selection, setSelection }) {
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  const list = useRef(null);
+  const pageSize = 80;
+  const matches = useMemo(() => {
+    const entries = payload?.files || [];
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return terms.length ? entries.filter(entry => {
+      const path = entry.path.toLowerCase();
+      return terms.every(term => path.includes(term));
+    }) : entries;
+  }, [payload, query]);
+  const selectedBytes = useMemo(() => payload?.files.reduce((bytes, entry) =>
+    bytes + (selection.has(entry.index) ? entry.size : 0), 0) || 0, [payload, selection]);
+  const scoped = Boolean(query.trim());
+  const first = Math.min(page, Math.max(0, Math.ceil(matches.length / pageSize) - 1)) * pageSize;
+  const last = Math.min(first + pageSize, matches.length);
+  const selectMatches = selected => setSelection(current => {
+    if (!scoped) return new Set(selected ? matches.map(entry => entry.index) : []);
+    const next = new Set(current);
+    matches.forEach(({ index }) => selected ? next.add(index) : next.delete(index));
+    return next;
+  });
+  const goToPage = next => {
+    setPage(next);
+    if (list.current) list.current.scrollTop = 0;
+  };
+
+  return (
+    <section className="torrent-payload-review" aria-label="Files to download">
+      <div className="review-pane-heading payload-review-heading">
+        <div>
+          <span>FILES TO DOWNLOAD</span>
+          <strong title={name}>{name}</strong>
+          <small>{payload?.status === 'ready'
+            ? `${selection.size} of ${payload.files.length} selected · ${formatBytes(selectedBytes)}`
+            : 'Reviewing torrent metadata'}</small>
+        </div>
+        {payload?.status === 'ready' && <div className="review-bulk-actions">
+          <button type="button" disabled={!matches.length} onClick={() => selectMatches(true)}>{scoped ? 'Select matches' : 'Select all'}</button>
+          <button type="button" disabled={!matches.length} onClick={() => selectMatches(false)}>{scoped ? 'Clear matches' : 'Select none'}</button>
+        </div>}
+      </div>
+      {payload?.status === 'ready' && payload.files.length >= 10 && (
+        <div className="payload-browser-controls">
+          <label className="payload-search">
+            <Search size={15} aria-hidden="true" />
+            <input type="search" aria-label="Search files to download" placeholder="Search file paths…"
+              value={query} onChange={event => { setQuery(event.target.value); goToPage(0); }} />
+          </label>
+          {(scoped || matches.length > pageSize) && <div className="payload-page" role="group" aria-label="File pages">
+            <span role="status">{matches.length ? `${first + 1}–${last} of ${matches.length}` : '0 matches'}</span>
+            {matches.length > pageSize && <div className="review-bulk-actions">
+              <button type="button" onClick={() => goToPage(first / pageSize - 1)} disabled={first === 0}>Previous files</button>
+              <button type="button" onClick={() => goToPage(first / pageSize + 1)} disabled={last === matches.length}>Next files</button>
+            </div>}
+          </div>}
+        </div>
+      )}
+      <div className="payload-file-list" ref={list}>
+        {payload?.status === 'loading' && <div className="payload-state"><RefreshCw className="spin" size={18} /> Reading torrent contents…</div>}
+        {payload?.status === 'error' && <div className="payload-state payload-error"><AlertTriangle size={18} /> {payload.error}</div>}
+        {payload?.status === 'ready' && !matches.length && <div className="payload-state">
+          {scoped ? 'No file paths match your search.' : 'This torrent has no downloadable files.'}
+        </div>}
+        {matches.slice(first, last).map(entry => (
+          <label className="payload-file-row" key={entry.index}>
+            <input type="checkbox" checked={selection.has(entry.index)} aria-label={`Download ${entry.path}`}
+              onChange={event => {
+                const checked = event.target.checked;
+                setSelection(current => {
+                  const next = new Set(current);
+                  if (checked) next.add(entry.index);
+                  else next.delete(entry.index);
+                  return next;
+                });
+              }} />
+            <FileArchive size={14} aria-hidden="true" />
+            <span title={entry.path}>{entry.path}</span>
+            <small>{formatBytes(entry.size)}</small>
+          </label>
+        ))}
+      </div>
+    </section>
+  );
+}
 function AddTorrentModal({
   initialFiles = [],
   initialLink,
@@ -4444,6 +4549,7 @@ function AddTorrentModal({
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
   const input = useRef();
+  const inspections = useRef(new Map());
   useEffect(() => {
     const locked = busy || Boolean(error);
     deckModalState.locked = locked;
@@ -4455,13 +4561,16 @@ function AddTorrentModal({
   }, [busy, error, onModalState]);
   const inspectTorrentFiles = (items) => {
     Array.from(items || []).forEach(async (file) => {
+      inspections.current.set(file.name, file);
       setTorrentPayloads((current) => ({
         ...current,
         [file.name]: { status: 'loading', files: [] },
       }));
       try {
         if (file.size > 64 * 1024 * 1024) throw new Error('This torrent metadata file is too large.');
-        const metadataFiles = decodeTorrentMetadata(await file.arrayBuffer());
+        const bytes = await file.arrayBuffer();
+        if (inspections.current.get(file.name) !== file) return;
+        const metadataFiles = decodeTorrentMetadata(bytes);
         const payloadFiles = metadataFiles.filter(entry => !entry.padding);
         setTorrentPayloads((current) => ({
           ...current,
@@ -4472,6 +4581,7 @@ function AddTorrentModal({
           [file.name]: new Set(payloadFiles.map((entry) => entry.index)),
         }));
       } catch (reason) {
+        if (inspections.current.get(file.name) !== file) return;
         setTorrentPayloads((current) => ({
           ...current,
           [file.name]: {
@@ -4487,7 +4597,7 @@ function AddTorrentModal({
     if (initialFiles.length) inspectTorrentFiles(initialFiles);
   }, []);
   const addFiles = (items) => {
-    const names = new Set(files.map((file) => file.name));
+    const names = new Set(inspections.current.keys());
     const incoming = Array.from(items || []);
     const next = incoming.filter((file) => {
       if (!file.name?.toLowerCase().endsWith('.torrent') || names.has(file.name)) return false;
@@ -4520,9 +4630,28 @@ function AddTorrentModal({
   const activePayloadSelection = activeTorrent
     ? selectedPayloadFiles[activeTorrent.name] || new Set()
     : new Set();
-  const activeSelectedBytes = (activePayload?.files || [])
-    .filter((entry) => activePayloadSelection.has(entry.index))
-    .reduce((total, entry) => total + Number(entry.size || 0), 0);
+  const setTorrentIncluded = (name, included) => {
+    setSelectedAddFiles(current => {
+      const next = new Set(current);
+      if (included) next.add(name);
+      else next.delete(name);
+      return next;
+    });
+  };
+  const removeReviewTorrent = (name) => {
+    inspections.current.delete(name);
+    const remaining = files.filter(file => file.name !== name);
+    setFiles(remaining);
+    setTorrentIncluded(name, false);
+    for (const update of [setTorrentPayloads, setSelectedPayloadFiles, setAddFilePriorities]) {
+      update(current => {
+        const next = { ...current };
+        delete next[name];
+        return next;
+      });
+    }
+    if (activeTorrent?.name === name) setActiveTorrentName(remaining[0]?.name || '');
+  };
   const selectedTorrentCount = files.filter((file) =>
     selectedAddFiles.has(file.name),
   ).length;
@@ -4797,28 +4926,22 @@ function AddTorrentModal({
                     </div>
                   </div>
                   <div className="torrent-review-list">
-                    {files.map((file, index) => {
+                    {files.map((file) => {
                       const payload = torrentPayloads[file.name];
                       const selectedCount = selectedPayloadFiles[file.name]?.size || 0;
                       const isActive = activeTorrent?.name === file.name;
+                      const included = selectedAddFiles.has(file.name);
                       return (
                         <div
-                          key={`${file.name}-${index}`}
-                          className={`torrent-review-card ${isActive ? 'active' : ''} ${selectedAddFiles.has(file.name) ? '' : 'excluded'}`}
+                          key={file.name}
+                          className={`torrent-review-card ${isActive ? 'active' : ''} ${included ? '' : 'excluded'}`}
                           onClick={() => setActiveTorrentName(file.name)}
                         >
                           <input
                             type="checkbox"
-                            checked={selectedAddFiles.has(file.name)}
+                            checked={included}
                             onClick={(event) => event.stopPropagation()}
-                            onChange={() =>
-                              setSelectedAddFiles((current) => {
-                                const next = new Set(current);
-                                if (next.has(file.name)) next.delete(file.name);
-                                else next.add(file.name);
-                                return next;
-                              })
-                            }
+                            onChange={event => setTorrentIncluded(file.name, event.target.checked)}
                             aria-label={`Select ${file.name} for adding`}
                           />
                           <button
@@ -4841,13 +4964,12 @@ function AddTorrentModal({
                           </button>
                           <select
                             className="add-file-priority"
-                            value={Number(addFilePriorities[file.name] ?? 4)}
-                            onChange={(event) =>
-                              setAddFilePriorities((current) => ({
-                                ...current,
-                                [file.name]: Number(event.target.value),
-                              }))
-                            }
+                            value={included ? addFilePriorities[file.name] ?? 4 : 0}
+                            onChange={event => {
+                              const priority = Number(event.target.value);
+                              setTorrentIncluded(file.name, priority > 0);
+                              if (priority) setAddFilePriorities(current => ({ ...current, [file.name]: priority }));
+                            }}
                             onClick={(event) => event.stopPropagation()}
                             aria-label={`Priority for ${file.name}`}
                           >
@@ -4861,15 +4983,7 @@ function AddTorrentModal({
                             className="remove-review-torrent"
                             onClick={(event) => {
                               event.stopPropagation();
-                              const remaining = files.filter((_, item) => item !== index);
-                              setFiles(remaining);
-                              setSelectedAddFiles((current) => {
-                                const next = new Set(current);
-                                next.delete(file.name);
-                                return next;
-                              });
-                              if (activeTorrent?.name === file.name)
-                                setActiveTorrentName(remaining[0]?.name || '');
+                              removeReviewTorrent(file.name);
                             }}
                             aria-label={`Remove ${file.name}`}
                           >
@@ -4887,77 +5001,11 @@ function AddTorrentModal({
                   )}
                 </aside>
 
-                <section className="torrent-payload-review" aria-label="Files to download">
-                  <div className="review-pane-heading payload-review-heading">
-                    <div>
-                      <span>FILES TO DOWNLOAD</span>
-                      <strong title={activeTorrent?.name}>{activeTorrent?.name}</strong>
-                      <small>
-                        {activePayload?.status === 'ready'
-                          ? `${activePayloadSelection.size} of ${activePayload.files.length} selected · ${formatBytes(activeSelectedBytes)}`
-                          : 'Reviewing torrent metadata'}
-                      </small>
-                    </div>
-                    {activePayload?.status === 'ready' && (
-                      <div className="review-bulk-actions">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedPayloadFiles((current) => ({
-                              ...current,
-                              [activeTorrent.name]: new Set(
-                                activePayload.files.map((entry) => entry.index),
-                              ),
-                            }))
-                          }
-                        >
-                          Select all
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedPayloadFiles((current) => ({
-                              ...current,
-                              [activeTorrent.name]: new Set(),
-                            }))
-                          }
-                        >
-                          Select none
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  <div className="payload-file-list">
-                    {activePayload?.status === 'loading' && (
-                      <div className="payload-state"><RefreshCw className="spin" size={18} /> Reading torrent contents…</div>
-                    )}
-                    {activePayload?.status === 'error' && (
-                      <div className="payload-state payload-error">
-                        <AlertTriangle size={18} /> {activePayload.error}
-                      </div>
-                    )}
-                    {activePayload?.files.map((entry) => (
-                      <label className="payload-file-row" key={`${activeTorrent.name}-${entry.index}`}>
-                        <input
-                          type="checkbox"
-                          checked={activePayloadSelection.has(entry.index)}
-                          onChange={() =>
-                            setSelectedPayloadFiles((current) => {
-                              const next = new Set(current[activeTorrent.name] || []);
-                              if (next.has(entry.index)) next.delete(entry.index);
-                              else next.add(entry.index);
-                              return { ...current, [activeTorrent.name]: next };
-                            })
-                          }
-                          aria-label={`Download ${entry.path}`}
-                        />
-                        <FileArchive size={14} />
-                        <span title={entry.path}>{entry.path}</span>
-                        <small>{formatBytes(entry.size)}</small>
-                      </label>
-                    ))}
-                  </div>
-                </section>
+                {activeTorrent && <PayloadReview key={activeTorrent.name} name={activeTorrent.name}
+                  payload={activePayload} selection={activePayloadSelection}
+                  setSelection={change => setSelectedPayloadFiles(current => ({
+                    ...current, [activeTorrent.name]: change(current[activeTorrent.name] || new Set()),
+                  }))} />}
               </div>
             )}
           </div>
@@ -5173,17 +5221,24 @@ function App() {
     () => localStorage.getItem('deck-celebrations') === 'true',
   );
   const [celebration, setCelebration] = useState('');
-  const previousStates = useRef(new Map());
+  const [lastSync, setLastSync] = useState(null);
+  const [telemetryHistory, setTelemetryHistory] = useState({
+    download: [], upload: [], connections: [], library: [],
+  });
+  const changingDaemon = useRef(false);
+  const daemonGeneration = useRef(0);
+  const pendingRefresh = useRef(null);
   const refreshFailures = useRef(0);
   const refreshGate = useRef(createRequestGate());
-  const closeSession = (sessionMessage = '') => {
+  const resetDaemonView = () => {
+    daemonGeneration.current++;
     refreshGate.current.cancel();
+    pendingRefresh.current?.abort();
+    pendingRefresh.current = null;
     refreshFailures.current = 0;
-    previousStates.current.clear();
-    setSessionData(current => ({ ...current, authenticated: false, connected: false, sessionMessage }));
-    setConnected(false);
-    setLoading(false);
     setTorrents([]);
+    setLastSync(null);
+    setActionBusy('');
     setStats({});
     setSelected(new Set());
     setDetail(null);
@@ -5195,6 +5250,13 @@ function App() {
     setCopied('');
     setCelebration('');
     setTelemetryHistory({ download: [], upload: [], connections: [], library: [] });
+  };
+  const closeSession = (sessionMessage = '') => {
+    resetDaemonView();
+    changingDaemon.current = false;
+    setSessionData(current => ({ ...current, authenticated: false, connected: false, sessionMessage }));
+    setConnected(false);
+    setLoading(false);
   };
   useEffect(() => {
     if (!menuTorrent) return undefined;
@@ -5219,34 +5281,41 @@ function App() {
     };
   }, [menuTorrent]);
   const refresh = async () => {
+    if (changingDaemon.current) return;
     const token = refreshGate.current.begin();
+    pendingRefresh.current?.abort();
+    const controller = new AbortController();
+    pendingRefresh.current = controller;
     try {
-      const data = await api.torrents();
+      const data = await api.torrents({ signal: controller.signal });
       if (!refreshGate.current.isCurrent(token)) return;
       if (data.connected === false) throw new Error('Deluge daemon is disconnected. Open the connection manager to reconnect.');
       refreshFailures.current = 0;
-      const next = mapTorrents(data, pollState.current?.torrents);
+      const previous = pollState.current?.torrents;
+      const next = mapTorrents(data, previous);
+      const nextStats = data.stats || {};
       setRefreshError('');
-      if (
-        celebrateCompletions &&
-        !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
-      ) {
-        const completed = next.find(
-          (torrent) =>
-            torrent.state === 'Seeding' &&
-            previousStates.current.get(torrent.hash) &&
-            previousStates.current.get(torrent.hash) !== 'Seeding',
-        );
-        if (completed) {
-          setCelebration(`${completed.name} completed! 🎉`);
-          setTimeout(() => setCelebration(''), 4500);
-        }
+      setLastSync(data.fetchedAt || Date.now());
+      setSessionData(current => current && !current.connected ? { ...current, connected: true } : current);
+      if (previous?.length && next !== previous && celebrateCompletions &&
+          !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+        const oldStates = new Map(previous.map(torrent => [torrent.hash, torrent.state]));
+        const completed = next.find(torrent =>
+          torrent.state === 'Seeding' && oldStates.has(torrent.hash) && oldStates.get(torrent.hash) !== 'Seeding');
+        if (completed) setCelebration(`${completed.name} completed! 🎉`);
       }
-      previousStates.current = new Map(
-        next.map((torrent) => [torrent.hash, torrent.state]),
-      );
       setTorrents(next);
-      setStats(data.stats || {});
+      setStats(nextStats);
+      if (Object.hasOwn(nextStats, 'download_rate') || Object.hasOwn(nextStats, 'upload_rate')) {
+        const appendSample = (series, value) => Number.isFinite(value) && value >= 0
+          ? [...series, value].slice(-14) : series;
+        setTelemetryHistory(current => ({
+          download: appendSample(current.download, nextStats.download_rate),
+          upload: appendSample(current.upload, nextStats.upload_rate),
+          connections: appendSample(current.connections, nextStats.num_connections),
+          library: appendSample(current.library, next.length),
+        }));
+      }
       setDetail(
         (current) =>
           current &&
@@ -5264,7 +5333,10 @@ function App() {
         closeSession('Your session expired. Sign in again to continue.');
       }
     } finally {
-      if (refreshGate.current.isCurrent(token)) setLoading(false);
+      if (refreshGate.current.isCurrent(token)) {
+        pendingRefresh.current = null;
+        setLoading(false);
+      }
     }
   };
   useEffect(() => {
@@ -5338,21 +5410,11 @@ function App() {
     });
   }, [filtered]);
   const torrentCounts = useMemo(() => countTorrentStates(torrents), [torrents]);
-  const [telemetryHistory, setTelemetryHistory] = useState({
-    download: [], upload: [], connections: [], library: [],
-  });
   useEffect(() => {
-    if (!Object.hasOwn(stats, 'download_rate') && !Object.hasOwn(stats, 'upload_rate')) return;
-    const appendSample = (series, value) => Number.isFinite(value) && value >= 0
-      ? [...series, value].slice(-14)
-      : series;
-    setTelemetryHistory((current) => ({
-      download: appendSample(current.download, stats.download_rate),
-      upload: appendSample(current.upload, stats.upload_rate),
-      connections: appendSample(current.connections, stats.num_connections),
-      library: appendSample(current.library, torrents.length),
-    }));
-  }, [stats, torrents.length]);
+    if (!celebration) return;
+    const timer = setTimeout(() => setCelebration(''), 4500);
+    return () => clearTimeout(timer);
+  }, [celebration]);
   useEffect(() => {
     const cycleTheme = event => {
       const key = event.key.toLowerCase();
@@ -5444,7 +5506,7 @@ function App() {
     }
   };
   const act = async (action, target = [...selected]) => {
-    if (!target.length || actionBusy) return;
+    if (!target.length || actionBusy || changingDaemon.current) return;
     if (action === 'remove') {
       setMenuTorrent(null);
       setAddFiles({ kind: 'remove', targets: target });
@@ -5470,10 +5532,13 @@ function App() {
       queueDown: 'Moved down',
       queueBottom: 'Moved to bottom',
     };
+    const generation = daemonGeneration.current;
     setActionBusy(action);
     setNotice('');
     try {
-      if (methods[action]) await rpc(methods[action], [target]);
+      const result = await rpc(methods[action], [target]);
+      if (generation !== daemonGeneration.current) return;
+      if (result === false) throw new Error('Deluge did not accept this action.');
       setSelected(current => {
         const next = new Set(current);
         for (const hash of target) next.delete(hash);
@@ -5481,13 +5546,14 @@ function App() {
       });
       setMenuTorrent(null);
       await refresh();
+      if (generation !== daemonGeneration.current) return;
       setCopied(
         `${labels[action] || 'Action'} ${target.length === 1 ? 'torrent' : `${target.length} torrents`}.`,
       );
     } catch (reason) {
-      setNotice(reason.message || 'Deluge could not complete that action.');
+      if (generation === daemonGeneration.current) setNotice(reason.message || 'Deluge could not complete that action.');
     } finally {
-      setActionBusy('');
+      if (generation === daemonGeneration.current) setActionBusy('');
     }
   };
   useEffect(() => {
@@ -5508,12 +5574,15 @@ function App() {
   }, [connected]);
   const openPreferences = () => setAddFiles({ kind: 'preferences' });
   const drop = (event) => {
-    const files = Array.from(event.dataTransfer?.files || []).filter((file) =>
-      file.name?.toLowerCase().endsWith('.torrent'),
-    );
     if (!event.dataTransfer?.files.length) return;
     event.preventDefault();
     if (modalStack.length) return;
+    const names = new Set();
+    const files = Array.from(event.dataTransfer.files).filter(file => {
+      if (!file.name?.toLowerCase().endsWith('.torrent') || names.has(file.name)) return false;
+      names.add(file.name);
+      return true;
+    });
     if (files.length) setAddFiles(files);
     else setNotice('Choose a .torrent file to start a transfer.');
   };
@@ -5588,13 +5657,16 @@ function App() {
           session={sessionData}
           onPreferences={openPreferences}
           onRefresh={refresh}
-          onConnectionChanged={async (host) => {
-            setSessionData((current) => ({
-              ...current,
-              connected: true,
-              host,
-            }));
-            await refresh();
+          onConnectionChanging={() => {
+            changingDaemon.current = true;
+            resetDaemonView();
+            setLoading(true);
+            setSessionData(current => ({ ...current, connected: false, host: null }));
+          }}
+          onConnectionChanged={host => {
+            changingDaemon.current = false;
+            if (host) setSessionData(current => ({ ...current, connected: true, host }));
+            void refresh();
           }}
           disconnect={async () => {
             await api.disconnect();
@@ -5605,7 +5677,7 @@ function App() {
           {refreshError && (
             <div className="connection-recovery" role="status">
               <WifiOff size={18} aria-hidden="true" />
-              <div><strong>Reconnecting to Deluge</strong><span>Showing the last received data. {refreshError}</span></div>
+              <div><strong>Reconnecting to Deluge</strong><span>{lastSync ? 'Showing the last received data. ' : ''}{refreshError}</span></div>
               <button className="secondary-button" onClick={refresh}><RefreshCw size={14} />Retry now</button>
             </div>
           )}
@@ -5780,11 +5852,14 @@ function App() {
               <span>Free</span>
               <strong>
                 {stats.free_space == null
-                  ? 'Checking…'
+                  ? refreshError ? 'Unavailable' : 'Checking…'
                   : stats.free_space < 0 ? 'Folder not found' : formatBytes(stats.free_space)}
               </strong>
             </span>
-            <span><i className={refreshError ? 'status-dot' : 'status-dot live'} />{refreshError ? 'Connection interrupted' : 'Live sync'}</span>
+            <span title={lastSync ? `Last updated ${new Date(lastSync).toLocaleTimeString()}` : undefined}>
+              <i className={lastSync && !refreshError ? 'status-dot live' : 'status-dot'} />
+              {refreshError ? 'Connection interrupted' : lastSync ? 'Live sync' : 'Connecting…'}
+            </span>
             {Number(stats.dht_nodes) > 0 && <span><Network size={13} />{stats.dht_nodes} DHT nodes</span>}
             <span className="status-rail-spacer" />
             <span><ArrowDown size={13} />{rate(stats.download_rate)}</span>

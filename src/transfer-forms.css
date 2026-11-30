@@ -34,6 +34,48 @@
 .transfer-review .toggle-row, .transfer-review .path-label, .transfer-review .allocation-label,
 .transfer-review .link-panel label, .transfer-review .link-panel > span { font-size: 13px; }
 .transfer-review .file-review-notice { margin: 6px 10px; color: var(--amber); font-size: 13px; }
+.transfer-review .payload-browser-controls {
+  display: grid;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.transfer-review .payload-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-inline: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.transfer-review .payload-search:focus-within { border-color: var(--cyan); }
+.transfer-review .payload-search svg { flex: none; }
+.transfer-review .payload-search input {
+  width: 100%;
+  min-width: 0;
+  min-height: 35px;
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: 13px system-ui, sans-serif;
+}
+.transfer-review .payload-page {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+}
+.transfer-review .payload-page .review-bulk-actions { flex-direction: row; }
+.transfer-review .review-bulk-actions button:disabled { opacity: .5; }
 .transfer-review .link-panel { min-height: 0; grid-template-columns: 22px minmax(0, 1fr); }
 .transfer-review .link-panel [aria-invalid="true"] { border-color: var(--danger); }
 .transfer-review .link-panel:has([aria-invalid="true"]) > span { color: var(--danger); }
@@ -83,7 +125,8 @@
   .transfer-review .modal-head h2 { font-size: 20px; }
   .transfer-review .add-tabs button { flex: 1; justify-content: center; padding-inline: 4px; font-size: 12px; }
   .transfer-review .empty-torrent-drop { min-height: 112px; }
-  .transfer-review :is(.link-panel input, .link-panel textarea, .path-label input), .login-form input { font-size: 16px; }
+  .transfer-review :is(.link-panel input, .link-panel textarea, .path-label input, .payload-search input), .login-form input { font-size: 16px; }
+  .transfer-review .payload-search input, .transfer-review .payload-page button { min-height: 42px; }
   .transfer-review .toggle-row { min-height: 40px; }
   .transfer-review .modal-foot { flex-direction: row; }
   .transfer-review .modal-foot > span { align-self: center; }

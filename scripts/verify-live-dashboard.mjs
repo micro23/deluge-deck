@@ -107,6 +107,16 @@ try {
   await until(() => rpc('web.connected'), 'Deluge daemon connection');
   assert.ok((await rpc('core.get_enabled_plugins')).includes('DelugeDeck'));
 
+  const addFixture = async (page, filename, metainfo, firstPath) => {
+    await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
+    await page.locator('.transfer-review input[type=file]').setInputFiles({
+      name: filename, mimeType: 'application/x-bittorrent', buffer: metainfo,
+    });
+    await page.getByRole('checkbox', { name: `Download ${firstPath}`, exact: true }).waitFor();
+    await page.getByText('Add paused', { exact: true }).click();
+    await page.getByRole('button', { name: 'Add to Deluge' }).click();
+    await page.locator('.transfer-review').waitFor({ state: 'hidden' });
+  };
   const pages = [];
   for (const [url, native] of [[hosted, true], [companion, false]]) {
     const page = await context.newPage();
@@ -132,14 +142,7 @@ try {
         Buffer.from(`d4:infod6:lengthi${data.length}e4:name16:deck-fixture.txt12:piece lengthi16384e6:pieces20:`),
         createHash('sha1').update(data).digest(), Buffer.from('ee'),
       ]);
-      await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
-      await page.locator('.transfer-review input[type=file]').setInputFiles({
-        name: 'deck-fixture.torrent', mimeType: 'application/x-bittorrent', buffer: metainfo,
-      });
-      await page.getByText('deck-fixture.txt', { exact: true }).waitFor();
-      await page.getByText('Add paused', { exact: true }).click();
-      await page.getByRole('button', { name: 'Add to Deluge' }).click();
-      await page.locator('.transfer-review').waitFor({ state: 'hidden' });
+      await addFixture(page, 'deck-fixture.torrent', metainfo, 'deck-fixture.txt');
     }
     const row = page.getByRole('button', { name: 'Open details for deck-fixture.txt', exact: true });
     await row.waitFor();
@@ -172,6 +175,34 @@ try {
     await row.click();
     await page.getByRole('tab', { name: 'files', exact: true }).click();
     await page.getByLabel('Priority for deck-fixture.txt', { exact: true }).waitFor();
+    if (native) {
+      await page.getByRole('button', { name: 'Close details', exact: true }).click();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const nested = Buffer.concat([
+        Buffer.from('d4:infod5:filesld6:lengthi1e4:pathl5:Files5:a.txteed6:lengthi1e4:pathl6:Files25:b.txteed6:lengthi1e4:pathl8:root.txteee4:name10:deck-files12:piece lengthi16384e6:pieces20:'),
+        createHash('sha1').update('abc').digest(), Buffer.from('ee'),
+      ]);
+      const nestedHash = createHash('sha1').update(nested.subarray(7, -1)).digest('hex');
+      await addFixture(page, 'deck-files.torrent', nested, 'Files/a.txt');
+      await page.getByRole('button', { name: 'Open details for deck-files', exact: true }).click();
+      await page.getByRole('tab', { name: 'files', exact: true }).click();
+      await page.getByRole('button', { name: 'Skip folder deck-files/Files', exact: true }).click();
+      const filesStatus = () => rpc('core.get_torrent_status', [nestedHash, ['files', 'file_priorities']]);
+      await until(async () => (await filesStatus()).file_priorities?.join(',') === '0,4,4', 'scoped native file priorities');
+      await page.getByRole('button', { name: 'Rename folder deck-files/Files', exact: true }).click();
+      await page.getByRole('textbox', { name: 'New name for Files', exact: true }).fill('Docs');
+      await page.getByRole('button', { name: 'Save name for Files', exact: true }).click();
+      await page.getByLabel('Priority for deck-files/Docs/a.txt', { exact: true }).waitFor();
+      assert.deepEqual((await filesStatus()).files.map(file => file.path),
+        ['deck-files/Docs/a.txt', 'deck-files/Files2/b.txt', 'deck-files/root.txt']);
+      await page.getByRole('button', { name: 'Rename file deck-files/Files2/b.txt', exact: true }).click();
+      await page.getByRole('textbox', { name: 'New name for b.txt', exact: true }).fill('bonus.txt');
+      await page.getByRole('button', { name: 'Save name for b.txt', exact: true }).click();
+      await page.getByLabel('Priority for deck-files/Files2/bonus.txt', { exact: true }).waitFor();
+      assert.deepEqual((await filesStatus()).files.map(file => file.path),
+        ['deck-files/Docs/a.txt', 'deck-files/Files2/bonus.txt', 'deck-files/root.txt']);
+      assert.deepEqual(await rpc('core.remove_torrents', [[nestedHash], false]), []);
+    }
     assert.deepEqual(errors, []);
     pages.push(page);
   }
@@ -181,7 +212,7 @@ try {
   assert.equal(entries.length, 1);
   assert.deepEqual(entries[0][1], { name: 'deck-fixture.txt', state: 'Paused' });
   assert.deepEqual(await rpc('core.remove_torrents', [[entries[0][0]], false]), []);
-  console.log(`Deluge Deck ${version} passed real Deluge dashboard, add, details and remove checks on ${process.platform}.`);
+  console.log(`Deluge Deck ${version} passed real Deluge dashboard, add, file priority, file and folder rename, and remove checks on ${process.platform}.`);
 } catch (error) {
   for (const { label, output } of children) console.error(label, output.join('\n').replaceAll(profilePassword, '[fixture password]'));
   throw error;

@@ -27,6 +27,11 @@ try {
     };
     await open();
     assert.equal(await cards.count(), THEMES.length);
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.theme-preview')).backgroundImage.includes('url('));
+    const loadedBeforeScroll = await gallery.locator('.theme-preview').evaluateAll(previews =>
+      previews.filter(preview => getComputedStyle(preview).backgroundImage.includes('url(')).length);
+    assert.ok(loadedBeforeScroll > 0 && loadedBeforeScroll < THEMES.length / 2,
+      `${width}px initially loads ${loadedBeforeScroll} preview images`);
     for (const category of THEME_CATEGORIES) {
       assert.equal(await gallery.getByRole('region', {name:category.label}).locator('.theme-gallery-option').count(), category.themes.length);
     }
@@ -42,6 +47,7 @@ try {
     await cards.first().focus();
     await page.keyboard.press('End');
     assert.equal(await page.locator(':focus').getAttribute('aria-label'), last[1]);
+    await page.waitForFunction(() => getComputedStyle(document.activeElement.querySelector('.theme-preview')).backgroundImage.includes('url('));
     await page.keyboard.press('ArrowRight');
     assert.equal(await page.locator(':focus').getAttribute('aria-label'), 'Darkhand');
     await page.keyboard.press('ArrowLeft');

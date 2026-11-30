@@ -4,14 +4,14 @@ Deluge Deck is a keyboard-friendly WebUI for Deluge 2.1 and 2.2. It gives you a 
 
 [Download the latest Deluge Deck plugin](https://github.com/micro23/deluge-deck/releases/latest) · [Release history](CHANGELOG.md) · [Release and build guide](docs/RELEASE.md)
 
-Current version: **1.0.107**
+Current version: **1.0.108**
 
 ## Features
 
 - **Torrent library:** live transfer rates and daemon status; search, sorting, resizable and reorderable columns, state filters, and responsive desktop and phone layouts.
 - **Torrent actions:** select one or many torrents to resume, pause, recheck, or remove. Removing opens an explicit choice to keep or delete downloaded data.
 - **Add torrents:** add `.torrent` files by picker or drag-and-drop, magnets, and URLs. Paste a magnet or torrent URL anywhere in the library to open it for review. Review options such as download location, start paused, and sequential download before submitting.
-- **Torrent details:** inspect overview, files, peers, trackers, and options; adjust file priorities and use per-torrent actions.
+- **Torrent details:** see progress, downloaded size, and ETA. Search file paths, browse folders, and set priorities or rename individual files and folders.
 - **Multiple Deluge hosts:** connect to and switch between saved hosts from Deck’s host controls.
 - **Preferences and keyboard controls:** choose a theme and refresh interval, view shortcut help, and open Deluge Preferences.
 - **38 themes:** 8 regular themes (Darkhand, Terminal, Matrix, Midnight, Paper, Ocean, Forest, Sunset), 6 holiday themes, and 24 sports team themes across baseball, basketball, football, and hockey. The team themes include team marks, venue art, founding years, and championship records. See [sports team and artwork sources](docs/art/sports-selection.md).

@@ -1,3 +1,11 @@
+## 1.0.108 — searchable files and faster live updates
+
+- See progress, downloaded size, and ETA in torrent details at desktop and compact sizes.
+- Search large file lists in torrent details and before adding a transfer. Browse folders and set priorities for all matching files.
+- Keep folder renames and priority changes within the selected folder. Wait for Deluge to confirm new names and display file completion accurately.
+- Clear the previous daemon’s transfers, selection, and speed history when switching hosts.
+- Load theme previews as you scroll and skip column measurements when changing rates leave the table layout unchanged.
+
 ## 1.0.107 — dashboard themes for full and compact windows
 
 - Browse all 38 themes in a larger gallery with dashboard previews, category filters, and search by theme, team, or sport.

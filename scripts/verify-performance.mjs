@@ -23,6 +23,13 @@ try {
     await page.addInitScript(() => {
       if (!localStorage.getItem('deck-theme')) localStorage.setItem('deck-theme', 'dark');
       window.tableMeasurements = 0;
+      window.maxMeasuredRows = 0;
+      const append = Element.prototype.appendChild;
+      Element.prototype.appendChild = function(child) {
+        if (child.classList?.contains('column-measure-table'))
+          window.maxMeasuredRows = Math.max(window.maxMeasuredRows, child.tBodies[0].rows.length);
+        return append.call(this, child);
+      };
       const clone = HTMLTableElement.prototype.cloneNode;
       HTMLTableElement.prototype.cloneNode = function(...args) {
         if (this.classList.contains('auto-sized-table')) window.tableMeasurements++;
@@ -33,7 +40,14 @@ try {
       const body = await readFile(process.env.DECK_BASELINE_JS, 'utf8');
       await page.route('**/assets/*.js', route => route.fulfill({ contentType: 'text/javascript', body }));
     }
-    await page.route('**/api/torrents', route => route.fulfill({ json: { torrents, connected: true, stats: { download_rate: 0, upload_rate: 0 } } }));
+    let jitter = 0;
+    await page.route('**/api/torrents', route => {
+      const fixture = jitter ? {
+        ...torrents,
+        'torrent-0': { ...torrents['torrent-0'], download_payload_rate: 170000 + jitter * 600, active_time: jitter },
+      } : torrents;
+      return route.fulfill({ json: { torrents: fixture, connected: true, stats: { download_rate: 0, upload_rate: 0 } } });
+    });
     const started = Date.now();
     await page.goto(origin);
     await page.waitForFunction(() => document.querySelectorAll('tbody tr[data-virtual-index], tbody tr[role=button]').length > 0);
@@ -52,11 +66,24 @@ try {
       await page.waitForTimeout(200);
     }
     const idleMeasurements = await page.evaluate(() => window.tableMeasurements);
-    const result = { mode, torrents: 300, readyMs, tableNodes: initial.nodes, hiddenHolidaySvgs: initial.ornaments, selectionMeasurements: selectionMeasurements - initial.measurements, unchangedFeedMeasurements: idleMeasurements - selectionMeasurements };
+    const refreshLive = async () => {
+      await page.keyboard.press('Control+k');
+      await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/torrents')), refresh.click()]);
+      await page.waitForTimeout(200);
+    };
+    jitter = 1;
+    await refreshLive(); // First transition from zero to a displayed rate.
+    const liveStart = await page.evaluate(() => window.tableMeasurements);
+    for (jitter = 2; jitter <= 5; jitter++) await refreshLive();
+    const liveMeasurements = await page.evaluate(() => window.tableMeasurements) - liveStart;
+    const measuredRows = await page.evaluate(() => window.maxMeasuredRows);
+    const result = { mode, torrents: 300, readyMs, tableNodes: initial.nodes, hiddenHolidaySvgs: initial.ornaments, selectionMeasurements: selectionMeasurements - initial.measurements, unchangedFeedMeasurements: idleMeasurements - selectionMeasurements, liveMeasurements, measuredRows };
     if (mode === 'after') {
       assert.equal(result.hiddenHolidaySvgs, 0);
       assert.equal(result.selectionMeasurements, 0);
       assert.equal(result.unchangedFeedMeasurements, 0);
+      assert.equal(result.liveMeasurements, 0);
+      assert.ok(result.measuredRows > 0 && result.measuredRows <= 16);
       for (const [theme, selector] of [['independence', '.independence-flag'], ['halloween', '.potion-vial'], ['christmas', '.candy-cane']]) {
         await page.evaluate(theme => { localStorage.setItem('deck-theme', theme); }, theme);
         await page.reload();

@@ -146,7 +146,7 @@ function demoFiles(id) {
     : ['Movies', 'Music'].includes(torrent.label) ? Math.min(1200, torrent.total_size) : Math.floor(torrent.total_size / 2);
   return paths.map((path, index) => ({
     path, index, size: index === 0 ? firstSize : torrent.total_size - firstSize,
-    priority: priorities[index] ?? 4, progress: torrent.progress, availability: torrent.num_seeds ? 1 : 0,
+    priority: priorities[index] ?? 4, progress: torrent.progress / 100, availability: torrent.num_seeds ? 1 : 0,
   }));
 }
 function demoSessionInfo() {

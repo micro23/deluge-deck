@@ -24,12 +24,16 @@ export const assetUrl = (resource) => {
   }
   return resource;
 };
-const request = (url, options = {}) => fetch(url, { signal: AbortSignal.timeout(60000), ...options });
+const request = (url, { signal, ...options } = {}) => {
+  const deadline = AbortSignal.timeout(60000);
+  return fetch(url, { ...options, signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+};
 
-export async function rpc(method, params = []) {
+export async function rpc(method, params = [], { signal } = {}) {
   const response = await request(endpoint(pluginMode() ? 'json' : '/api/rpc'), {
     method: 'POST',
     credentials: 'same-origin',
+    signal,
     headers: { 'content-type': 'application/json' },
     body: serializeRpcRequest({ method, params, id: Date.now() }),
   });
@@ -56,13 +60,13 @@ export const api = {
       delugeUrl: window.location.origin,
     };
   },
-  torrents: async () => {
+  torrents: async ({ signal } = {}) => {
     const data = await (pluginMode()
-      ? rpc('web.update_ui', [UI_KEYS, {}]).then((result) => ({
+      ? rpc('web.update_ui', [UI_KEYS, {}], { signal }).then((result) => ({
           ...result,
           fetchedAt: Date.now(),
         }))
-      : request('/api/torrents').then(async (response) => {
+      : request('/api/torrents', { signal }).then(async (response) => {
           const payload = await response.json().catch(() => null);
           if (!response.ok) {
             const error = new Error(payload?.error?.message || payload?.error || (response.status === 401 ? 'Session expired' : 'Unable to reach Deluge.'));

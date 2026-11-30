@@ -139,7 +139,7 @@ test('Deluge Preferences is in-app first and browser popup APIs are absent from 
   assert.match(ui, /import '.\/native-deluge.css'/);
   assert.doesNotMatch(ui, /const openPreferences[^\n]*preferences\.show/);
   assert.doesNotMatch(ui, /window\.(alert|confirm|prompt)\s*\(/);
-  const modalRouter = ui.slice(ui.indexOf('function AddModal'), ui.indexOf('function AddTorrentModal'));
+  const modalRouter = ui.slice(ui.indexOf('function AddModal'), ui.indexOf('function PayloadReview'));
   assert.match(modalRouter, /return\s*\(?\s*<AddTorrentModal/);
   assert.doesNotMatch(modalRouter, /use(State|Effect|Ref)\(/);
 });
@@ -249,7 +249,7 @@ test('preferences restore focus to the opener when dismissed', async () => {
 
 test('detail drawer tabs support arrow navigation and tab panels', async () => {
   const ui = await source();
-  assert.match(ui, /event\.key === 'ArrowRight' \|\| event\.key === 'ArrowLeft'/);
+  assert.match(ui, /\['ArrowRight', 'ArrowLeft', 'Home', 'End'\]\.includes\(event\.key\)/);
   assert.match(ui, /aria-controls=\{`drawer-panel-\$\{name\}`\}/);
   assert.match(ui, /role="tabpanel"\s+aria-labelledby="drawer-tab-overview"/);
   assert.match(ui, /role="tabpanel"\s+aria-labelledby="drawer-tab-files"/);
@@ -635,7 +635,7 @@ test('torrent row menu renames native top-level files or folders', async () => {
   assert.match(ui, /function RenameTorrentModal/);
   assert.match(ui, /setAddFiles\(\{ kind: 'rename', torrent: menuTorrent \}\)/);
   assert.match(ui, /initialFiles\?\.kind === 'rename'/);
-  assert.match(ui, /rpc\('core\.rename_folder', \[torrent\.hash, target\.path, nextName\]\)/);
+  assert.match(ui, /rpc\('core\.rename_folder', \[torrent\.hash, \.\.\.folderRenamePaths\(target\.path, nextName\)\]\)/);
   assert.match(ui, /rpc\('core\.rename_files', \[\s*torrent\.hash,\s*\[\[target\.index,/);
   assert.match(ui, /Use a name only, without folder separators/);
   assert.match(ui, /aria-label="Close rename torrent"/);
@@ -655,10 +655,10 @@ test('torrent row menu copies a magnet link with insecure-http fallback', async 
 
 test('torrent detail files expose skip and download priority toggles', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
-  assert.match(ui, /const setFileWanted = async/);
+  assert.match(ui, /const setFileWanted =/);
   assert.match(ui, /rpc\('core\.set_torrent_file_priorities', \[torrent\.hash, priorities\]\)/);
-  assert.match(ui, /aria-pressed=\{Number\(entry\.file\.priority\) !== 0\}/);
-  assert.match(ui, /Number\(entry\.file\.priority\) === 0\s*\? 'Download file'\s*: 'Skip file'/);
+  assert.match(ui, /aria-pressed=\{!skipped\}/);
+  assert.match(ui, /skipped \? 'Download file' : 'Skip file'/);
   assert.match(ui, /Skipped/);
   assert.match(ui, /file-action-error/);
   assert.match(css, /\.file-wanted-toggle/);
@@ -666,7 +666,7 @@ test('torrent detail files expose skip and download priority toggles', async () 
 
 test('torrent detail files expose low normal and high priority choices', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
-  assert.match(ui, /const setFilePriority = async/);
+  assert.match(ui, /const setFilePriority =/);
   assert.match(ui, /value="1">Low/);
   assert.match(ui, /value="4">Normal/);
   assert.match(ui, /value="7">High/);
@@ -678,9 +678,9 @@ test('torrent detail files support multi-select with clear selection', async () 
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
   assert.match(ui, /const \[selectedFiles, setSelectedFiles\] = useState\(new Set\(\)\)/);
   assert.match(ui, /const toggleFileSelection = \(position\)/);
-  assert.match(ui, /const setSelectedPriority = async/);
+  assert.match(ui, /const setSelectedPriority =/);
   assert.match(ui, /Priority for selected files/);
-  assert.match(ui, /selectedFiles\.has\(index\)/);
+  assert.match(ui, /changeFilePriorities\(files, indexes, priority\)/);
   assert.match(ui, /selectedFiles\.has\(entry\.index\)/);
   assert.match(ui, /Clear selection/);
   assert.match(css, /\.files-selection-bar/);
@@ -689,7 +689,7 @@ test('torrent detail files support multi-select with clear selection', async () 
 
 test('torrent detail files expose a folder skip and download action', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
-  assert.match(ui, /const setFolderPriority = async/);
+  assert.match(ui, /const setFolderPriority =/);
   assert.match(ui, /core\.set_torrent_file_priorities/);
   assert.match(ui, /folder-priority-button/);
   assert.doesNotMatch(ui, /'Sample folder'/);
@@ -698,12 +698,12 @@ test('torrent detail files expose a folder skip and download action', async () =
 
 test('torrent detail files expose an action for each discovered folder', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
-  assert.match(ui, /seenFolders = new Set/);
-  assert.match(ui, /depth: folderParts\.length/);
-  assert.match(ui, /paddingLeft: `\$\{10 \+ \(entry\.depth \|\| 1\) \* 16\}/);
-  assert.match(ui, /setFolderPriority\(\s*entry\.folder/);
+  assert.match(ui, /useMemo\(\(\) => buildFileTree\(files\)/);
+  assert.match(ui, /browseFiles\(fileTree, fileQuery, collapsedFolders\)/);
+  assert.match(ui, /--file-depth/);
+  assert.match(ui, /setFolderPriority\(entry\)/);
   assert.match(ui, /folder-priority-button/);
-  assert.match(ui, /folderFiles\(entry\.folder\)/);
+  assert.match(ui, /new Set\(entry\.indexes\)/);
   assert.match(css, /\.folder-priority-button/);
 });
 
@@ -983,7 +983,7 @@ test('dashboard exposes the dream-loop telemetry hierarchy', async () => {
   assert.match(ui, /className="status-free-space"[\s\S]*Live sync/);
   assert.match(ui, /Current payload/);
   assert.match(ui, /telemetryHistory/);
-  assert.match(ui, /\}, \[stats, torrents\.length\]\);/);
+  assert.match(ui, /setTelemetryHistory\(current => \(\{[\s\S]*library: appendSample\(current\.library, next\.length\)/);
   assert.match(ui, /countTorrentStates/);
   assert.match(ui, /counts=\{torrentCounts\}/);
   assert.match(ui, /<polyline points=\{points\}/);
