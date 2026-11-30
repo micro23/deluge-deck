@@ -1,4 +1,5 @@
 import React from 'react';
+import { ArrowDown, ChevronRight, Clock3 } from 'lucide-react';
 
 export function ForestMark({ className = '' }) {
   return (
@@ -75,9 +76,10 @@ export function ForestIdentity({ compact = false }) {
   return (
     <div
       className={`forest-identity${compact ? ' compact' : ''}`}
-      aria-label="Forest theme"
+      aria-label="Deluge Deck"
     >
       <ForestMark />
+      {!compact && <strong className="forest-wordmark">Deluge Deck</strong>}
     </div>
   );
 }
@@ -229,174 +231,32 @@ function ForestFireflies() {
   );
 }
 
-/* Individual evergreen pine tree component helper for the masthead */
-function PineTree({ x, y, h, w, fill = '#1a3c2f', opacity = 1 }) {
-  const t1 = y;
-  const t2 = y + h * 0.35;
-  const t3 = y + h * 0.65;
-  const b = y + h;
-  const hw = w / 2;
+export function ForestMasthead({ torrents, onOpen, loading, refreshError }) {
+  // Queue order breaks ties so an idle pair does not alternate between polls.
+  const current = torrents.reduce((best, torrent) => {
+    if (torrent.state !== 'Downloading') return best;
+    return !best || torrent.download_payload_rate > best.download_payload_rate ? torrent : best;
+  }, null);
+  const featured = current || torrents.reduce((latest, torrent) =>
+    !latest || torrent.time_added > latest.time_added ? torrent : latest, null);
+  const Icon = current ? ArrowDown : Clock3;
+  const progress = Number(featured?.progress);
+  const label = refreshError ? 'Last synced transfer' : current ? 'Downloading now' : 'Recently added';
   return (
-    <g opacity={opacity}>
-      {/* Trunk */}
-      <rect x={x - w * 0.08} y={b - h * 0.15} width={w * 0.16} height={h * 0.15} fill="#13271e" />
-      {/* Tier 3 (bottom) */}
-      <polygon points={`${x},${t2} ${x - hw},${b} ${x + hw},${b}`} fill={fill} />
-      {/* Tier 2 (mid) */}
-      <polygon points={`${x},${t1 + h * 0.18} ${x - hw * 0.8},${t3} ${x + hw * 0.8},${t3}`} fill={fill} />
-      {/* Tier 1 (top) */}
-      <polygon points={`${x},${t1} ${x - hw * 0.6},${t2} ${x + hw * 0.6},${t2}`} fill={fill} />
-    </g>
-  );
-}
-
-export function ForestMasthead() {
-  return (
-    <header className="forest-masthead" aria-label="Forest theme artwork">
+    <header className="forest-masthead">
       <ForestFireflies />
-      {/* Cinematic panoramic forest landscape filled with dense pine, fir, and redwood trees */}
-      <svg
-        className="forest-canopy-art"
-        viewBox="0 0 1000 160"
-        preserveAspectRatio="none"
-        fill="none"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id="forest-sky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#0c1f19" />
-            <stop offset="50%" stopColor="#142e25" />
-            <stop offset="100%" stopColor="#1a3a30" />
-          </linearGradient>
-          <linearGradient id="forest-fog" x1="0" y1="1" x2="0" y2="0">
-            <stop offset="0%" stopColor="#10251f" stopOpacity=".95" />
-            <stop offset="45%" stopColor="#10251f" stopOpacity=".45" />
-            <stop offset="100%" stopColor="#10251f" stopOpacity="0" />
-          </linearGradient>
-          <linearGradient id="forest-light-ray" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#efffba" stopOpacity=".18" />
-            <stop offset="65%" stopColor="#76d48b" stopOpacity=".06" />
-            <stop offset="100%" stopColor="#10251f" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-
-        {/* Sky background */}
-        <rect width="1000" height="160" fill="url(#forest-sky)" />
-
-        {/* Diagonal morning light rays streaming through the canopy */}
-        <polygon points="120,0 260,0 390,160 210,160" fill="url(#forest-light-ray)" />
-        <polygon points="380,0 500,0 640,160 480,160" fill="url(#forest-light-ray)" />
-        <polygon points="680,0 800,0 950,160 790,160" fill="url(#forest-light-ray)" />
-
-        {/* LAYER 1: Distant misty mountain ridges with serrated treeline */}
-        <path
-          d="M0 85 Q160 55 350 78 T720 62 Q860 72 1000 55 L1000 160 L0 160 Z"
-          fill="#0e231c"
-          opacity=".7"
-        />
-        {/* Jagged distant pine crowns along the ridge */}
-        <path
-          d="M0 85 L8 78 L14 84 L22 75 L30 83 L38 72 L45 81 L55 70 L65 80 L75 68 L85 78 L98 65 L110 77 L122 62 L135 75 L150 60 L165 74 L180 58 L195 72 L210 56 L225 70 L240 54 L255 68 L270 52 L285 66 L300 55 L315 68 L330 58 L350 78 L370 65 L390 76 L410 62 L430 74 L450 58 L470 72 L490 56 L510 70 L530 54 L550 68 L570 52 L590 66 L610 50 L630 64 L650 48 L670 62 L690 46 L710 60 L730 48 L750 62 L770 50 L790 64 L810 52 L830 66 L850 54 L870 68 L890 56 L910 70 L930 58 L950 72 L970 60 L990 74 L1000 68 L1000 160 L0 160 Z"
-          fill="#112921"
-          opacity=".85"
-        />
-
-        {/* LAYER 2: Midground dense stand of evergreen pine and fir trees */}
-        {/* Left side trees */}
-        <PineTree x={30} y={45} h={105} w={38} fill="#143126" opacity=".9" />
-        <PineTree x={65} y={35} h={118} w={42} fill="#16382c" opacity=".95" />
-        <PineTree x={105} y={50} h={100} w={35} fill="#132f25" opacity=".9" />
-        <PineTree x={145} y={40} h={112} w={40} fill="#173a2e" />
-        <PineTree x={185} y={55} h={95} w={34} fill="#143227" opacity=".9" />
-
-        {/* Center-left trees */}
-        <PineTree x={235} y={30} h={122} w={44} fill="#193e31" />
-        <PineTree x={280} y={48} h={102} w={36} fill="#15352a" opacity=".9" />
-        <PineTree x={320} y={38} h={114} w={40} fill="#183d30" />
-        <PineTree x={365} y={52} h={98} w={35} fill="#143328" opacity=".92" />
-        <PineTree x={410} y={32} h={120} w={42} fill="#1a4134" />
-
-        {/* Center-right trees */}
-        <PineTree x={460} y={46} h={106} w={38} fill="#16372c" />
-        <PineTree x={505} y={34} h={118} w={42} fill="#1a4033" />
-        <PineTree x={550} y={50} h={100} w={36} fill="#143429" opacity=".9" />
-        <PineTree x={595} y={36} h={116} w={40} fill="#183e31" />
-        <PineTree x={640} y={48} h={104} w={37} fill="#15362b" />
-
-        {/* Right side trees */}
-        <PineTree x={690} y={28} h={124} w={44} fill="#1b4336" />
-        <PineTree x={735} y={44} h={108} w={38} fill="#17392e" />
-        <PineTree x={780} y={32} h={120} w={42} fill="#193f32" />
-        <PineTree x={825} y={52} h={98} w={35} fill="#143328" opacity=".9" />
-        <PineTree x={870} y={38} h={114} w={40} fill="#183d30" />
-        <PineTree x={915} y={46} h={106} w={38} fill="#16382d" />
-        <PineTree x={960} y={30} h={122} w={44} fill="#1a4134" />
-
-        {/* LAYER 3: Foreground giant redwoods & ancient pine grove */}
-        {/* Giant Redwood Trunk Left (x=160) */}
-        <path d="M148 160 L158 10 L166 10 L176 160 Z" fill="#1c3e32" />
-        <path d="M152 160 L160 10 M164 10 L172 160" stroke="#122820" strokeWidth="1.2" opacity=".6" />
-        {/* Redwood branches & cascading needle foliage */}
-        <path
-          d="M162 18 C125 24 95 38 70 56 M162 18 C195 24 225 38 250 56 M162 38 C115 46 80 66 50 88 M162 38 C205 46 240 66 270 88 M162 60 C120 70 85 92 60 115 M162 60 C200 70 235 92 260 115 M162 85 C130 96 100 116 80 135 M162 85 C190 96 220 116 240 135"
-          stroke="#275945"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-        />
-        <path
-          d="M162 18 C125 24 95 38 70 56 M162 18 C195 24 225 38 250 56 M162 38 C115 46 80 66 50 88 M162 38 C205 46 240 66 270 88 M162 60 C120 70 85 92 60 115 M162 60 C200 70 235 92 260 115"
-          stroke="#3d7d63"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          opacity=".75"
-        />
-
-        {/* Giant Redwood Trunk Center (x=530) */}
-        <path d="M516 160 L527 5 L535 5 L546 160 Z" fill="#1e4336" />
-        <path d="M522 160 L530 5 M533 5 L541 160" stroke="#122820" strokeWidth="1.2" opacity=".6" />
-        {/* Branches */}
-        <path
-          d="M531 15 C490 20 455 35 425 54 M531 15 C570 20 605 35 635 54 M531 35 C480 44 440 64 405 85 M531 35 C580 44 620 64 655 85 M531 58 C485 68 445 90 415 112 M531 58 C575 68 615 90 645 112 M531 82 C495 92 460 112 435 130 M531 82 C565 92 600 112 625 130"
-          stroke="#2c624d"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-        />
-        <path
-          d="M531 15 C490 20 455 35 425 54 M531 15 C570 20 605 35 635 54 M531 35 C480 44 440 64 405 85 M531 35 C580 44 620 64 655 85"
-          stroke="#42876b"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          opacity=".75"
-        />
-
-        {/* Giant Redwood Trunk Right (x=840) */}
-        <path d="M828 160 L838 12 L844 12 L854 160 Z" fill="#1d4034" />
-        <path d="M832 160 L840 12 M842 12 L850 160" stroke="#122820" strokeWidth="1.2" opacity=".6" />
-        {/* Branches */}
-        <path
-          d="M841 22 C805 28 775 42 750 60 M841 22 C875 28 905 42 930 60 M841 45 C795 54 760 74 730 95 M841 45 C885 54 920 74 950 95 M841 70 C800 80 765 102 740 122 M841 70 C880 80 915 102 940 122"
-          stroke="#295d48"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-        />
-
-        {/* LAYER 4: Lush forest floor ferns, saplings, and botanical understory */}
-        <path
-          d="M0 160 C35 142 65 140 100 160 C140 138 180 140 220 160 C270 136 320 135 370 160 C420 138 470 136 520 160 C570 135 620 136 670 160 C720 138 770 136 820 160 C870 135 920 138 970 160 L1000 160 L1000 160 L0 160 Z"
-          fill="#16382d"
-        />
-        {/* Foreground fern clusters */}
-        <path
-          d="M10 160 C20 148 35 144 48 160 M25 160 C32 150 42 148 55 160 M180 160 C192 146 208 142 225 160 M330 160 C345 145 365 142 385 160 M490 160 C505 144 525 142 545 160 M640 160 C655 146 675 142 695 160 M800 160 C815 145 835 140 855 160 M930 160 C945 148 962 144 980 160"
-          stroke="#55997b"
-          strokeWidth="2"
-          strokeLinecap="round"
-          opacity=".7"
-        />
-
-        {/* Floating ground mist gradient overlay */}
-        <rect y="70" width="1000" height="90" fill="url(#forest-fog)" />
-      </svg>
+      <div className="forest-feature">
+        {featured ? <>
+          <span className="forest-feature-label"><Icon size={14} aria-hidden="true" />{label}</span>
+          <h2><button type="button" title={featured.name} onClick={() => onOpen(featured)}>
+            {featured.name}<ChevronRight size={21} aria-hidden="true" />
+          </button></h2>
+          {Number.isFinite(progress) && <div className="forest-feature-progress">
+            <progress value={progress} max="100" aria-label="Transfer progress" />
+            <span>{Number(progress.toFixed(1))}% complete</span>
+          </div>}
+        </> : <h2>{loading ? 'Loading your library…' : 'Torrent library'}</h2>}
+      </div>
     </header>
   );
 }

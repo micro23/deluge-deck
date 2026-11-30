@@ -719,12 +719,11 @@ test('torrent detail files and folders support inline rename controls', async ()
 });
 
 test('torrent detail files show completion and availability', async () => {
-  const [ui, server] = await Promise.all([source(), readFile(path.join(root, 'server/index.mjs'), 'utf8')]);
+  const ui = await source();
   assert.match(ui, /% complete/);
   assert.match(ui, /Availability/);
   assert.match(ui, /entry\.file\.progress/);
   assert.match(ui, /entry\.file\.availability/);
-  assert.match(server, /availability: 0\.84/);
 });
 
 test('add torrent review supports selecting individual torrent files', async () => {

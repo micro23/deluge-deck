@@ -4,7 +4,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let writes = [];
@@ -62,7 +62,11 @@ const server = http.createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
-  browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  const engineName = process.env.DECK_BROWSER || 'chromium';
+  const engine = { chromium, firefox, webkit }[engineName];
+  assert.ok(engine, `Unknown browser: ${engineName}`);
+  browser = await engine.launch(engine === chromium && process.env.CHROME_PATH
+    ? { executablePath: process.env.CHROME_PATH } : {});
   for (const pathname of ['/', '/deluge/']) {
     writes = [];
     uploadPaths = ['/tmp/fixture.torrent'];
@@ -130,6 +134,30 @@ try {
     await commandSearch.press('Enter');
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search torrents');
 
+    const pasteLink = (target, text) => target.evaluate((element, value) => {
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: { getData: () => value } });
+      return element.dispatchEvent(event);
+    }, text);
+    const magnetLink = 'magnet:?xt=urn:btih:0123456789012345678901234567890123456789&dn=Review%20only';
+    assert.equal(await pasteLink(page.getByRole('textbox', { name: 'Search torrents' }), magnetLink), true);
+    assert.equal(await page.locator('.transfer-review').count(), 0);
+    await page.locator('body').click({ position: { x: 1, y: 1 } });
+    assert.equal(await pasteLink(page.locator('body'), magnetLink), false);
+    await page.getByRole('dialog', { name: 'Review torrent' }).waitFor();
+    assert.equal(await page.getByLabel('Magnet URI').inputValue(), magnetLink);
+    assert.equal(await page.locator('.magnet-preview strong').textContent(), 'Review only');
+    await page.getByLabel('Magnet URI').fill('https://example.test/wrong-field');
+    assert.equal(await page.getByRole('button', { name: 'Add to Deluge' }).isDisabled(), true);
+    await page.getByRole('button', { name: 'Torrent URL', exact: true }).click();
+    await page.getByPlaceholder('https://example.com/file.torrent', { exact: true }).fill('relative.torrent');
+    assert.equal(await page.getByRole('button', { name: 'Add to Deluge' }).isDisabled(), true);
+    const paused = page.getByLabel('Add paused');
+    await paused.focus();
+    await page.keyboard.press('Space');
+    assert.equal(await paused.isChecked(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.transfer-review').count(), 0);
     await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
     await page.locator('input[type="file"]').setInputFiles({ name: 'broken.torrent', mimeType: 'application/x-bittorrent', buffer: Buffer.from('d') });
     await page.locator('.payload-error').waitFor();

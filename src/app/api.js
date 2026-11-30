@@ -45,8 +45,7 @@ export const api = {
       });
     const authenticated = await rpc('auth.check_session').catch(() => false);
     // Restoring a valid Web session must also restore its daemon connection.
-    // The bridge's background auto-connect can finish after this check; do not
-    // mistake that disconnected state for a missing authentication cookie.
+    // A disconnected daemon does not invalidate the Web authentication cookie.
     const connected = authenticated
       ? await connectHostedDaemon(rpc).catch(() => false)
       : false;

@@ -153,49 +153,6 @@ const suppressStockConnectionWindow = (node) => {
   });
   disableStockConnectionManager();
 };
-let hostedAutoConnect = null;
-const hostedRpc = (method, params = []) => fetch('json', {
-  method: 'POST',
-  credentials: 'same-origin',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ method, params, id: Date.now() }),
-}).then((response) => response.json()).then((payload) => {
-  if (payload?.error) throw new Error(payload.error.message || 'Deluge Web request failed.');
-  return payload?.result;
-});
-const autoConnectHostedDaemon = () => {
-  if (hostedAutoConnect) return hostedAutoConnect;
-  hostedAutoConnect = (async () => {
-    if (!(await hostedRpc('auth.check_session').catch(() => false))) return false;
-    if (await hostedRpc('web.connected').catch(() => false)) return true;
-    const hosts = await hostedRpc('web.get_hosts').catch(() => []);
-    for (const host of Array.isArray(hosts) ? hosts : []) {
-      if (!Array.isArray(host) || !host[0]) continue;
-      const status = await hostedRpc('web.get_host_status', [host[0]]).catch(() => null);
-      const text = JSON.stringify(status || '').toLowerCase();
-      if (!/online|available|connected/.test(text)) continue;
-      disableStockConnectionManager();
-      suppressStockConnectionWindow(document.body);
-      await hostedRpc('web.connect', [host[0]]).catch(() => undefined);
-      disableStockConnectionManager();
-      suppressStockConnectionWindow(document.body);
-      return await hostedRpc('web.connected').catch(() => false);
-    }
-    return false;
-  })().finally(() => { hostedAutoConnect = null; });
-  return hostedAutoConnect;
-};
-const scanStockConnectionWindows = () => {
-  hideAssociatedLoginMasks();
-  document.querySelectorAll(windowSelector).forEach((node) => {
-    if (!isDeckOverlayNode(node)
-      && hasStockConnectionMarker(node)) {
-      hideStockConnectionElement(node);
-      autoConnectHostedDaemon();
-    }
-  });
-  disableStockConnectionManager();
-};
 const layoutNativePreferences = (preferences) => {
   const element = preferences.getEl?.()?.dom;
   const navigation = preferences.items?.get?.(0);
@@ -328,7 +285,12 @@ const ensureRoot = () => {
   // for the page lifetime so every new instance is patched before (or quickly
   // after) an automatic checkConnected()/disconnect(true) tries to show it.
   disableStockConnectionManager();
-  window.setInterval(scanStockConnectionWindows, 250);
+  // The observer handles added DOM. Only check for a replaced Ext object here.
+  // Session restoration and daemon selection are owned by the React app.
+  window.setInterval(() => {
+    const manager = window.deluge?.connectionManager;
+    if (manager && !patchedStockConnectionManagers.has(manager)) disableStockConnectionManager();
+  }, 1000);
   let root = document.getElementById(window.__DELUGE_DECK_ROOT_ID__);
   if (!root) {
     root = document.createElement('div');

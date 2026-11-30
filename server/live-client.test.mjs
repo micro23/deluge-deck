@@ -48,11 +48,28 @@ after(async () => {
     instance.close(resolve);
   })));
 });
-const connect = (url = `${upstreamUrl}/deluge`) => fetch(`${base}/api/session/connect`, {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, password: 'fixture' }),
-});
+function browser() {
+  let cookie;
+  const request = async (route, options = {}) => {
+    const response = await fetch(`${base}${route}`, {
+      ...options, headers: { ...(cookie && { cookie }), ...options.headers },
+    });
+    const update = response.headers.get('set-cookie');
+    if (update) cookie = update.split(';')[0];
+    return response;
+  };
+  return {
+    request,
+    connect: (url = `${upstreamUrl}/deluge`) => request('/api/session/connect', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, password: 'fixture' }),
+    }),
+    logout: () => request('/api/session/disconnect', { method: 'POST' }),
+    session: () => request('/api/session').then(response => response.json()),
+  };
+}
 
 test('live companion discovers an online daemon, uses reverse-proxy paths, and isolates login cookies', async () => {
+  const { connect } = browser();
   connected = false;
   calls.length = 0;
   const response = await connect();
@@ -69,22 +86,57 @@ test('live companion discovers an online daemon, uses reverse-proxy paths, and i
 });
 
 test('live login preserves authentication while the daemon is offline and rejects invalid login responses', async () => {
+  const user = browser();
   connected = false;
   denyConnection = true;
-  let response = await connect();
+  let response = await user.connect();
   assert.equal(response.status, 200);
   const session = await response.json();
   assert.equal(session.authenticated, true);
   assert.equal(session.connected, false);
-  const restored = await fetch(`${base}/api/session`).then(result => result.json());
+  const restored = await user.session();
   assert.equal(restored.authenticated, true);
   assert.equal(restored.connected, false);
   denyConnection = false;
   invalidResponse = true;
-  response = await connect();
+  response = await user.connect();
   assert.equal(response.status, 500);
   assert.match((await response.json()).error, /invalid RPC/);
   invalidResponse = false;
+});
+
+test('different browsers retain their own companion login, endpoint, and logout', async () => {
+  const first = browser();
+  const second = browser();
+  const guest = browser();
+  const response = await first.connect(`${upstreamUrl}/first`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
+  assert.match(response.headers.get('set-cookie'), /; Path=\/(?:;|$)/);
+  assert.equal((await second.session()).authenticated, false);
+  assert.equal((await second.connect(`${upstreamUrl}/second`)).status, 200);
+  assert.equal((await first.session()).delugeUrl, `${upstreamUrl}/first`);
+  assert.equal((await second.session()).delugeUrl, `${upstreamUrl}/second`);
+  assert.equal((await guest.request('/api/torrents')).status, 401);
+  assert.equal((await guest.request('/api/rpc', { method: 'POST', body: JSON.stringify({ method: 'web.connected', params: [] }) })).status, 401);
+  assert.equal((await guest.request('/api/upload', { method: 'POST' })).status, 401);
+  await first.logout();
+  assert.equal((await first.session()).authenticated, false);
+  assert.equal((await second.session()).authenticated, true);
+  assert.equal((await second.request('/api/torrents')).status, 200);
+});
+
+test('TLS-terminated browser logins receive a secure cookie and retain the upstream base path', async () => {
+  const user = browser();
+  const response = await user.request('/api/session/connect', {
+    method: 'POST',
+    headers: { origin: base.replace('http:', 'https:'), 'content-type': 'application/json' },
+    body: JSON.stringify({ url: `${upstreamUrl}/deluge/?tab=files#library`, password: 'fixture' }),
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('set-cookie'), /; Secure(?:;|$)/);
+  assert.equal((await response.json()).delugeUrl, `${upstreamUrl}/deluge`);
+  assert.equal(calls.at(-1).url, '/deluge/json');
 });
 
 test('companion rejects malformed RPC inputs and unknown API routes with client errors', async () => {
@@ -101,8 +153,7 @@ test('companion rejects malformed RPC inputs and unknown API routes with client 
 test('companion logout can retry a failed revocation and preserves a newer login', { timeout: 5000 }, async (t) => {
   const previousReply = logoutReply;
   t.after(() => { logoutReply = previousReply; });
-  const logout = () => fetch(`${base}/api/session/disconnect`, { method: 'POST' });
-  const session = () => fetch(`${base}/api/session`).then(response => response.json());
+  const { connect, logout, session } = browser();
 
   await connect();
   logoutReply = async () => ({ result: false });

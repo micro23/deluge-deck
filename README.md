@@ -4,20 +4,20 @@ Deluge Deck is a keyboard-friendly WebUI for Deluge 2.1 and 2.2. It gives you a 
 
 [Download the latest Deluge Deck plugin](https://github.com/micro23/deluge-deck/releases/latest) · [Release history](CHANGELOG.md) · [Release and build guide](docs/RELEASE.md)
 
-Current version: **1.0.97**
+Current version: **1.0.106**
 
 ## Features
 
 - **Torrent library:** live transfer rates and daemon status; search, sorting, resizable and reorderable columns, state filters, and responsive desktop and phone layouts.
 - **Torrent actions:** select one or many torrents to resume, pause, recheck, or remove. Removing opens an explicit choice to keep or delete downloaded data.
-- **Add torrents:** add `.torrent` files by picker or drag-and-drop, magnets, and URLs. Review options such as download location, start paused, and sequential download before submitting.
+- **Add torrents:** add `.torrent` files by picker or drag-and-drop, magnets, and URLs. Paste a magnet or torrent URL anywhere in the library to open it for review. Review options such as download location, start paused, and sequential download before submitting.
 - **Torrent details:** inspect overview, files, peers, trackers, and options; adjust file priorities and use per-torrent actions.
 - **Multiple Deluge hosts:** connect to and switch between saved hosts from Deck’s host controls.
 - **Preferences and keyboard controls:** choose a theme and refresh interval, view shortcut help, and open Deluge Preferences.
 - **38 themes:** 8 regular themes (Darkhand, Terminal, Matrix, Midnight, Paper, Ocean, Forest, Sunset), 6 holiday themes, and 24 sports team themes across baseball, basketball, football, and hockey. The team themes include team marks, venue art, founding years, and championship records. See [sports team and artwork sources](docs/art/sports-selection.md).
 - **Distinct theme design:** Matrix code rain in its progress meter; seasonal artwork and motion; dedicated Yankees and Mets treatments; and recently rebuilt Midnight, Paper, Ocean, Forest, and Sunset themes. Motion follows the operating system’s reduced-motion preference.
 - **Hosted WebUI support:** the plugin serves the same interface inside Deluge Web, including reverse-proxy base paths, and uses Deluge Web’s existing session and settings.
-- **Local companion security:** the standalone service binds to loopback by default, keeps the Deluge session on the server, restricts RPC methods, limits uploads, validates origins, and disables response caching.
+- **Local companion security:** each browser signs in separately. The companion keeps upstream Deluge cookies on the server and issues an HTTP-only session cookie to the browser. It binds to loopback by default, restricts RPC methods, limits uploads, and validates origins.
 
 
 ## Theme screenshots
@@ -91,7 +91,7 @@ On Windows, install Node.js 20.19+ or 22.12+, run the commands above in PowerShe
 
 ## Explore demo mode
 
-Demo mode runs an in-memory Deluge fixture with fictional torrents; it does not require a Deluge installation or alter a real library.
+Demo mode builds the interface and starts a fictional, in-memory torrent library on Windows, macOS, and Linux.
 
 ```sh
 npm ci

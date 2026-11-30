@@ -9,8 +9,8 @@
   }
   :root[data-theme] body .workspace .mobile-library-filters {
     display:grid!important;
-    grid-template-columns:.78fr 1fr 1.58fr 1.14fr 1fr;
-    gap:1px!important;
+    grid-template-columns:.72fr .94fr 1.55fr 1.07fr 1fr;
+    gap:2px!important;
     overflow:hidden!important;
     scroll-snap-type:none;
     width:100%;
@@ -19,17 +19,22 @@
     min-width:0!important;
     width:100%;
     flex:none!important;
+    flex-direction:column;
+    min-height:44px!important;
     gap:2px!important;
     padding:0 2px!important;
     justify-content:center;
     white-space:nowrap;
-    font-size:clamp(9px,2.9vw,10.5px)!important;
+    font-size:clamp(11px,3vw,13px)!important;
+    line-height:1.2;
     scroll-snap-align:none;
   }
   :root[data-theme] body .workspace .mobile-library-filters b {
     min-width:11px!important;
     padding:1px 2px!important;
-    font-size:8px!important;
+    font-size:12px!important;
+    line-height:1;
+    font-variant-numeric:tabular-nums;
   }
   :root[data-theme] body .workspace>.search-wrap {
     align-self:stretch!important;
@@ -43,13 +48,36 @@
     height:16px!important;
     min-height:16px!important;
   }
-  :root[data-theme] body .mobile-transfer-name {
-    font-size:13.5px;
-    line-height:1.38;
+  :root[data-theme] body .mobile-transfer .mobile-transfer-name {
+    font-size:15px;
+    line-height:1.35;
   }
   :root[data-theme] body .mobile-transfer-meta,
-  :root[data-theme] body .mobile-transfer-rates {
-    font-size:10.5px;
+  :root[data-theme] body .mobile-transfer-rates,
+  :root[data-theme] body .mobile-transfer .mobile-transfer-meta .state-badge {
+    font-size:12px;
+  }
+  :root[data-theme] body .mobile-transfer .mobile-transfer-open:focus-visible {
+    outline:2px solid var(--cyan);
+    outline-offset:-2px;
+  }
+  :root[data-theme] body .app-shell:has(> .bulk-bar) .workspace {
+    padding-bottom:calc(84px + env(safe-area-inset-bottom))!important;
+  }
+  /* Terminal puts the library before telemetry. Its controls belong with the list. */
+  :root[data-theme="terminal"] body .workspace > .library-mobile-controls {
+    order:1!important;
+  }
+  :root[data-theme="matrix"] body .matrix-masthead {
+    height:clamp(64px,11dvh,104px);
+    min-height:0;
+  }
+  :root[data-theme="matrix"] body .matrix-masthead-copy {
+    top:50%;
+    transform:translateY(-50%);
+  }
+  :root[data-theme="matrix"] body .matrix-masthead h1 {
+    margin:0;
   }
   :root[data-theme] body .drawer-tabs button { font-size:11px; }
   :root[data-theme] body .detail-item span { font-size:11px; line-height:1.35; }
@@ -309,4 +337,28 @@
 
 @media (max-width:950px) and (max-height:540px) {
   :root[data-theme] body .workspace .stats-grid { display:none!important; }
+  /* Keep the transfer list in reach when the screen is only a few rows tall.
+     The themed instruments follow it in document flow. */
+  :root[data-theme] body .workspace > :is(.connection-recovery,.form-error) { order:-5!important; }
+  :root[data-theme] body .workspace > .search-wrap { order:-4!important; }
+  :root[data-theme] body .workspace > .library-mobile-controls { order:-3!important; }
+  :root[data-theme] body .workspace > .search-note { order:-2!important; }
+  :root[data-theme] body .workspace > .mobile-transfers { order:-1!important; }
+}
+
+@media (min-width:580px) and (max-width:950px) and (max-height:540px) {
+  :root[data-theme] body .app-shell .workspace > .library-mobile-controls {
+    display:grid!important;
+    grid-template-columns:minmax(132px,1fr) minmax(280px,1.65fr);
+    align-items:center;
+    gap:12px;
+    margin-bottom:8px;
+  }
+  :root[data-theme] body .library-mobile-controls :is(.list-heading,.mobile-library-filters) {
+    margin:0!important;
+  }
+  :root[data-theme] body .workspace .mobile-library-filters button {
+    flex-direction:row;
+    gap:4px!important;
+  }
 }

@@ -130,8 +130,17 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
   };
 
   const navigate = (event, index, selector = '') => {
-    if (!active || event.altKey || event.metaKey || event.ctrlKey) return false;
-    const page = Math.max(1, rowAt(offsets, viewport.top + viewport.height) - rowAt(offsets, viewport.top));
+    if (!enabled || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+    let page = 1;
+    if (event.key === 'PageDown' || event.key === 'PageUp') {
+      if (active) page = Math.max(1, rowAt(offsets, viewport.top + viewport.height) - rowAt(offsets, viewport.top));
+      else {
+        const container = scrollRef?.current || scrollParent(listRef.current);
+        const height = container === window ? window.innerHeight : container.clientHeight;
+        const rowHeight = event.target.closest('[data-virtual-index]')?.getBoundingClientRect().height || estimate;
+        page = Math.max(1, Math.floor(height / rowHeight));
+      }
+    }
     const targets = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1, PageDown: index + page, PageUp: index - page };
     if (!Object.hasOwn(targets, event.key)) return false;
     event.preventDefault();

@@ -76,6 +76,23 @@ test('daemon discovery skips an unavailable status request and confirms connecti
   assert.equal(await connectHostedDaemon(call), true);
 });
 
+test('daemon discovery falls through failed handshakes in saved host order', async () => {
+  const attempts = [];
+  let current;
+  const call = async (method, [id] = []) => {
+    if (method === 'web.connected') return current === 'working';
+    if (method === 'web.get_hosts') return [['stale'], ['previous'], ['working']];
+    if (method === 'web.get_host_status') return [id, id === 'previous' ? 'Connected' : 'Online'];
+    if (method === 'web.connect') {
+      attempts.push(id);
+      if (id === 'previous') throw new Error('Lost connection');
+      current = id;
+    }
+  };
+  assert.equal(await connectHostedDaemon(call), true);
+  assert.deepEqual(attempts, ['previous', 'stale', 'working']);
+});
+
 test('RPC rejects broken responses but accepts null results and preserves authentication errors', async () => {
   for (const body of ['<html>bad</html>', '{}', 'null'])
     await assert.rejects(() => readRpcResponse(new Response(body)), /invalid RPC/);

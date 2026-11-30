@@ -58,7 +58,7 @@
   .mobile-sort select { width:100px; min-width:0; height:40px; padding:0 4px; border:0; border-radius:6px; color:var(--text); background:var(--surface-2); }
   .mobile-sort-direction { display:grid; place-items:center; width:40px; height:44px; color:var(--text); background:transparent; border:0; }
   .mobile-transfer-list { margin:0; padding:0; list-style:none; }
-  .mobile-transfer { position:relative; display:grid; grid-template-columns:36px minmax(0,1fr) 36px; margin:0; border-bottom:1px solid var(--line); }
+  .mobile-transfer { position:relative; display:grid; grid-template-columns:44px minmax(0,1fr) 44px; margin:0; border-bottom:1px solid var(--line); }
   .mobile-transfer:last-child { border-bottom:0; }
   .mobile-transfer.selected { background:var(--cyan-soft); box-shadow:inset 3px 0 var(--cyan); }
   .mobile-row-select { display:flex; justify-content:center; align-items:flex-start; padding-top:14px; cursor:pointer; }
@@ -70,15 +70,16 @@
   .mobile-transfer .progress-wrap { display:flex; width:100%; min-width:0; gap:7px; }
   .mobile-transfer .progress-track { width:auto; flex:1; height:4px; background:var(--surface-3); box-shadow:none; }
   .mobile-transfer .progress-wrap>span { width:auto; font:10px/1.2 system-ui,sans-serif; }
-  .mobile-transfer-rates { display:flex; gap:12px; width:100%; color:var(--muted); font:10px/1.4 system-ui,sans-serif; font-variant-numeric:tabular-nums; }
+  .mobile-transfer-rates { display:flex; flex-wrap:wrap; gap:2px 9px; width:100%; color:var(--muted); font:12px/1.4 system-ui,sans-serif; font-variant-numeric:tabular-nums; }
   .mobile-transfer-rates>span { display:flex; align-items:center; gap:3px; white-space:nowrap; }
   .mobile-transfer-rates>span:last-child { margin-left:auto; }
-  .mobile-transfer .mobile-row-menu { min-width:36px!important; width:36px!important; min-height:44px!important; height:44px!important; margin-top:2px; box-shadow:none!important; background:transparent; }
+  .mobile-transfer .mobile-row-menu { min-width:44px!important; width:44px!important; min-height:44px!important; height:44px!important; margin-top:2px; box-shadow:none!important; background:transparent; }
   .mobile-list-empty { display:flex; flex-direction:column; align-items:center; gap:12px; padding:32px 16px; color:var(--muted); font-size:13px; text-align:center; }
   .deck-status-rail { order:5; display:flex; flex-wrap:wrap; min-height:0; gap:10px; padding:12px 0; margin:0; border:0; background:transparent!important; box-shadow:none; overflow:visible; }
   .deck-status-rail>span:nth-child(n+3) { display:none!important; }
   .bulk-bar,.sidebar-collapsed .bulk-bar { left:10px!important; right:10px!important; bottom:max(10px,env(safe-area-inset-bottom))!important; transform:none!important; z-index:35; gap:8px; }
-  .bulk-actions button { min-width:44px; min-height:44px; font-size:0!important; justify-content:center; }
+  .bulk-actions { flex:1; justify-content:space-evenly; }
+  .bulk-actions button { flex-direction:column; gap:3px; padding:3px 2px; min-width:44px; min-height:44px; font-size:11px!important; justify-content:center; }
   .bulk-actions button svg { width:18px; height:18px; }
   #deluge-deck-viewport-overlay .detail-drawer,#deluge-deck-viewport-overlay .detail-backdrop,#deluge-deck-viewport-overlay .context-menu,#deluge-deck-viewport-overlay .mobile-menu-backdrop,#deluge-deck-viewport-overlay .modal-backdrop { pointer-events:auto!important; }
   .detail-backdrop,.mobile-menu-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.5)!important; z-index:49!important; }
@@ -121,8 +122,7 @@
 @media (max-width:950px) and (max-height:540px) {
   .drawer-head h2 { max-height:44px; }
   body .stats-grid { display:none!important; }
-  .mobile-transfer { grid-template-columns:40px minmax(0,1fr) 44px; }
-  .mobile-transfer-open { display:grid; grid-template-columns:minmax(0,1fr) 220px; gap:6px 18px; }
+  .mobile-transfer-open { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,36%); gap:6px 18px; }
   .mobile-transfer-name { grid-column:1; grid-row:1; }
   .mobile-transfer-meta { grid-column:1; grid-row:2; }
   .mobile-transfer .progress-wrap { grid-column:2; grid-row:1; }

@@ -5,7 +5,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
@@ -85,7 +85,11 @@ const server = http.createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
-  browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  const engineName = process.env.DECK_BROWSER || 'chromium';
+  const engine = { chromium, firefox, webkit }[engineName];
+  assert.ok(engine, `Unknown browser: ${engineName}`);
+  browser = await engine.launch(engine === chromium && process.env.CHROME_PATH
+    ? { executablePath: process.env.CHROME_PATH } : {});
   for (const [mode, pathname] of [['companion', '/'], ['hosted', '/deluge/']]) {
     reset();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -94,17 +98,28 @@ try {
     await page.goto(`http://127.0.0.1:${server.address().port}${pathname}`);
     await page.getByRole('checkbox', { name: `Select ${names[0]}`, exact: true }).waitFor();
     const contextMenusBlocked = await page.evaluate(() =>
-      ['.app-shell', '.sidebar', '.workspace', '.search-wrap input', 'tbody tr'].every(selector => {
+      ['.app-shell', '.sidebar', '.workspace', '.search-wrap input', 'tbody tr'].map(selector => {
         const target = document.querySelector(selector);
         const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
         target.dispatchEvent(event);
         return event.defaultPrevented;
       }));
-    assert.equal(contextMenusBlocked, true, `${mode}: dashboard context menus are suppressed`);
+    assert.deepEqual(contextMenusBlocked, [true, true, true, false, true], `${mode}: editing fields retain native copy and paste`);
     const select = index => page.getByRole('checkbox', { name: `Select ${names[index]}`, exact: true }).check();
     const waitForState = (index, state) => page.waitForFunction(({ name, state }) =>
       [...document.querySelectorAll('tbody tr')].find(row => row.textContent.includes(name))?.querySelector('.state-badge')?.textContent.trim() === state,
     { name: names[index], state });
+
+    const rowButtons = page.locator('.torrent-open');
+    await rowButtons.first().focus();
+    await page.keyboard.press('End');
+    assert.equal(await rowButtons.last().evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await rowButtons.nth(1).evaluate(button => button === document.activeElement), true);
+    await select(0);
+    await page.getByRole('checkbox', { name: `Select ${names[2]}`, exact: true }).click({ modifiers: ['Shift'] });
+    await page.getByRole('button', { name: 'Clear selection of 3 torrents', exact: true }).click();
+    assert.equal(await page.locator('.bulk-bar').count(), 0);
 
     await select(0);
     const selectAll = page.getByRole('checkbox', { name: 'Select all filtered torrents', exact: true });
@@ -173,6 +188,11 @@ try {
     await page.keyboard.press('/');
     const search = page.getByRole('textbox', { name: 'Search torrents', exact: true });
     assert.equal(await search.evaluate(input => input === document.activeElement), true);
+    await search.fill('  DOWNLOAD  selected ');
+    assert.equal(await rowButtons.count(), 1);
+    await page.keyboard.press('Escape');
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await search.evaluate(input => input === document.activeElement), true);
     await select(0);
     await select(2);
     await search.fill(names[0]);
@@ -202,9 +222,23 @@ try {
     assert.deepEqual(Object.keys(torrents), ['1', '2']);
     assert.equal(await selectAll.isDisabled(), true, `${mode}: selection is disabled for zero results`);
     assert.equal(await page.locator('.bulk-bar').count(), 0);
+    const emptyList = page.locator('.mobile-list-empty');
+    await emptyList.getByRole('heading', { name: 'No matching torrents' }).waitFor();
+    await emptyList.getByRole('button', { name: 'Clear search' }).click();
+    assert.equal(await page.locator('.mobile-transfer-open').count(), 2);
+    await page.getByRole('navigation', { name: 'Torrent filters' }).filter({ visible: true })
+      .getByRole('button', { name: /Seeding/ }).click();
+    await emptyList.getByRole('button', { name: 'Show all torrents' }).click();
+    await page.locator('.mobile-transfer-open').first().waitFor();
+    await page.getByRole('combobox', { name: 'Sort torrents' }).selectOption('time_added');
+    await page.getByRole('button', { name: 'Sort descending' }).click();
+    await page.reload();
+    await page.locator('.mobile-transfer-open').first().waitFor();
+    assert.equal(await page.getByRole('combobox', { name: 'Sort torrents' }).inputValue(), 'time_added');
+    await page.getByRole('button', { name: 'Sort ascending' }).waitFor();
     assert.deepEqual(errors, []);
     await page.close();
-    console.log(`Verified ${mode}: selected pause/resume, filtered removal, in-flight selections, keyboard shortcuts, mobile select-all, errors, and session controls.`);
+    console.log(`Verified ${engineName} ${mode}: range selection, bulk actions, keyboard navigation, search recovery, mobile sorting and session controls.`);
   }
 } finally {
   releaseAction?.();

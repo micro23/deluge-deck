@@ -6,15 +6,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 let processHandle;
-const base = 'http://127.0.0.1:8127';
+let base;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const packageJson = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 
 before(async () => {
-  processHandle = spawn(process.execPath, ['server/index.mjs'], { env: { ...process.env, DELUGE_DEMO: '1', PORT: '8127' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  processHandle = spawn(process.execPath, ['server/index.mjs', '--demo'], { env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('demo server did not start')), 5000);
-    processHandle.stdout.on('data', (chunk) => { if (chunk.toString().includes('listening')) { clearTimeout(timer); resolve(); } });
+    processHandle.stdout.on('data', (chunk) => {
+      const url = chunk.toString().match(/listening at (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+      if (url) { base = url; clearTimeout(timer); resolve(); }
+    });
     processHandle.once('error', reject);
   });
 });
@@ -66,7 +69,7 @@ test('move storage RPC updates the torrent destination', async () => {
   assert.equal(feed.torrents[hash].save_path, destination);
 });
 
-test('file and folder rename RPCs update demo torrent names', async () => {
+test('file and folder renames persist in the demo file tree and distinguish root from child names', async () => {
   const folderHash = 'b3e1f2c9a0d441e2bd8c32a1234567890abcde12';
   const fileHash = 'd1c4a2f7e8894b70a6f4a8e2cf1200aa99887766';
   const call = (method, params) => fetch(`${base}/api/rpc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) });
@@ -75,6 +78,12 @@ test('file and folder rename RPCs update demo torrent names', async () => {
   const feed = await fetch(`${base}/api/torrents`).then((result) => result.json());
   assert.equal(feed.torrents[folderHash].name, 'Ambient Focus Collection');
   assert.equal(feed.torrents[fileHash].name, 'Design Systems Handbook.pdf');
+  const list = async (hash) => (await (await call('web.get_torrent_files', [hash])).json()).result;
+  assert.ok((await list(folderHash)).every(file => file.path.startsWith('Ambient Focus Collection/')));
+  assert.equal((await list(fileHash))[0].path, 'Design Systems Handbook.pdf');
+  await call('core.rename_files', [folderHash, [[0, 'Ambient Focus Collection/Intro.flac']]]);
+  assert.equal((await list(folderHash))[0].path, 'Ambient Focus Collection/Intro.flac');
+  assert.equal((await (await call('web.get_torrent_status', [folderHash])).json()).result.name, 'Ambient Focus Collection');
 });
 
 test('file priority RPC toggles a demo file between wanted and skipped', async () => {
@@ -83,6 +92,7 @@ test('file priority RPC toggles a demo file between wanted and skipped', async (
   assert.equal((await call('core.set_torrent_file_priorities', [hash, [4, 0]])).ok, true);
   const payload = await (await call('web.get_torrent_files', [hash])).json();
   assert.equal(payload.result[1].priority, 0);
+  assert.ok(payload.result.every(file => Number.isFinite(file.progress) && Number.isFinite(file.availability)));
   assert.equal((await call('core.set_torrent_file_priorities', [hash, [4, 4]])).ok, true);
 });
 
@@ -101,6 +111,7 @@ test('unknown rpc methods are rejected', async () => {
 
 test('global limits, connection health, hosts, and plugins are live in demo mode', async () => {
   const call = (method, params = []) => fetch(`${base}/api/rpc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json()).then((payload) => payload.result);
+  const before = await fetch(`${base}/api/torrents`).then(response => response.json());
   assert.equal(await call('core.pause_session'), true);
   let feed = await fetch(`${base}/api/torrents`).then((response) => response.json());
   assert.equal(feed.stats.download_rate, 0);
@@ -112,10 +123,19 @@ test('global limits, connection health, hosts, and plugins are live in demo mode
   assert.equal(feed.stats.max_upload, 512);
   assert.equal(feed.stats.max_num_connections, 80);
   assert.ok((await call('web.get_hosts')).length >= 2);
+  const [, host] = await call('web.add_host', ['fixture.test', 58847, 'guest', '']);
+  assert.equal(await call('web.connect', [host]), true);
+  assert.equal((await fetch(`${base}/api/session`).then(response => response.json())).host.id, host);
+  assert.equal((await call('web.get_host_status', [host]))[1], 'Connected');
+  assert.equal(await call('web.connect', ['demo-local']), true);
+  assert.equal(await call('web.remove_host', [host]), true);
+  assert.ok(!(await call('web.get_hosts')).some(([id]) => id === host));
   const plugins = await call('web.get_plugins');
   assert.ok(plugins.enabled_plugins.includes('Label'));
   assert.ok(plugins.available_plugins.includes('Blocklist'));
   assert.equal(await call('core.resume_session'), true);
+  feed = await fetch(`${base}/api/torrents`).then(response => response.json());
+  assert.deepEqual(feed.torrents, before.torrents);
 });
 
 test('demo multi-file uploads and adds follow real Deluge result contracts', async () => {
@@ -129,9 +149,15 @@ test('demo multi-file uploads and adds follow real Deluge result contracts', asy
   assert.equal(result.length, 2);
   assert.ok(result.every(([success, id]) => success === true && typeof id === 'string'));
   assert.notEqual(result[0][1], result[1][1]);
-  const urlId = await call('core.add_torrent_url', ['https://example.test/demo.torrent', {}]);
+  const urlId = await call('core.add_torrent_url', ['https://example.test/Demo%20Archive.torrent', { add_paused: true, download_location: '/media/demo', sequential_download: true }]);
   assert.equal(typeof urlId, 'string');
   const feed = await fetch(`${base}/api/torrents`).then(response => response.json());
   for (const id of [...result.map(item => item[1]), urlId]) assert.ok(feed.torrents[id]);
+  assert.equal(feed.torrents[urlId].name, 'Demo Archive');
+  assert.equal(feed.torrents[urlId].state, 'Paused');
+  assert.equal(feed.torrents[urlId].save_path, '/media/demo');
+  assert.equal(feed.torrents[urlId].sequential_download, true);
+  await call('core.set_torrent_options', [[urlId], { sequential_download: false }]);
+  assert.equal((await call('web.get_torrent_status', [urlId])).sequential_download, false);
   await call('core.remove_torrents', [[...result.map(item => item[1]), urlId], false]);
 });

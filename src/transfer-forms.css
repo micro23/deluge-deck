@@ -1,0 +1,95 @@
+/* Keep the picker compact until a file actually needs a review pane. */
+.transfer-review.compact-review { width: min(600px, 100%); }
+.transfer-review .modal-head { align-items: center; padding-bottom: 12px; }
+.transfer-review .modal-head h2 { margin: 0; font-size: 22px; line-height: 1.2; }
+.transfer-review .add-tabs { gap: 4px; }
+.transfer-review .add-tabs button { min-height: 42px; font-size: 13px; }
+.transfer-review.compact-review .add-files-panel { flex: 0 0 auto; min-height: 0; border: 0; background: transparent; }
+.transfer-review .empty-torrent-drop {
+  width: 100%;
+  min-height: 158px;
+  margin: 0;
+  padding: 18px 12px;
+  gap: 6px;
+  border: 1px dashed var(--line-strong);
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface-2) 65%, var(--surface));
+}
+.transfer-review .empty-torrent-drop:hover, .transfer-review .dragging .empty-torrent-drop {
+  background: var(--cyan-soft);
+  border-color: var(--cyan);
+}
+.transfer-review .file-picker-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  color: var(--cyan);
+  background: var(--cyan-soft);
+}
+.transfer-review .empty-torrent-drop strong { font-size: 16px; }
+.transfer-review .empty-torrent-drop span, .transfer-review .modal-foot > span,
+.transfer-review .toggle-row, .transfer-review .path-label, .transfer-review .allocation-label,
+.transfer-review .link-panel label, .transfer-review .link-panel > span { font-size: 13px; }
+.transfer-review .file-review-notice { margin: 6px 10px; color: var(--amber); font-size: 13px; }
+.transfer-review .link-panel { min-height: 0; grid-template-columns: 22px minmax(0, 1fr); }
+.transfer-review .link-panel [aria-invalid="true"] { border-color: var(--danger); }
+.transfer-review .link-panel:has([aria-invalid="true"]) > span { color: var(--danger); }
+.transfer-review .add-options { align-items: center; }
+.transfer-review .free-space-status { font-size: 12px; line-height: 1.4; }
+.transfer-review .allocation-label { gap: 8px; }
+.transfer-review .allocation-label select { max-width: 100%; }
+.transfer-review .modal-foot { align-items: center; }
+.transfer-review .primary-button:disabled { opacity: .54; cursor: default; }
+.transfer-review .toggle-row { position: relative; min-height: 32px; }
+.transfer-review .toggle-row input {
+  display: block;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.transfer-review .toggle-row input:focus-visible + .toggle,
+.transfer-review :is(input, textarea, select, button):focus-visible,
+.login-form :is(button, input):focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+.login-card > .brand { margin-bottom: 34px; }
+.login-intro h1 { font-size: clamp(26px, 5vw, 34px); }
+.login-intro p, .login-form label { font-size: 14px; }
+.login-form .login-password { position: relative; margin-bottom: 16px; }
+.login-form .login-password label { margin: 0; }
+.login-form .login-password input { padding-right: 48px; }
+.login-password button {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 44px;
+  height: 41px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+}
+@media (max-width: 760px), (max-height: 550px) {
+  .transfer-review .modal-head h2 { font-size: 20px; }
+  .transfer-review .add-tabs button { flex: 1; justify-content: center; padding-inline: 4px; font-size: 12px; }
+  .transfer-review .empty-torrent-drop { min-height: 112px; }
+  .transfer-review :is(.link-panel input, .link-panel textarea, .path-label input), .login-form input { font-size: 16px; }
+  .transfer-review .toggle-row { min-height: 40px; }
+  .transfer-review .modal-foot { flex-direction: row; }
+  .transfer-review .modal-foot > span { align-self: center; }
+  .transfer-review .modal-foot .primary-button { width: auto; flex-shrink: 0; }
+}
+@media (max-width: 420px) {
+  .transfer-review .modal-foot > span { font-size: 12px; }
+  .transfer-review .allocation-label { grid-column: 1 / -1; }
+}

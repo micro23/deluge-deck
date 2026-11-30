@@ -244,37 +244,70 @@
    AAA FOREST MASTHEAD
    ========================================================================== */
 
-.forest-masthead {
+[data-theme="forest"] .forest-masthead {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  height: 160px;
-  margin-bottom: 20px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  min-height: 154px;
+  margin-bottom: 16px;
+  border: 1px solid #607854;
+  border-radius: 12px;
   background:
-    radial-gradient(ellipse at 70% 20%, rgba(239, 255, 186, 0.16), transparent 50%),
-    linear-gradient(135deg, #19342b 0%, #10251f 75%);
-  box-shadow: 0 10px 30px rgba(4, 14, 10, 0.5), inset 0 1px 0 rgba(239, 255, 186, 0.15);
+    linear-gradient(90deg, rgba(7, 26, 19, .97) 0%, rgba(8, 29, 21, .85) 35%, rgba(7, 22, 15, .08) 85%),
+    url('../assets/forest-bioluminescent-conservatory-optimized.webp') center 46% / cover;
 }
 
-.forest-masthead::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: linear-gradient(0deg, rgba(16, 37, 31, 0.6) 0%, transparent 60%);
-  pointer-events: none;
+[data-theme="forest"] .forest-feature {
+  position: relative;
+  z-index: 2;
+  width: min(76%, 46rem);
+  padding: 22px clamp(16px, 2.8vw, 40px);
+  color: #f5f5df;
 }
 
-.forest-canopy-art {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 0;
+[data-theme="forest"] .forest-feature-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #d2e5aa;
+  font: 650 12px/1.4 system-ui, sans-serif;
+  letter-spacing: .06em;
+  text-transform: uppercase;
 }
+
+[data-theme="forest"] .forest-feature h2 {
+  margin: 6px 0 8px;
+  font: 500 clamp(22px, 2.45vw, 35px)/1.12 Georgia, serif;
+  letter-spacing: -.035em;
+}
+
+[data-theme="forest"] .forest-feature h2 button {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: 0;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+[data-theme="forest"] .forest-feature h2 button:hover { color: #dff4ae; }
+[data-theme="forest"] .forest-feature h2 svg { vertical-align: middle; margin-left: .25em; }
+[data-theme="forest"] .forest-feature-progress { display: flex; align-items: center; gap: 10px; font: 500 12px/1.4 system-ui, sans-serif; }
+[data-theme="forest"] .forest-feature progress { appearance: none; width: min(118px, 34%); height: 5px; border: 0; background: #52694f; border-radius: 4px; overflow: hidden; }
+[data-theme="forest"] .forest-feature progress::-webkit-progress-bar { background: #52694f; }
+[data-theme="forest"] .forest-feature progress::-webkit-progress-value { background: #d5e99d; }
+[data-theme="forest"] .forest-feature progress::-moz-progress-bar { background: #d5e99d; }
+[data-theme="forest"] .forest-identity { gap: 9px; }
+[data-theme="forest"] .forest-wordmark { color: var(--text); font: 500 24px/1 Georgia, serif; letter-spacing: -.04em; }
+[data-theme="forest"] .collapsed .forest-wordmark { display: none; }
 
 /* Fireflies drifting over the forest canopy */
 .forest-fireflies {
@@ -569,35 +602,60 @@
    ========================================================================== */
 
 @media (max-width: 760px) {
-  .forest-masthead {
-    height: 118px;
-    margin-bottom: 14px;
+  [data-theme="forest"] .forest-masthead { min-height: 104px; margin-bottom: 8px; }
+  [data-theme="forest"] .forest-feature { width: min(94%, 36rem); padding: 12px 14px; }
+  [data-theme="forest"] .forest-feature h2 { font-size: 21px; margin: 3px 0 6px; }
+  :root[data-theme="forest"] body .workspace .stats-grid {
+    gap: 5px!important;
+    margin-bottom: 9px!important;
   }
-  .forest-masthead-title {
-    padding: 8px 12px;
-    gap: 10px;
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card:nth-child(n) {
+    display: grid!important;
+    grid-template-columns: 21px minmax(0,1fr)!important;
+    grid-template-rows: auto!important;
+    gap: 7px!important;
+    align-items: center!important;
+    height: auto!important;
+    min-height: 54px!important;
+    padding: 7px 9px!important;
+    border-radius: 8px!important;
   }
-  .forest-masthead-title h1 {
-    font-size: 19px;
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card:nth-child(n) > .stat-icon {
+    display: grid!important;
+    place-items: center;
+    width: 21px!important;
+    height: 21px!important;
+    margin: 0!important;
+    border: 0!important;
+    background: transparent!important;
+    box-shadow: none!important;
   }
-  .forest-masthead-seal {
-    width: 28px;
-    height: 28px;
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-icon svg {
+    width: 21px!important;
+    height: 21px!important;
   }
-  .forest-telemetry-badge {
-    display: none;
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card:nth-child(n) > div:nth-child(2) {
+    display: grid!important;
+    grid-column: 2!important;
+    justify-items: start;
+    justify-content: start!important;
+    gap: 3px!important;
   }
-  :root[data-theme="forest"] body .workspace .stats-grid .stat-card {
-    height: 92px!important;
-    min-height: 92px!important;
-    padding: 10px 12px!important;
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card:nth-child(n) :is(span,strong) {
+    width: auto!important;
+    margin: 0!important;
+    text-align: left!important;
+    line-height: 1.1!important;
   }
-  :root[data-theme="forest"] body .workspace .stats-grid .stat-card strong {
-    font-size: 19px!important;
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card span {
+    font-size: 11px!important;
+    letter-spacing: 0!important;
+    text-transform: none;
   }
-  :root[data-theme="forest"] body .workspace .stats-grid .stat-card::before,
-  :root[data-theme="forest"] body .workspace .stats-grid .stat-card::after {
-    width: 28px;
-    height: 28px;
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card:nth-child(n) strong {
+    font-size: clamp(15px,4vw,18px)!important;
+  }
+  :root[data-theme="forest"] body .workspace .stats-grid .stat-card :is(.stat-spark,small) {
+    display: none!important;
   }
 }

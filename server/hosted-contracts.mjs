@@ -89,17 +89,24 @@ export async function readRpcResponse(response) {
 export async function connectHostedDaemon(call) {
   if (await call('web.connected')) return true;
   const hosts = await call('web.get_hosts');
-  const candidates = [];
-  for (const host of Array.isArray(hosts) ? hosts : []) {
-    if (!Array.isArray(host) || !host[0]) continue;
-    const kind = daemonHostStatus(await call('web.get_host_status', [host[0]]).catch(() => null), host[0]);
-    if (kind !== 'Offline') candidates.push({ host, kind });
+  const configured = (Array.isArray(hosts) ? hosts : []).filter(host => Array.isArray(host) && host[0]);
+  const statuses = await Promise.all(configured.map(async ([id]) => {
+    const response = await call('web.get_host_status', [id]).catch(() => null);
+    return { id, status: daemonHostStatus(response, id) };
+  }));
+  // Respect the saved order within each group and try the previously connected
+  // host first. Online status alone does not guarantee a successful handshake.
+  const candidates = [...statuses.filter(host => host.status === 'Connected'), ...statuses.filter(host => host.status === 'Online')];
+  if (!candidates.length) throw new Error('No available Deluge daemon hosts are configured in this WebUI.');
+  for (const { id } of candidates) {
+    try {
+      await call('web.connect', [id]);
+      if (await call('web.connected')) return true;
+    } catch (error) {
+      if (error.status === 401) throw error;
+    }
   }
-  const host = (candidates.find((candidate) => candidate.kind === 'Connected') || candidates[0])?.host;
-  if (!host) throw new Error('No available Deluge daemon hosts are configured in this WebUI.');
-  await call('web.connect', [host[0]]);
-  if (!await call('web.connected')) throw new Error('Deluge Web could not connect to the selected daemon host.');
-  return true;
+  throw new Error('Deluge Web could not connect to an available daemon host.');
 }
 
 export async function authenticateAndConnectHosted(call, password) {

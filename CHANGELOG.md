@@ -1,3 +1,12 @@
+## 1.0.106 — transfer review, mobile navigation and companion sessions
+
+- Feature the current download in the Forest dashboard, with progress and a direct link to its details. Fall back to the most recently added torrent when the download queue is idle.
+- Paste a magnet link or torrent URL in the library to review it. The Add dialog validates the source, keeps download options accessible from the keyboard and confirms successful additions.
+- Search by multiple words across torrent names, hashes and tracker hosts. Recover from empty filters, clear a bulk selection, and move between rows with the keyboard in small and large libraries.
+- Keep Add and filters within reach on phones, expose bulk action labels, and preserve readable telemetry and numeric column headers at narrow widths.
+- Give each companion browser its own session, try another available daemon when a connection fails, and stop repeated idle connection checks in the hosted plugin.
+- Build demo mode when launched from a fresh checkout and make its launcher portable across Windows, macOS and Linux.
+
 ## 1.0.105 — four distinct dashboard themes
 
 - Turn Paper into a leather-bound notebook with metal rings, ruled sheets, and ledger lines that follow the live table columns.

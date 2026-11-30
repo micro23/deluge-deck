@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,7 @@ const PACKAGE = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8
 const VERSION = PACKAGE.version;
 const PORT = Number(process.env.PORT || 8118);
 const HOST = process.env.HOST || '127.0.0.1';
-const DEMO = process.env.DELUGE_DEMO === '1';
+const DEMO = process.env.DELUGE_DEMO === '1' || process.argv.includes('--demo');
 const MAX_BODY = 64 * 1024 * 1024;
 const ALLOWED_METHODS = new Set([
   'delugedeck.get_speed_history',
@@ -42,8 +43,13 @@ async function bodyJson(req) {
 }
 function normalizeUrl(value) {
   const candidate = String(value || '').trim();
-  const parsed = new URL(candidate || 'http://127.0.0.1:8112');
-  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('Deluge URL must use http or https.');
+  let parsed;
+  try { parsed = new URL(candidate || 'http://127.0.0.1:8112'); }
+  catch { throw Object.assign(new Error('Enter a valid Deluge Web URL, including http:// or https://.'), { status: 400 }); }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password)
+    throw Object.assign(new Error('Use an HTTP or HTTPS Deluge Web URL without embedded credentials.'), { status: 400 });
+  parsed.hash = '';
+  parsed.search = '';
   return parsed.toString().replace(/\/$/, '');
 }
 function delugeEndpoint(baseUrl, resource) {
@@ -74,15 +80,15 @@ class DelugeClient {
     return readRpcResponse(response);
   }
   async login(password, hostId) {
-    if (!password) throw new Error('Enter your Deluge Web password.');
+    if (!password || typeof password !== 'string') throw Object.assign(new Error('Enter your Deluge Web password.'), { status: 400 });
     const ok = await this.rpc('auth.login', [password]).catch((e) => { throw new Error(`Could not reach Deluge Web: ${e.message}`); });
-    if (!ok) throw new Error('Deluge rejected that password.');
+    if (!ok) throw Object.assign(new Error('Deluge rejected that password.'), { status: 401 });
     if (!this.cookie) throw new Error('Deluge did not create a Web session.');
     if (hostId) {
-      if (await this.rpc('web.connected')) await this.rpc('web.disconnect');
       const hosts = await this.rpc('web.get_hosts');
       const host = hosts?.find((item) => item[0] === hostId);
-      if (!host) throw new Error('The selected Deluge daemon host is not configured.');
+      if (!host) throw Object.assign(new Error('The selected Deluge daemon host is not configured.'), { status: 400 });
+      if (await this.rpc('web.connected')) await this.rpc('web.disconnect');
       await this.rpc('web.connect', [hostId]);
       if (!await this.rpc('web.connected')) throw new Error('Deluge Web could not connect to the selected daemon host.');
       this.host = { id: host[0], host: host[1], port: host[2], status: 'Connected' };
@@ -95,7 +101,10 @@ class DelugeClient {
   }
   async session() {
     if (!this.cookie) return { mode: 'live', authenticated: false, connected: false, delugeUrl: this.baseUrl };
-    const authenticated = await this.rpc('auth.check_session', []).catch(() => false);
+    const authenticated = await this.rpc('auth.check_session', []).catch((error) => {
+      if (error.sessionExpired) return false;
+      throw error;
+    });
     const connected = authenticated ? await this.rpc('web.connected', []).catch(() => false) : false;
     this.connected = connected; return { mode: 'live', authenticated, connected, delugeUrl: this.baseUrl, host: this.host, methods: this.methods };
   }
@@ -115,10 +124,65 @@ const demoTorrents = new Map([
   ['e8c2a33d91b84714ac2a99e7f5b05c0a11aa8822', { name: 'Sundown Circuit — Live at Primavera', state: 'Queued', progress: 0, total_size: 7360000000, total_done: 0, total_uploaded: 0, download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0, num_seeds: 4, total_seeds: 12, num_peers: 0, total_peers: 8, num_pieces: 1755, piece_length: 4194304, active_time: 0, seeding_time: 0, queue: 4, tracker_host: 'tracker.example.net', tracker_status: 'Queued', save_path: 'D:\\Media\\Music', time_added: 1718129000, label: 'Music', message: '' }],
 ]);
 const demoConfig = { max_download_speed: 25000, max_upload_speed: 5000, max_connections_global: 200, download_location: 'D:\\Torrents', move_completed: false, move_completed_path: 'D:\\Completed', listen_ports: [6881, 6881], random_port: false, proxy: { hostname: '', port: 8080, type: 0, username: '', password: '', proxy_hostnames: true, proxy_peer_connections: true, proxy_tracker_connections: true, force_proxy: false, anonymous_mode: false }, cache_size: 512, cache_expiry: 60 };
-let demoDaemonConnected = true;
+const demoHosts = new Map([
+  ['demo-local', ['demo-local', '127.0.0.1', 58846, 'demo']],
+  ['demo-archive', ['demo-archive', '192.168.1.24', 58846, 'demo']],
+]);
+let demoHostId = 'demo-local';
 let demoSessionPaused = false;
 const demoFilePriorities = new Map();
-function demoUpdate() { return { connected: demoDaemonConnected, torrents: Object.fromEntries(demoTorrents), stats: { download_rate: demoSessionPaused ? 0 : 18400000, upload_rate: demoSessionPaused ? 0 : 2520000, max_download: demoConfig.max_download_speed, max_upload: demoConfig.max_upload_speed, num_connections: demoDaemonConnected ? 17 : 0, max_num_connections: demoConfig.max_connections_global, dht_nodes: demoDaemonConnected ? 684 : 0, free_space: 428_600_000_000, has_incoming_connections: demoDaemonConnected, external_ip: '203.0.113.42' }, filters: { state: ['Downloading', 'Seeding', 'Paused', 'Queued'] }, fetchedAt: Date.now() }; }
+const demoFilePaths = new Map([...demoTorrents].map(([id, torrent]) => {
+  const paths = torrent.label === 'Learning' ? [`${torrent.name}.pdf`]
+    : torrent.label === 'Audio' ? [`${torrent.name}/01 - Arrival.flac`, `${torrent.name}/02 - Nightfall.flac`]
+    : [`${torrent.name}/readme.txt`, `${torrent.name}/${torrent.name}.mkv`];
+  return [id, paths];
+}));
+function demoFiles(id) {
+  const torrent = demoTorrents.get(id);
+  if (!torrent) return [];
+  const paths = demoFilePaths.get(id) || [torrent.name];
+  const priorities = demoFilePriorities.get(id) || [];
+  const firstSize = paths.length === 1 ? torrent.total_size
+    : ['Movies', 'Music'].includes(torrent.label) ? Math.min(1200, torrent.total_size) : Math.floor(torrent.total_size / 2);
+  return paths.map((path, index) => ({
+    path, index, size: index === 0 ? firstSize : torrent.total_size - firstSize,
+    priority: priorities[index] ?? 4, progress: torrent.progress, availability: torrent.num_seeds ? 1 : 0,
+  }));
+}
+function demoSessionInfo() {
+  const host = demoHosts.get(demoHostId);
+  return {
+    mode: 'demo', authenticated: demoSession, connected: Boolean(demoSession && host),
+    delugeUrl: 'demo://local', host: host ? { id: host[0], host: host[1], port: host[2] } : null, methods: [],
+  };
+}
+function demoUpdate() {
+  const torrents = {};
+  let down = 0;
+  let up = 0;
+  for (const [hash, torrent] of demoTorrents) {
+    const state = demoSessionPaused ? 'Paused' : torrent.state;
+    const active = Boolean(demoHostId) && (state === 'Downloading' || state === 'Seeding');
+    torrents[hash] = {
+      ...torrent, state,
+      download_payload_rate: active ? torrent.download_payload_rate : 0,
+      upload_payload_rate: active ? torrent.upload_payload_rate : 0,
+    };
+    down += torrents[hash].download_payload_rate;
+    up += torrents[hash].upload_payload_rate;
+  }
+  return {
+    connected: Boolean(demoHostId), torrents, fetchedAt: Date.now(),
+    stats: {
+      download_rate: down, upload_rate: up,
+      max_download: demoConfig.max_download_speed, max_upload: demoConfig.max_upload_speed,
+      num_connections: demoHostId ? 17 : 0, max_num_connections: demoConfig.max_connections_global,
+      dht_nodes: demoHostId ? 684 : 0, free_space: 428_600_000_000,
+      has_incoming_connections: Boolean(demoHostId), external_ip: '203.0.113.42',
+    },
+    filters: { state: ['Downloading', 'Seeding', 'Paused', 'Queued'] },
+  };
+}
 function moveDemoQueue(ids, direction) {
   const selected = new Set(ids);
   const ordered = [...demoTorrents.entries()].sort((left, right) => Number(left[1].queue) - Number(right[1].queue));
@@ -130,40 +194,171 @@ function moveDemoQueue(ids, direction) {
   if (direction === 'down') for (let index = ordered.length - 2; index >= 0; index -= 1) { if (selected.has(ordered[index][0]) && !selected.has(ordered[index + 1][0])) [ordered[index], ordered[index + 1]] = [ordered[index + 1], ordered[index]]; }
   ordered.forEach(([, torrent], index) => { torrent.queue = index; });
 }
+function addDemoTorrent(source, options = {}) {
+  let url;
+  try { url = new URL(source); } catch { /* Uploaded files have a local fixture path. */ }
+  const magnet = url?.protocol === 'magnet:';
+  const hash = magnet ? url.searchParams.getAll('xt').map(value => /^urn:btih:([a-f\d]{40})$/i.exec(value)?.[1]).find(Boolean) : null;
+  const id = hash?.toLowerCase() || randomBytes(20).toString('hex');
+  if (demoTorrents.has(id)) return null;
+  const filename = url ? url.pathname.split('/').pop() : String(source).split('/').pop().replace(/^\d+-/, '');
+  let name = filename || url?.hostname || id;
+  try { name = decodeURIComponent(name); } catch { /* Keep literal percent signs in names. */ }
+  name = (magnet ? url.searchParams.get('dn') || id : name.replace(/\.torrent$/i, '')) || id;
+  demoTorrents.set(id, {
+    name, state: options.add_paused ? 'Paused' : 'Downloading',
+    progress: 0, total_size: 0, total_done: 0, total_uploaded: 0,
+    download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0,
+    num_seeds: 0, total_seeds: 0, num_peers: 0, total_peers: 0,
+    queue: Math.max(-1, ...Array.from(demoTorrents.values(), torrent => torrent.queue)) + 1,
+    tracker_host: '', save_path: options.download_location || demoConfig.download_location,
+    sequential_download: Boolean(options.sequential_download),
+    is_auto_managed: options.auto_managed !== false, prioritize_first_last: Boolean(options.prioritize_first_last_pieces),
+    time_added: Math.floor(Date.now() / 1000), label: '', message: '',
+  });
+  if (Array.isArray(options.file_priorities)) demoFilePriorities.set(id, [...options.file_priorities]);
+  return id;
+}
 function demoRpc(method, params) {
   const ids = params?.[0] || [];
   if (method === 'web.update_ui') return demoUpdate();
-  if (method === 'web.connected') return demoDaemonConnected;
-  if (method === 'web.disconnect') { demoDaemonConnected = false; return true; }
-  if (method === 'web.connect') { demoDaemonConnected = true; return true; }
-  if (method === 'web.get_hosts') return [['demo-local', '127.0.0.1', 58846, demoDaemonConnected ? 'Connected' : 'Offline'], ['demo-archive', '192.168.1.24', 58846, 'Online']];
-  if (method === 'web.add_host') return [true, `demo-${String(params[0] || 'host')}-${Number(params[1] || 58846)}`];
-  if (method === 'web.remove_host') return true;
-  if (method === 'web.get_host_status') return [params[0], params[0] === 'demo-local' && demoDaemonConnected ? 'Connected' : 'Online', '2.1.1'];
+  if (method === 'web.connected') return Boolean(demoHostId);
+  if (method === 'web.disconnect') { demoHostId = null; return true; }
+  if (method === 'web.connect') {
+    if (!demoHosts.has(params[0])) return false;
+    demoHostId = params[0];
+    return true;
+  }
+  if (method === 'web.get_hosts') return [...demoHosts.values()];
+  if (method === 'web.add_host') {
+    const [host, port, username] = params;
+    if ([...demoHosts.values()].some(row => row[1] === host && row[2] === port && row[3] === username))
+      return [false, 'Host already exists.'];
+    const id = randomBytes(8).toString('hex');
+    demoHosts.set(id, [id, host, port, username]);
+    return [true, id];
+  }
+  if (method === 'web.remove_host') return params[0] !== demoHostId && demoHosts.delete(params[0]);
+  if (method === 'web.get_host_status') return [params[0], params[0] === demoHostId ? 'Connected' : demoHosts.has(params[0]) ? 'Online' : 'Offline', '2.1.1'];
   if (method === 'web.get_plugins') return { enabled_plugins: ['Label', 'Scheduler', 'WebUi'], available_plugins: ['AutoAdd', 'Blocklist', 'Extractor', 'Label', 'Notifications', 'Scheduler', 'WebUi'] };
   if (method === 'core.get_config') return { ...demoConfig };
   if (method === 'core.set_config') { Object.assign(demoConfig, params[0] || {}); return true; }
   if (method === 'core.get_free_space') return 428_600_000_000;
-  if (method === 'core.pause_session') { demoSessionPaused = true; demoTorrents.forEach((torrent) => { if (['Downloading', 'Seeding'].includes(torrent.state)) torrent.state = 'Paused'; }); return true; }
-  if (method === 'core.resume_session') { demoSessionPaused = false; demoTorrents.forEach((torrent) => { if (torrent.state === 'Paused') torrent.state = 'Downloading'; }); return true; }
-  if (method === 'core.get_session_status') return { payload_download_rate: demoSessionPaused ? 0 : 18400000, payload_upload_rate: demoSessionPaused ? 0 : 2520000 };
+  if (method === 'core.pause_session') { demoSessionPaused = true; return true; }
+  if (method === 'core.resume_session') { demoSessionPaused = false; return true; }
+  if (method === 'core.get_session_status') {
+    const { stats } = demoUpdate();
+    return { payload_download_rate: stats.download_rate, payload_upload_rate: stats.upload_rate };
+  }
   if (method === 'core.force_reannounce') { ids.forEach((id) => { if (demoTorrents.has(id)) demoTorrents.get(id).tracker_status = 'Announcing'; }); return true; }
-  if (method === 'web.get_torrent_status') { const torrent = demoTorrents.get(params[0]); return torrent ? { ...torrent, magnet_uri: `magnet:?xt=urn:btih:${params[0]}&dn=${encodeURIComponent(torrent.name)}` } : {}; }
-  if (method === 'web.get_torrent_files') { const priorities = demoFilePriorities.get(params[0]) || [4, 4]; return [{ path: 'Sample folder/readme.txt', size: 1200000, progress: 100, availability: 1, priority: priorities[0], index: 0 }, { path: 'Sample folder/video.mkv', size: 4800000000, progress: 68, availability: 0.84, priority: priorities[1], index: 1 }]; }
+  if (method === 'web.get_torrent_status') {
+    const torrent = demoTorrents.get(params[0]);
+    if (!torrent) return {};
+    const status = { ...torrent, magnet_uri: `magnet:?xt=urn:btih:${params[0]}&dn=${encodeURIComponent(torrent.name)}` };
+    if (params[1]?.includes('trackers')) status.trackers = torrent.tracker_host ? [{ url: `https://${torrent.tracker_host}/announce`, tier: 0 }] : [];
+    if (params[1]?.includes('peers')) {
+      const count = demoSessionPaused || !['Downloading', 'Seeding'].includes(torrent.state) ? 0 : torrent.num_peers;
+      status.peers = Array.from({ length: count }, (_, index) => ({
+        ip: `192.0.2.${index + 1}:6881`, client: 'Deluge', country: '',
+        progress: (index + 1) / count, down_speed: Math.floor(torrent.download_payload_rate / count),
+        up_speed: Math.floor(torrent.upload_payload_rate / count),
+      }));
+    }
+    return status;
+  }
+  if (method === 'core.set_torrent_options') {
+    const options = params[1] || {};
+    for (const id of ids) {
+      const torrent = demoTorrents.get(id);
+      if (!torrent) continue;
+      if ('auto_managed' in options) torrent.is_auto_managed = Boolean(options.auto_managed);
+      if ('sequential_download' in options) torrent.sequential_download = Boolean(options.sequential_download);
+      if ('prioritize_first_last_pieces' in options) torrent.prioritize_first_last = Boolean(options.prioritize_first_last_pieces);
+    }
+    return true;
+  }
+  if (method === 'web.get_torrent_files') return demoFiles(params[0]);
   if (method === 'core.set_torrent_file_priorities') { demoFilePriorities.set(params[0], Array.isArray(params[1]) ? params[1].map((value) => Number(value) || 0) : []); return true; }
   if (method === 'core.pause_torrents') ids.forEach((id) => { if (demoTorrents.has(id)) demoTorrents.get(id).state = 'Paused'; });
-  if (method === 'core.resume_torrents') ids.forEach((id) => { if (demoTorrents.has(id)) demoTorrents.get(id).state = 'Downloading'; });
+  if (method === 'core.resume_torrents') ids.forEach((id) => {
+    const torrent = demoTorrents.get(id);
+    if (torrent) torrent.state = torrent.progress >= 100 ? 'Seeding' : 'Downloading';
+  });
   if (method.startsWith('core.queue_')) { moveDemoQueue(ids, method.slice('core.queue_'.length)); return true; }
   if (method === 'core.move_storage') { ids.forEach((id) => { if (demoTorrents.has(id)) demoTorrents.get(id).save_path = String(params[1] || ''); }); return true; }
-  if (method === 'core.rename_files') { const renamed = params[1]?.[0]?.[1]; if (demoTorrents.has(params[0]) && renamed) demoTorrents.get(params[0]).name = String(renamed).split('/').pop(); return true; }
-  if (method === 'core.rename_folder') { if (demoTorrents.has(params[0]) && params[2]) demoTorrents.get(params[0]).name = String(params[2]).split('/').pop(); return true; }
-  if (method === 'core.remove_torrents') ids.forEach((id) => demoTorrents.delete(id));
-  if (method === 'web.add_torrents') return params[0].map(file => [true, demoRpc('core.add_torrent_magnet', [file.path, file.options])]);
-  if (method === 'core.add_torrent_url') return demoRpc('core.add_torrent_magnet', params);
-  if (method === 'core.add_torrent_magnet') { const id = `demo-${Date.now()}-${demoTorrents.size}`; demoTorrents.set(id, { name: String(params[0]).slice(0, 52), state: 'Downloading', progress: 0, total_size: 0, total_done: 0, total_uploaded: 0, download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0, num_seeds: 0, total_seeds: 0, num_peers: 0, total_peers: 0, queue: demoTorrents.size + 1, tracker_host: 'magnet', save_path: 'D:\\Media', time_added: Math.floor(Date.now() / 1000), label: '', message: '' }); return id; }
+  if (method === 'core.rename_files') {
+    const [id, changes] = params;
+    const torrent = demoTorrents.get(id);
+    if (!torrent) return false;
+    const paths = demoFiles(id).map(file => file.path);
+    for (const [index, path] of changes) if (paths[index] !== undefined) paths[index] = path;
+    demoFilePaths.set(id, paths);
+    if (paths.length === 1) torrent.name = paths[0].split('/').pop();
+    return true;
+  }
+  if (method === 'core.rename_folder') {
+    const [id, oldPath, newPath] = params;
+    const torrent = demoTorrents.get(id);
+    if (!torrent) return false;
+    const oldPrefix = oldPath.replace(/\/+$/, '');
+    const newPrefix = newPath.replace(/\/+$/, '');
+    const paths = demoFiles(id).map(({ path }) => path.startsWith(`${oldPrefix}/`) ? newPrefix + path.slice(oldPrefix.length) : path);
+    demoFilePaths.set(id, paths);
+    if (oldPrefix === torrent.name) torrent.name = newPrefix.split('/').pop();
+    return true;
+  }
+  if (method === 'core.remove_torrents') {
+    ids.forEach(id => { demoTorrents.delete(id); demoFilePriorities.delete(id); demoFilePaths.delete(id); });
+    return [];
+  }
+  if (method === 'web.add_torrents') return params[0].map(file => {
+    const id = addDemoTorrent(file.path, file.options);
+    return id ? [true, id] : [false, 'Torrent already exists.'];
+  });
+  if (method === 'core.add_torrent_url' || method === 'core.add_torrent_magnet') return addDemoTorrent(...params);
   return true;
 }
-let client = DEMO ? null : new DelugeClient();
+// Deluge cookies and endpoint choices belong to one browser. Only an opaque
+// session token leaves the companion, and only after a successful login.
+const sessions = new Map();
+const idleLimit = 7 * 24 * 60 * 60 * 1000;
+const maxSessions = 512;
+// Cookies have no port attribute. Use the listener port in the name so two
+// companions on localhost can be opened side by side in the same browser.
+const sessionCookie = req => `deluge_deck_${req.socket.localPort}`;
+function browserSession(req) {
+  const name = sessionCookie(req);
+  const token = req.headers.cookie?.split(';').map(part => part.trim())
+    .find(part => part.startsWith(`${name}=`))?.slice(name.length + 1);
+  const session = sessions.get(token);
+  if (!session) return null;
+  if (Date.now() - session.lastUsed >= idleLimit) {
+    sessions.delete(token);
+    return null;
+  }
+  session.lastUsed = Date.now();
+  sessions.delete(token);
+  sessions.set(token, session);
+  return session;
+}
+function signedIn(req, previous, client) {
+  // Reuse an authenticated browser's token so simultaneous tabs keep the same
+  // session. A signed-out token gets replaced when the user next signs in.
+  if (previous?.client.cookie && sessions.get(previous.token) === previous) {
+    previous.client = client;
+    return {};
+  }
+  if (previous) sessions.delete(previous.token);
+  if (sessions.size >= maxSessions) sessions.delete(sessions.keys().next().value);
+  const token = randomBytes(32).toString('hex');
+  sessions.set(token, { token, client, lastUsed: Date.now() });
+  const secure = req.socket.encrypted || req.headers.origin?.startsWith('https://');
+  return { 'set-cookie': `${sessionCookie(req)}=${token}; HttpOnly; SameSite=Strict; Path=/${secure ? '; Secure' : ''}` };
+}
+setInterval(() => {
+  const cutoff = Date.now() - idleLimit;
+  for (const [token, session] of sessions) if (session.lastUsed <= cutoff) sessions.delete(token);
+}, 60 * 60 * 1000).unref();
 let demoSession = DEMO;
 
 async function route(req, res) {
@@ -171,41 +366,43 @@ async function route(req, res) {
   try {
     const parsed = new URL(req.url, `http://${req.headers.host || 'localhost'}`); const pathname = parsed.pathname;
     if (req.method === 'GET' && pathname === '/api/health') return send(res, 200, { ok: true, mode: DEMO ? 'demo' : 'live', version: VERSION });
-    if (req.method === 'GET' && pathname === '/api/session') return send(res, 200, DEMO ? { mode: 'demo', authenticated: demoSession, connected: demoSession && demoDaemonConnected, delugeUrl: 'demo://local', host: { id: 'demo-local', host: 'Demo daemon', port: 58846 }, methods: [] } : await client.session());
+    const session = !DEMO && pathname.startsWith('/api/') ? browserSession(req) : null;
+    const client = session?.client;
+    if (req.method === 'GET' && pathname === '/api/session') return send(res, 200, DEMO ? demoSessionInfo() : await (client || new DelugeClient()).session());
     if (req.method === 'POST' && pathname === '/api/session/connect') {
-      if (DEMO) { demoSession = true; demoDaemonConnected = true; return send(res, 200, { mode: 'demo', authenticated: true, connected: true, delugeUrl: 'demo://local', host: { id: 'demo-local', host: 'Demo daemon', port: 58846 } }); }
+      if (DEMO) { demoSession = true; demoHostId ??= demoHosts.keys().next().value; return send(res, 200, demoSessionInfo()); }
       const input = await bodyJson(req);
       if (!input || typeof input !== 'object' || Array.isArray(input)) return error(res, 400, 'Connection settings must be an object.');
       // Authenticate a fresh client so a changed endpoint never receives the old cookie.
       const candidate = new DelugeClient();
-      candidate.baseUrl = normalizeUrl(input.url || client.baseUrl);
-      const session = await candidate.login(input.password, input.hostId);
-      client = candidate;
-      return send(res, 200, session);
+      candidate.baseUrl = normalizeUrl(input.url || client?.baseUrl || candidate.baseUrl);
+      const result = await candidate.login(input.password, input.hostId);
+      return send(res, 200, result, signedIn(req, session, candidate));
     }
     if (req.method === 'POST' && pathname === '/api/session/disconnect') {
       if (DEMO) {
         demoSession = false;
-      } else {
-        const previous = client;
-        if (previous.cookie) await endWebSession(method => previous.rpc(method));
+      } else if (client?.cookie) {
+        await endWebSession(method => client.rpc(method));
         // In-flight RPCs can still refresh cookies on the old client, and another
         // tab can complete a new login while upstream logout is in progress.
-        if (client === previous) {
-          client = new DelugeClient();
-          client.baseUrl = previous.baseUrl;
+        if (session.client === client) {
+          session.client = new DelugeClient();
+          session.client.baseUrl = client.baseUrl;
         }
       }
       return send(res, 200, { ok: true });
     }
     if (req.method === 'GET' && pathname === '/api/torrents') {
       if (DEMO) return send(res, 200, demoUpdate());
+      if (!client?.cookie) return error(res, 401, 'Sign in to Deluge to view torrents.');
       const result = await client.rpc('web.update_ui', [UI_KEYS, {}]); return send(res, 200, { ...result, fetchedAt: Date.now() });
     }
     if (req.method === 'POST' && pathname === '/api/rpc') {
       const input = await bodyJson(req); if (!input || typeof input.method !== 'string' || !input.method || !Array.isArray(input.params)) return error(res, 400, 'RPC method and params are required.');
       if (!ALLOWED_METHODS.has(input.method) && !input.method.startsWith('label.')) return error(res, 400, `RPC method is not enabled: ${input.method}`);
       if (DEMO) return send(res, 200, { result: demoRpc(input.method, input.params) });
+      if (!client?.cookie) return error(res, 401, 'Sign in to Deluge to use torrent controls.');
       return send(res, 200, { result: await client.rpc(input.method, input.params) });
     }
     if (req.method === 'POST' && pathname === '/api/upload') {
@@ -216,7 +413,7 @@ async function route(req, res) {
         const files = form.getAll('file').filter(file => typeof file.name === 'string');
         return send(res, 200, { success: files.length > 0, files: files.map((file, index) => `/demo/${index}-${file.name}`) });
       }
-      const session = await client.session(); if (!session.authenticated) return error(res, 401, 'Your Deluge session expired. Sign in again.');
+      if (!client?.cookie || !(await client.session()).authenticated) return error(res, 401, 'Your Deluge session expired. Sign in again.');
       return send(res, 200, await client.upload(req));
     }
     if (pathname.startsWith('/api/')) return error(res, 404, 'API route not found.');
@@ -244,4 +441,9 @@ async function serveStatic(pathname, res) {
 const server = http.createServer((req, res) => route(req, res));
 export { DelugeClient, safeOrigin, server };
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) server.listen(PORT, HOST, () => console.log(`Deluge listening at http://${HOST}:${PORT}${DEMO ? ' (demo mode)' : ''}`));
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  server.listen(PORT, HOST, () => {
+    const hostname = HOST.includes(':') ? `[${HOST}]` : HOST;
+    console.log(`Deluge listening at http://${hostname}:${server.address().port}${DEMO ? ' (demo mode)' : ''}`);
+  });
+}
