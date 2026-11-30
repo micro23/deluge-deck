@@ -105,6 +105,7 @@
   .theme-gallery-dialog { height:calc(100dvh - 20px); }
 }
 
+.theme-preview.matrix { background-image:url('./assets/theme-previews/matrix-optimized.webp'); }
 .theme-preview.dark { background-image:url('./assets/theme-previews/dark-optimized.webp'); }
 .theme-preview.light { background-image:url('./assets/theme-previews/light-optimized.webp'); }
 .theme-preview.ocean { background-image:url('./assets/theme-previews/ocean-optimized.webp'); }

@@ -198,8 +198,6 @@
 @media (prefers-reduced-motion:reduce) {
   :root[data-theme="matrix"] *, :root[data-theme="matrix"] *::before, :root[data-theme="matrix"] *::after { animation:none!important; transition:none!important; }
 }
-.theme-preview.matrix { position:relative; overflow:hidden; background:linear-gradient(90deg,#080d0bbd,transparent),url('../assets/matrix-atmosphere.webp') center/cover; border-color:#476c52!important; }
-.theme-preview.matrix::before { content:"THE MATRIX"; position:absolute; top:27%; left:6%; color:#f4f8f5; font:400 16px Georgia,serif; letter-spacing:.21em; }
 /* Reset shared centered-grid alignment for the horizontal telemetry cards. */
 :root[data-theme="matrix"] body .workspace .stats-grid .stat-card > div:nth-child(2) { justify-items:start!important; align-items:start!important; }
 :root[data-theme="matrix"] body .workspace .stats-grid .stat-card :is(span,strong,small) { justify-self:start!important; align-self:start!important; width:100%!important; }

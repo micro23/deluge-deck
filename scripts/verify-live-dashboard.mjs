@@ -57,7 +57,9 @@ async function until(check, label, timeout = 18000) {
 }
 const config = (file, data, fileVersion = 1) => writeFile(path.join(root, file), JSON.stringify({ file: fileVersion, format: 1 }) + '\n' + JSON.stringify(data));
 const profilePassword = randomBytes(16).toString('hex');
-const executable = entry => ['-c', entry, '-d', '-c', root, '-L', 'info'];
+// Deluge always keeps its Windows entry points in the foreground and does
+// not register the Unix-only --do-not-daemonize flag there.
+const executable = entry => ['-c', entry, ...(process.platform === 'win32' ? [] : ['-d']), '-c', root, '-L', 'info'];
 
 let browser;
 try {
