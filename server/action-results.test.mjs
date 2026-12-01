@@ -28,6 +28,12 @@ test('partial removal failures remain errors even when the RPC itself succeeds',
   assert.doesNotThrow(() => assertRemovalResult(null));
   assert.throws(() => assertRemovalResult([['missing-hash', 'Torrent not found']]), /Torrent not found/);
   assert.throws(() => assertRemovalResult(false), /could not remove/);
+  assert.throws(() => assertRemovalResult([['beta', 'Busy']], ['alpha', 'beta', 'gamma']), {
+    message: '2 of 3 torrents removed. Busy', remaining: ['beta'],
+  });
+  assert.throws(() => assertRemovalResult([['unknown', 'Unconfirmed']], ['alpha', 'beta']), {
+    message: 'Unconfirmed', remaining: ['alpha', 'beta'],
+  });
 });
 
 test('magnet and URL adds require a torrent ID, not merely a successful RPC', () => {

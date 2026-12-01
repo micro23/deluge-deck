@@ -11,9 +11,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 const pluginData = process.env.DECK_PLUGIN_DATA;
 const names = ['Selected download', 'Unselected seed', 'Selected paused'];
+const fixtureMagnet = `magnet:?xt=urn:btih:${'1'.repeat(40)}&xt=urn:btmh:1220${'2'.repeat(64)}&dn=Fixture&tr=https%3A%2F%2Fexample.test%2Fannounce`;
 let torrents;
 let calls;
 let failNext;
+let refuseRemoval;
 let releaseAction;
 let heldAction;
 const reset = () => {
@@ -23,6 +25,7 @@ const reset = () => {
   }]));
   calls = [];
   failNext = false;
+  refuseRemoval = null;
   heldAction = false;
 };
 const json = (res, value) => {
@@ -55,7 +58,9 @@ const server = http.createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk);
     const { method, params } = JSON.parse(Buffer.concat(chunks).toString());
     if (method === 'auth.check_session' || method === 'web.connected') return json(res, { result: true });
+    if (method === 'core.get_libtorrent_version') return json(res, { result: '2.0.13.0' });
     if (method === 'web.update_ui') return json(res, { result: feed() });
+    if (method === 'core.get_magnet_uri') return json(res, { result: fixtureMagnet });
     calls.push({ method, params });
     if (heldAction) await new Promise(resolve => { releaseAction = resolve; });
     if (failNext) {
@@ -63,8 +68,12 @@ const server = http.createServer(async (req, res) => {
       return json(res, { error: { message: 'Daemon refused the action.' } });
     }
     if (method === 'core.remove_torrents') {
-      for (const id of params[0]) delete torrents[id];
-      return json(res, { result: [] });
+      const failures = [];
+      for (const id of params[0]) {
+        if (id === refuseRemoval) failures.push([id, 'Fixture torrent is busy.']);
+        else delete torrents[id];
+      }
+      return json(res, { result: failures });
     }
     const state = method.includes('pause') ? 'Paused' : 'Downloading';
     const ids = method.endsWith('_session') ? Object.keys(torrents) : params[0];
@@ -105,6 +114,64 @@ try {
         return event.defaultPrevented;
       }));
     assert.deepEqual(contextMenusBlocked, [true, true, true, false, true], `${mode}: editing fields retain native copy and paste`);
+    const menu = page.locator('.context-menu');
+    await menu.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    const firstOpen = page.getByRole('button', { name: `Open details for ${names[0]}`, exact: true });
+    await firstOpen.click({ button: 'right' });
+    await menu.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+    await page.keyboard.press('End');
+    assert.ok(await menu.getByRole('button', { name: 'Remove…', exact: true }).evaluate(button => button === document.activeElement));
+    await page.keyboard.press('Home');
+    assert.ok(await menu.getByRole('button', { name: 'View details', exact: true }).evaluate(button => button === document.activeElement));
+    await page.setViewportSize({ width: 1000, height: 480 });
+    await page.waitForFunction(() => {
+      const rect = document.querySelector('.context-menu')?.getBoundingClientRect();
+      return rect && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    torrents[0].state = 'Paused';
+    await menu.getByRole('button', { name: 'Resume', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await firstOpen.focus();
+    await page.keyboard.press('Shift+F10');
+    await menu.getByRole('button', { name: 'Resume', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    assert.ok(await firstOpen.evaluate(button => button === document.activeElement));
+    await page.keyboard.press('Shift+F10');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Tab');
+    await menu.waitFor({ state: 'hidden' });
+    assert.ok(await firstOpen.evaluate(button => button === document.activeElement));
+    torrents[0].state = 'Downloading';
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async value => { window.copiedMagnet = value; },
+      } });
+    });
+    const firstActions = page.getByRole('button', { name: `Actions for ${names[0]}`, exact: true });
+    await firstActions.click();
+    await menu.getByRole('button', { name: 'Copy magnet link', exact: true }).click();
+    await page.waitForFunction(value => window.copiedMagnet === value, fixtureMagnet);
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new Error('Access denied'); };
+      document.execCommand = () => false;
+    });
+    await firstActions.click();
+    await menu.getByRole('button', { name: 'Copy magnet link', exact: true }).click();
+    const fallback = page.getByRole('dialog', { name: 'Copy magnet link', exact: true });
+    const field = fallback.getByRole('textbox', { name: 'Magnet link', exact: true });
+    await field.waitFor();
+    assert.equal(await field.inputValue(), fixtureMagnet);
+    assert.ok(await field.evaluate(input => input === document.activeElement && input.selectionStart === 0 && input.selectionEnd === input.value.length));
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.locator('.mobile-transfers').waitFor();
+    const bounds = await fallback.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 321 && bounds.y >= 0 && bounds.y + bounds.height <= 569);
+    await page.keyboard.press('Escape');
+    assert.ok(await firstActions.evaluate(button => button === document.activeElement));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await firstOpen.waitFor();
     const select = index => page.getByRole('checkbox', { name: `Select ${names[index]}`, exact: true }).check();
     const waitForState = (index, state) => page.waitForFunction(({ name, state }) =>
       [...document.querySelectorAll('tbody tr')].find(row => row.textContent.includes(name))?.querySelector('.state-badge')?.textContent.trim() === state,
@@ -116,6 +183,22 @@ try {
     assert.equal(await rowButtons.last().evaluate(button => button === document.activeElement), true);
     await page.keyboard.press('ArrowUp');
     assert.equal(await rowButtons.nth(1).evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+End');
+    assert.equal(await page.locator('.bulk-count').innerText(), '3 selected');
+    await page.keyboard.press('Shift+ArrowUp');
+    assert.equal(await page.locator('.bulk-count').innerText(), '2 selected');
+    assert.ok(await rowButtons.nth(1).evaluate(button => button === document.activeElement));
+    await page.keyboard.press('Control+k');
+    const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
+    await palette.getByRole('textbox', { name: 'Command search', exact: true }).fill('selected remove');
+    await page.keyboard.press('ArrowDown');
+    const removeTwo = palette.getByRole('button', { name: 'Remove 2 selected torrents…', exact: true });
+    assert.ok(await removeTwo.evaluate(button => button === document.activeElement));
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog', { name: 'Remove 2 torrents?', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Clear selection of 2 torrents', exact: true }).click();
     await select(0);
     await page.getByRole('checkbox', { name: `Select ${names[2]}`, exact: true }).click({ modifiers: ['Shift'] });
     await page.getByRole('button', { name: 'Clear selection of 3 torrents', exact: true }).click();
@@ -211,6 +294,18 @@ try {
     await select(0);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('.mobile-transfers').waitFor();
+    const phoneActions = page.getByRole('button', { name: `Actions for ${names[0]}`, exact: true });
+    await phoneActions.click();
+    const sheet = page.getByRole('dialog', { name: `Actions for ${names[0]}`, exact: true });
+    await sheet.waitFor();
+    assert.equal(await phoneActions.getAttribute('aria-expanded'), 'true');
+    await sheet.getByRole('button', { name: 'Close torrent actions', exact: true }).focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await sheet.getByRole('button', { name: 'Remove…', exact: true }).evaluate(button => button === document.activeElement));
+    await page.keyboard.press('Tab');
+    assert.ok(await sheet.getByRole('button', { name: 'Close torrent actions', exact: true }).evaluate(button => button === document.activeElement));
+    await page.keyboard.press('Escape');
+    assert.ok(await phoneActions.evaluate(button => button === document.activeElement && button.getAttribute('aria-expanded') === 'false'));
     assert.equal(await selectAll.evaluate(input => input.indeterminate), true);
     await select(2);
     await search.fill(names[0]);
@@ -236,6 +331,20 @@ try {
     await page.locator('.mobile-transfer-open').first().waitFor();
     assert.equal(await page.getByRole('combobox', { name: 'Sort torrents' }).inputValue(), 'time_added');
     await page.getByRole('button', { name: 'Sort ascending' }).waitFor();
+    await select(1);
+    await select(2);
+    refuseRemoval = '2';
+    await page.locator('.bulk-bar').getByRole('button', { name: 'Remove', exact: true }).click();
+    const batch = page.getByRole('dialog', { name: 'Remove 2 torrents?', exact: true });
+    assert.deepEqual((await batch.getByRole('listitem').allTextContents()).sort(), names.slice(1).sort());
+    await batch.getByRole('button', { name: /Remove torrent only/ }).click();
+    const retry = page.getByRole('dialog', { name: 'Remove 1 torrent?', exact: true });
+    await retry.getByRole('alert').getByText(/1 of 2 torrents removed/).waitFor();
+    assert.deepEqual(await retry.getByRole('listitem').allTextContents(), [names[2]]);
+    refuseRemoval = null;
+    await retry.getByRole('button', { name: /Remove torrent only/ }).click();
+    await retry.waitFor({ state: 'hidden' });
+    assert.deepEqual(calls.at(-1), { method: 'core.remove_torrents', params: [['2'], false] });
     assert.deepEqual(errors, []);
     await page.close();
     console.log(`Verified ${engineName} ${mode}: range selection, bulk actions, keyboard navigation, search recovery, mobile sorting and session controls.`);

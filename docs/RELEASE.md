@@ -55,6 +55,12 @@ and a Chromium browser. Build the application and egg, then run
 the dashboard smoke job. Set `PYTHON` to the virtual environment’s interpreter
 and `CHROME_PATH` if using an existing Chrome installation.
 
+To run the same check against Linux from a Mac or Linux host, start Docker,
+build the egg and frontend, then run `node scripts/verify-live-dashboard.mjs --docker`.
+The check starts Deluge 2.2 in an isolated container, exercises both interfaces
+from the host browser, and removes the container and temporary profile on exit.
+Set `CHROME_PATH` to use an existing Chromium installation.
+
 Deluge 2 disables Python-version filtering during egg discovery. The `py3.14`
 filename suffix identifies the build interpreter; users do not need a different
 egg for each supported Python version. Keep that standard setuptools filename

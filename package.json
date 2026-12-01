@@ -1,6 +1,6 @@
 {
   "name": "deluge-deck",
-  "version": "1.0.111",
+  "version": "1.0.112",
   "private": true,
   "type": "module",
   "scripts": {
@@ -26,7 +26,8 @@
   "dependencies": {
     "lucide-react": "1.38.0",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "tough-cookie": "6.0.2"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "6.1.1",

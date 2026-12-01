@@ -4,16 +4,16 @@ Deluge Deck is a keyboard-friendly WebUI for Deluge 2.1 and 2.2. It gives you a 
 
 [Download the latest Deluge Deck plugin](https://github.com/micro23/deluge-deck/releases/latest) · [Release history](CHANGELOG.md) · [Release and build guide](docs/RELEASE.md)
 
-Current version: **1.0.111**
+Current version: **1.0.112**
 
 ## Features
 
 - **Torrent library:** live transfer rates and daemon status; search, sorting, resizable and reorderable columns, state filters, and responsive desktop and phone layouts.
-- **Torrent actions:** select one or many torrents to resume, pause, recheck, or remove. Removing opens an explicit choice to keep or delete downloaded data.
-- Use **Add Torrent** to choose `.torrent` files or paste magnet links and torrent URLs. You can also drop `.torrent` files onto the dashboard. The Add button stays in reach while you review files and download options on phones and short windows.
-- **Torrent details** shows progress, downloaded size, and ETA. Search file paths, filter Wanted or Skipped files, set priorities for a selection, and rename files or folders.
+- **Torrent actions:** use the row’s Actions button, right-click, or press Shift+F10. Move through the library with the arrow keys and hold Shift to select a range. Ctrl+K (⌘K on Mac) opens the command palette, including actions for the selected torrents. Removing opens an explicit choice to keep or delete downloaded data.
+- Use **Add Torrent** to choose `.torrent` files or paste magnet links and torrent URLs. You can also drop `.torrent` files onto the dashboard. With libtorrent 2 on the daemon, you can preview pure BitTorrent v2 files and choose which files to download. Search large batches by filename, select matching torrents, and review their contents on a phone. New transfers inherit the daemon’s defaults until you change an option.
+- **Torrent details** shows progress, downloaded size, and ETA. Search file paths, filter Wanted or Skipped files, and set priorities for the matching files. Deck checks the current names with Deluge before renaming files or folders.
 - **Multiple Deluge hosts:** connect to and switch between saved hosts from Deck’s host controls.
-- **Preferences and keyboard controls:** choose a theme and refresh interval, view shortcut help, and open Deluge Preferences.
+- **Preferences and keyboard controls:** choose a theme and refresh interval, view shortcut help, and open Deluge Preferences. Companion settings also support port ranges and authenticated SOCKS5 and HTTP proxies.
 - **38 themes:** 8 regular themes (Darkhand, Terminal, Matrix, Midnight, Paper, Ocean, Forest, Sunset), 6 holiday themes, and 24 sports team themes across baseball, basketball, football, and hockey. The team themes include team marks, venue art, founding years, and championship records. See [sports team and artwork sources](docs/art/sports-selection.md).
 - **Distinct theme design:** Matrix code rain in its progress meter; seasonal artwork and motion; dedicated Yankees and Mets treatments; and recently rebuilt Midnight, Paper, Ocean, Forest, and Sunset themes. Motion follows the operating system’s reduced-motion preference.
 - **Hosted WebUI support:** the plugin serves the same interface inside Deluge Web, including reverse-proxy base paths, and uses Deluge Web’s existing session and settings.

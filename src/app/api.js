@@ -1,9 +1,11 @@
 import {
   authenticateAndConnectHosted,
   connectHostedDaemon,
+  daemonUnavailable,
   endWebSession,
   serializeRpcRequest,
   readRpcResponse,
+  MAX_TORRENT_FILE_BYTES,
   UI_KEYS,
 } from '../../server/hosted-contracts.mjs';
 
@@ -40,6 +42,22 @@ export async function rpc(method, params = [], { signal } = {}) {
   return readRpcResponse(response);
 }
 
+function* uploadGroups(files) {
+  let group = [];
+  let bytes = 0;
+  for (const file of files) {
+    if (file.size > MAX_TORRENT_FILE_BYTES) throw new Error('This torrent metadata file is too large.');
+    if (group.length && (group.length >= 32 || bytes + file.size > MAX_TORRENT_FILE_BYTES)) {
+      yield group;
+      group = [];
+      bytes = 0;
+    }
+    group.push(file);
+    bytes += file.size;
+  }
+  if (group.length) yield group;
+}
+
 export const api = {
   session: async () => {
     if (!pluginMode())
@@ -47,18 +65,15 @@ export const api = {
         if (!response.ok) throw new Error('Unable to check your Deluge session.');
         return response.json();
       });
-    const authenticated = await rpc('auth.check_session').catch(() => false);
-    // Restoring a valid Web session must also restore its daemon connection.
-    // A disconnected daemon does not invalidate the Web authentication cookie.
-    const connected = authenticated
-      ? await connectHostedDaemon(rpc).catch(() => false)
-      : false;
-    return {
-      mode: 'plugin',
-      authenticated,
-      connected,
-      delugeUrl: window.location.origin,
-    };
+    const session = { mode: 'plugin', authenticated: false, connected: false, delugeUrl: window.location.origin };
+    try {
+      if (!await rpc('auth.check_session')) return session;
+      const connected = await connectHostedDaemon(rpc).catch(daemonUnavailable);
+      return { ...session, authenticated: true, connected };
+    } catch (error) {
+      if (error.sessionExpired) return session;
+      throw error;
+    }
   },
   torrents: async ({ signal } = {}) => {
     const data = await (pluginMode()
@@ -101,20 +116,21 @@ export const api = {
     if (!response.ok || result?.ok !== true)
       throw new Error(result?.error || 'The companion did not confirm sign-out.');
   },
-  upload: async (files) => {
-    const form = new FormData();
-    files.forEach((file) => form.append('file', file));
-    const response = await request(
-      endpoint(pluginMode() ? 'upload' : '/api/upload'),
-      { method: 'POST', credentials: 'same-origin', body: form },
-    );
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.success || !Array.isArray(result.files) ||
-        result.files.length !== files.length ||
-        result.files.some(file => typeof file !== 'string' || !file.trim()))
-      throw new Error(
-        result.error || 'Deluge did not accept those torrent files.',
-      );
-    return result.files;
+  upload: async (files, onProgress) => {
+    const paths = [];
+    for (const group of uploadGroups(files)) {
+      onProgress?.(paths.length + 1, paths.length + group.length);
+      const form = new FormData();
+      group.forEach(file => form.append('file', file));
+      const response = await request(endpoint(pluginMode() ? 'upload' : '/api/upload'), {
+        method: 'POST', credentials: 'same-origin', body: form,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success || !Array.isArray(result.files) || result.files.length !== group.length ||
+          result.files.some(path => typeof path !== 'string' || !path.trim()))
+        throw new Error(result.error?.message || result.error || 'Deluge did not accept those torrent files.');
+      paths.push(...result.files);
+    }
+    return paths;
   },
 };

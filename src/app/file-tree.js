@@ -7,9 +7,11 @@ export function displayFilePriority(priority) {
 }
 
 export function buildFileTree(files) {
-  const root = { children: [] };
+  const root = { children: [], fileCount: 0 };
   const folders = new Map();
   files.forEach((file, index) => {
+    if (file.padding) return;
+    root.fileCount++;
     const parts = String(file.path).split('/').filter(Boolean);
     const name = parts.pop() || file.path;
     let parent = root;
@@ -36,6 +38,7 @@ export function browseFiles(tree, query, collapsed, priorityFilter = 'all') {
   const filtering = terms.length || priorityFilter !== 'all';
   const rows = [];
   const indexes = [];
+  let wantedMatches = 0;
   function visit(parent, depth) {
     for (const entry of parent.children) {
       if (entry.type === 'file') {
@@ -43,14 +46,21 @@ export function browseFiles(tree, query, collapsed, priorityFilter = 'all') {
         if (matchesPriority && terms.every(term => entry.searchText.includes(term))) {
           rows.push({ ...entry, depth });
           indexes.push(entry.index);
+          if (wanted(entry.file)) wantedMatches += 1;
         }
       } else if (!filtering && collapsed.has(entry.folder)) {
         rows.push({ ...entry, depth, collapsed: true });
       } else {
         const start = rows.length;
+        const firstIndex = indexes.length;
+        const wantedBefore = wantedMatches;
         rows.push({ ...entry, depth, collapsed: false });
         visit(entry, depth + 1);
         if (filtering && rows.length === start + 1) rows.pop();
+        else if (filtering) {
+          rows[start].indexes = indexes.slice(firstIndex);
+          rows[start].wantedCount = wantedMatches - wantedBefore;
+        }
       }
     }
   }
@@ -91,6 +101,20 @@ export function reconcileFilePriorities(files, snapshot) {
   });
 }
 
+// Deluge Web's display tree is keyed by path, so repeated alignment files
+// collapse into a single entry. The core arrays retain every native slot.
+export function filesFromSnapshot(snapshot) {
+  if (!Array.isArray(snapshot?.files) || snapshot.files.some(file => !file || typeof file.path !== 'string' || !file.path))
+    throw new Error('Deluge did not return a complete file list.');
+  const files = reconcileFilePriorities(snapshot.files, snapshot);
+  const padding = new Set(snapshot.deck_padding_indices || []);
+  return files.map((file, position) => {
+    const index = nativeIndex(file, position);
+    return { ...file, index, progress: snapshot.file_progress?.[index] ?? file.progress,
+      padding: padding.has(index) };
+  });
+}
+
 export function isEntryName(name) {
   return Boolean(name && !/^\.+$/.test(name) && !/[\/\\\u0000-\u001f\u007f]/.test(name));
 }
@@ -103,6 +127,20 @@ export function folderRenamePaths(folder, name) {
   return [`${current}/`, `${parent}${name}/`];
 }
 
+export function topLevelRenameTarget(files) {
+  const payload = files.filter(file => !file.padding);
+  if (!payload.length) throw new Error('Deluge did not return any files to rename.');
+  if (payload.length === 1 && !payload[0].path.includes('/')) {
+    return { kind: 'file', path: payload[0].path, index: payload[0].index };
+  }
+  // A single file inside a directory is still a multi-file torrent layout.
+  // Renaming that file would leave the top-level directory unchanged.
+  const folder = payload[0].path.split('/')[0];
+  if (!payload.every(file => file.path.startsWith(folder + '/')))
+    throw new Error('This torrent has no single top-level folder to rename.');
+  return { kind: 'folder', path: folder };
+}
+
 export function planFileRename(entry, name, files) {
   const expectedPaths = new Map();
   let destination;
@@ -111,10 +149,11 @@ export function planFileRename(entry, name, files) {
   if (entry.type === 'folder') {
     const [source, target] = folderRenamePaths(entry.folder, name);
     destination = target.slice(0, -1);
-    for (const position of entry.indexes) {
-      const file = files[position];
-      expectedPaths.set(nativeIndex(file, position), target + file.path.slice(source.length));
-    }
+    // Deluge renames the whole directory, including files outside a search.
+    files.forEach((file, position) => {
+      if (file.path.startsWith(source))
+        expectedPaths.set(nativeIndex(file, position), target + file.path.slice(source.length));
+    });
     method = 'core.rename_folder';
     args = [source, target];
   } else {

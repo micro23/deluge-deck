@@ -54,10 +54,38 @@ class HistoryTests(unittest.TestCase):
                 self.assertEqual(history.query(902000, span)['samples'],
                                  [[104000, 200, 100], [900000, 600, 300]])
 
+    def test_time_correction_resumes_sampling_and_replaces_future_aggregates(self):
+        history = module.SpeedHistory()
+        for timestamp, down in ((98000, 100), (100000, 200), (122000, 800), (902000, 900)):
+            history.add(timestamp, down, down // 2)
+        history.add(100000, 300, 150)
+        history.add(102000, 200, 100)
+        history.add(122000, 400, 200)
+        self.assertEqual(history.query(902000, 3600000)['samples'],
+                         [[98000, 100, 50], [100000, 300, 150], [102000, 200, 100], [122000, 400, 200]])
+        self.assertEqual(history.query(902000, 7200000)['samples'],
+                         [[102000, 200, 100], [122000, 400, 200]])
+        self.assertEqual(history.query(902000, 3 * module.DAY)['samples'],
+                         [[122000, 250, 125]])
+
+    def test_older_history_file_resumes_its_partial_buckets(self):
+        # Older version-1 snapshots only stored tiers, including the average
+        # of the last unfinished bucket as the last row of each coarse tier.
+        tiers = [[[100000, 100, 50], [102000, 200, 100]], [[102000, 150, 75]], [[102000, 150, 75]]]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'history.json'
+            path.write_text(json.dumps({'version': 1, 'tiers': tiers}))
+            history = module.SpeedHistory()
+            history.load(path, 104000)
+            history.add(104000, 300, 150)
+            for span in (7200000, 3 * module.DAY):
+                self.assertEqual(history.query(104000, span)['samples'], [[104000, 200, 100]])
+
     def test_invalid_rates_corrupt_file_and_symlink(self):
         h = module.SpeedHistory()
         h.add(1000, -1, float('nan'))
         h.add(1000, 999, 999)
+        h.add(None, 999, 999)
         self.assertEqual(list(h.rows[0]), [[1000, 0, 0]])
         with tempfile.TemporaryDirectory() as directory:
             target = os.path.join(directory, 'target')

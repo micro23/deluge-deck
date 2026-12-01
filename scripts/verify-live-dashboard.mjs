@@ -1,6 +1,7 @@
 // Runs against a new loopback-only Deluge profile and installs the release egg.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash, randomBytes } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
@@ -11,6 +12,9 @@ import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
 const children = [];
+const run = promisify(execFile);
+const docker = process.argv.includes('--docker');
+let containerId;
 const root = await mkdtemp(path.join(os.tmpdir(), 'deck-live-dashboard-'));
 const python = process.env.PYTHON || 'python';
 const loopback = '127.0.0.1';
@@ -74,15 +78,27 @@ try {
   await writeFile(path.join(root, 'auth'), `localclient:${profilePassword}:10\n`);
   await config('core.conf', {
     daemon_port: daemonPort, allow_remote: false, enabled_plugins: ['DelugeDeck'],
-    dht: false, lsd: false, upnp: false, natpmp: false, utpex: false, download_location: downloadDir,
+    dht: false, lsd: false, upnp: false, natpmp: false, utpex: false, download_location: docker ? '/fixture/downloads' : downloadDir,
     random_port: false, listen_ports: [transferPort, transferPort],
   });
   await config('hostlist.conf', { hosts: [['deck-test', loopback, daemonPort, 'localclient', profilePassword]] }, 3);
 
-  start(python, [...executable('from deluge.core.daemon_entry import start_daemon; start_daemon()'),
-    '-p', String(daemonPort), '-u', loopback, '-i', loopback, '-o', loopback], 'Deluge daemon');
-  start(python, [...executable('from deluge.ui.web import start; start()'),
-    '-p', String(webPort), '-i', loopback, '--no-ssl'], 'Deluge WebUI');
+  if (docker) {
+    // Only the generated fixture profile enters the container. All writes go
+    // to tmpfs; only the WebUI port is published on the host's loopback.
+    const { stdout } = await run('docker', ['run', '--rm', '-d', '--init',
+      '--tmpfs', '/fixture:rw,size=64m', '--publish', `${loopback}:${webPort}:8112`,
+      '--mount', `type=bind,src=${root},dst=/input,readonly`,
+      '--entrypoint', '/bin/sh', 'linuxserver/deluge:2.2.0', '-ec',
+      'cp -R /input/. /fixture/; deluged -d -c /fixture -p "$1" -u 127.0.0.1 -i 127.0.0.1 -o 127.0.0.1 & ' +
+      'exec deluge-web -d -c /fixture -p 8112 -i 0.0.0.0 --no-ssl', 'deck', String(daemonPort)]);
+    containerId = stdout.trim();
+  } else {
+    start(python, [...executable('from deluge.core.daemon_entry import start_daemon; start_daemon()'),
+      '-p', String(daemonPort), '-u', loopback, '-i', loopback, '-o', loopback], 'Deluge daemon');
+    start(python, [...executable('from deluge.ui.web import start; start()'),
+      '-p', String(webPort), '-i', loopback, '--no-ssl'], 'Deluge WebUI');
+  }
   const hosted = `http://${loopback}:${webPort}`;
   const companion = `http://${loopback}:${companionPort}`;
   start(process.execPath, ['server/index.mjs'], 'Node companion', {
@@ -106,6 +122,7 @@ try {
   await rpc('web.connect', [hosts[0][0]]);
   await until(() => rpc('web.connected'), 'Deluge daemon connection');
   assert.ok((await rpc('core.get_enabled_plugins')).includes('DelugeDeck'));
+  await rpc('core.set_config', [{ add_paused: true, sequential_download: true, pre_allocate_storage: false }]);
 
   const addFixture = async (page, filename, metainfo, firstPath, ...excludedPaths) => {
     await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
@@ -123,7 +140,9 @@ try {
       return button.contains(hit);
     }), 'Add stays in reach during review');
     if (await options.isVisible()) await options.click();
-    await dialog.getByText('Add paused', { exact: true }).click();
+    await until(() => dialog.getByRole('checkbox', { name: 'Add paused', exact: true }).isChecked(), 'configured Add paused default');
+    assert.ok(await dialog.getByRole('checkbox', { name: 'Sequential download', exact: true }).isChecked());
+    assert.equal(await dialog.locator('.allocation-label option:checked').textContent(), 'Deluge default (sparse)');
     if (await dialog.getByRole('button', { name: 'Back to review', exact: true }).isVisible())
       await dialog.getByRole('button', { name: 'Back to review', exact: true }).click();
     await submit.click();
@@ -132,6 +151,8 @@ try {
   const pages = [];
   for (const [url, native] of [[hosted, true], [companion, false]]) {
     const page = await context.newPage();
+    const workers = [];
+    page.on('worker', worker => workers.push(new URL(worker.url()).pathname));
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(url);
@@ -148,6 +169,30 @@ try {
       const manifest = await page.request.get(hosted + '/deluge-deck-resources/manifest.json');
       assert.equal(manifest.ok(), true);
       assert.equal(Object.keys((await manifest.json()).themes).length, 38);
+
+      // Deluge may leave a connected TCP socket after rejecting this login.
+      // Verify that Deck recovers the original authenticated daemon.
+      const [hostId, hostname, hostPort] = hosts[0];
+      const [added, badHostId] = await rpc('web.add_host', [hostname, hostPort, 'deck-invalid-account', profilePassword]);
+      assert.equal(added, true);
+      await page.getByRole('button', { name: 'Open global session controls', exact: true }).click();
+      await page.getByRole('button', { name: /Connection manager/ }).click();
+      const manager = page.getByRole('dialog', { name: 'Connection manager', exact: true });
+      await manager.locator('.host-card.connected').waitFor();
+      // Deluge 2.1 can inject the main bundle again on a daemon connection.
+      // An open dialog, its focus and its owning React tree must survive it.
+      const managerElement = await manager.elementHandle();
+      const bundle = await page.evaluate(version => performance.getEntriesByType('resource')
+        .find(entry => new URL(entry.name).pathname.endsWith(`/deluge-deck-${version}.js`))?.name, version);
+      assert.ok(bundle, 'Hosted dashboard bundle was loaded');
+      await page.addScriptTag({ url: bundle });
+      await manager.locator('.host-card').filter({ hasText: 'deck-invalid-account@' }).click();
+      await manager.getByRole('alert').getByText(/could not connect.*Connected to /).waitFor();
+      assert.ok(await managerElement.evaluate(element => element.isConnected), 'The existing connection dialog survives bundle re-injection');
+      assert.equal((await rpc('web.get_host_status', [hostId]))[1], 'Connected');
+      assert.ok(await rpc('core.get_libtorrent_version'));
+      await manager.getByRole('button', { name: 'Close connection manager', exact: true }).click();
+      assert.equal(await rpc('web.remove_host', [badHostId]), true);
 
       const data = Buffer.from('Local Deluge Deck release smoke test');
       const metainfo = Buffer.concat([
@@ -204,6 +249,52 @@ try {
     {
       await page.getByRole('button', { name: 'Close details', exact: true }).click();
       await page.setViewportSize({ width: 820, height: 420 });
+      const v2Name = native ? 'deck-hosted-v2' : 'deck-companion-v2';
+      const fileNode = name => Buffer.concat([
+        Buffer.from(`${name.length}:${name}d0:d6:lengthi1e11:pieces root32:`),
+        createHash('sha256').update(name[0]).digest(), Buffer.from('ee'),
+      ]);
+      // A legal metainfo comment makes the fixture large enough to use the packaged worker.
+      const comment = Buffer.alloc(140 * 1024, 'v');
+      const v2Info = Buffer.concat([Buffer.from('d9:file treed'), fileNode('a.txt'), fileNode('b.txt'),
+        Buffer.from(`e12:meta versioni2e4:name${v2Name.length}:${v2Name}12:piece lengthi16384ee`)]);
+      const v2 = Buffer.concat([Buffer.from(`d7:comment${comment.length}:`), comment,
+        Buffer.from('4:info'), v2Info, Buffer.from('e')]);
+      await addFixture(page, v2Name + '.torrent', v2, 'a.txt', 'a.txt');
+      const workerRoot = native ? '/deluge-deck-resources/assets/' : '/assets/';
+      assert.ok(workers.some(url => url.startsWith(workerRoot + 'torrent-inspection-worker-')), 'loaded the local metadata worker');
+      const v2Hash = await until(async () => {
+        const { torrents } = await rpc('web.update_ui', [['name'], {}]);
+        return Object.keys(torrents).find(hash => torrents[hash].name === v2Name);
+      }, 'v2 torrent added');
+      await until(async () => {
+        const { files, file_priorities, state, sequential_download } = await rpc('core.get_torrent_status',
+          [v2Hash, ['files', 'file_priorities', 'state', 'sequential_download']]);
+        return state === 'Paused' && sequential_download === true &&
+          files.filter(file => !file.path.includes('/.pad/')).map(file => file_priorities[file.index]).join(',') === '0,4';
+      }, 'v2 payload priorities match the selected files');
+      // Capture the browser write locally so this check cannot change the system clipboard.
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async link => { window.copiedFixtureMagnet = link; },
+      } }));
+      await page.getByRole('button', { name: `Actions for ${v2Name}`, exact: true }).click();
+      await page.getByRole('button', { name: 'Copy magnet link', exact: true }).click();
+      const daemonMagnet = await rpc('core.get_magnet_uri', [v2Hash]);
+      await page.waitForFunction(link => window.copiedFixtureMagnet === link, daemonMagnet);
+      const infoHashV2 = createHash('sha256').update(v2Info).digest('hex');
+      assert.ok(new URL(daemonMagnet).searchParams.getAll('xt').includes('urn:btmh:1220' + infoHashV2));
+      await page.getByRole('button', { name: `Open details for ${v2Name}`, exact: true }).click();
+      await page.getByRole('tab', { name: 'files', exact: true }).click();
+      const priority = page.getByLabel(`Priority for ${v2Name}/b.txt`, { exact: true });
+      await priority.waitFor();
+      assert.equal(await page.getByRole('button', { name: `Collapse ${v2Name}/.pad`, exact: true }).count(), 0);
+      await priority.selectOption('7');
+      await until(async () => {
+        const { files, file_priorities } = await rpc('core.get_torrent_status', [v2Hash, ['files', 'file_priorities']]);
+        return files.filter(file => !file.path.includes('/.pad/')).map(file => file_priorities[file.index]).join(',') === '0,7';
+      }, 'priority edit with repeated v2 padding paths', 5000);
+      await page.getByRole('button', { name: 'Close details', exact: true }).click();
+      assert.deepEqual(await rpc('core.remove_torrents', [[v2Hash], false]), []);
       const folder = native ? 'deck-hosted-files' : 'deck-companion-files';
       const nested = Buffer.concat([
         Buffer.from(`d4:infod5:filesld6:lengthi1e4:pathl5:Files5:a.txteed6:lengthi1e4:pathl5:Files5:c.txteed6:lengthi1e4:pathl6:Files25:b.txteed6:lengthi1e4:pathl8:root.txteee4:name${folder.length}:${folder}12:piece lengthi16384e6:pieces20:`),
@@ -241,6 +332,27 @@ try {
       await page.getByLabel(`Priority for ${folder}/Files2/bonus.txt`, { exact: true }).waitFor();
       assert.deepEqual((await filesStatus()).files.map(file => file.path),
         ['Docs/a.txt', 'Docs/c.txt', 'Files2/bonus.txt', 'root.txt'].map(file => `${folder}/${file}`));
+      await page.getByRole('button', { name: 'Close details', exact: true }).click();
+      await page.getByRole('button', { name: `Actions for ${folder}`, exact: true }).click();
+      await page.getByRole('button', { name: 'Rename…', exact: true }).click();
+      const rename = page.getByRole('dialog', { name: 'Rename folder', exact: true });
+      const field = rename.getByRole('textbox');
+      const desired = folder + '-renamed';
+      await field.fill(desired);
+      const external = folder + '-other-client';
+      await rpc('core.rename_folder', [nestedHash, folder + '/', external + '/']);
+      await rename.getByRole('button', { name: 'Rename', exact: true }).click();
+      await rename.getByRole('alert').getByText(/name changed in Deluge/).waitFor();
+      assert.equal(await field.inputValue(), external);
+      await field.fill(desired);
+      await rename.getByRole('button', { name: 'Rename', exact: true }).click();
+      try {
+        await rename.waitFor({ state: 'hidden', timeout: 7000 });
+      } catch (error) {
+        console.error('Rename outcome', await rename.getByRole('alert').allTextContents(), (await filesStatus()).files.map(file => file.path));
+        throw error;
+      }
+      assert.ok((await filesStatus()).files.every(file => file.path.startsWith(desired + '/')));
       assert.deepEqual(await rpc('core.remove_torrents', [[nestedHash], false]), []);
     }
     assert.deepEqual(errors, []);
@@ -252,8 +364,12 @@ try {
   assert.equal(entries.length, 1);
   assert.deepEqual(entries[0][1], { name: 'deck-fixture.txt', state: 'Paused' });
   assert.deepEqual(await rpc('core.remove_torrents', [[entries[0][0]], false]), []);
-  console.log(`Deluge Deck ${version} passed real Deluge dashboard, add, file priority, file and folder rename, and remove checks on ${process.platform}.`);
+  console.log(`Deluge Deck ${version} passed real Deluge dashboard, add, file priority, file and folder rename, and remove checks on ${docker ? 'Linux Docker' : process.platform}.`);
 } catch (error) {
+  if (containerId) {
+    const logs = await run('docker', ['logs', '--tail', '20', containerId]).catch(() => ({}));
+    console.error('Linux Deluge', (String(logs.stdout || '') + String(logs.stderr || '')).replaceAll(profilePassword, '[fixture password]'));
+  }
   for (const { label, output } of children) console.error(label, output.join('\n').replaceAll(profilePassword, '[fixture password]'));
   throw error;
 } finally {
@@ -262,5 +378,6 @@ try {
     if (!child.pid || child.exitCode !== null || child.signalCode) return;
     return new Promise(resolve => { child.once('exit', resolve); child.kill(); });
   }));
+  if (containerId) await run('docker', ['rm', '-f', containerId]);
   await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
 }

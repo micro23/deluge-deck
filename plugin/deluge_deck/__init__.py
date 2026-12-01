@@ -13,7 +13,7 @@ __author__ = 'Deluge Deck contributors'
 __author_email__ = ''
 __description__ = 'Modern Deluge WebUI with drag-and-drop torrent intake'
 __license__ = 'GPL-3.0-or-later'
-__url__ = 'https://github.com/deluge-torrent/deluge'
+__url__ = 'https://github.com/micro23/deluge-deck'
 
 from deluge.plugins.init import PluginInitBase
 

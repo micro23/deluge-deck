@@ -100,12 +100,12 @@ test('file priority RPC toggles a demo file between wanted and skipped', async (
   assert.deepEqual((await (await call('core.get_torrent_status', [hash, ['file_priorities']])).json()).result.file_priorities, [4, 4]);
 });
 
-test('torrent status provides a copyable magnet URI', async () => {
+test('the daemon magnet method provides a copyable magnet URI', async () => {
   const hash = 'a7f1c22d8e4b6a1098aa11f232d9e04d5801b8a1';
-  const response = await fetch(`${base}/api/rpc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method: 'web.get_torrent_status', params: [hash, ['magnet_uri']] }) });
+  const response = await fetch(`${base}/api/rpc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method: 'core.get_magnet_uri', params: [hash] }) });
   assert.equal(response.ok, true);
   const payload = await response.json();
-  assert.match(payload.result.magnet_uri, new RegExp(`^magnet:\\?xt=urn:btih:${hash}&dn=`));
+  assert.match(payload.result, new RegExp(`^magnet:\\?xt=urn:btih:${hash}&dn=`));
 });
 
 test('unknown rpc methods are rejected', async () => {

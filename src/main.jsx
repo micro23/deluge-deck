@@ -56,17 +56,16 @@ import {
 import {
   createRequestGate,
   formatBytes,
-  normalizeTorrentFiles,
 } from '../server/hosted-contracts.mjs';
 import { useWindowedRows } from './app/useWindowedRows.js';
 import { prepareTheme, activateTheme, loadThemeGallery } from './app/theme-loader.js';
 import { filterTorrents, mapTorrents, queueRank, sortTorrents } from './app/torrent-model.js';
 import { api, pluginMode, rpc } from './app/api.js';
 import { readTransferLink } from './app/transfer-link.js';
-import { browseFiles, buildFileTree, changeFilePriorities, displayFilePriority, folderRenamePaths, isEntryName, planFileRename, reconcileFilePriorities } from './app/file-tree.js';
-import { decodeTorrentMetadata } from './app/torrent-metadata.js';
-import { daemonHostStatus, addedHostId } from '../server/hosted-contracts.mjs';
-import { proxyFormValues, proxyConfig } from './app/preferences.js';
+import { browseFiles, buildFileTree, filesFromSnapshot, changeFilePriorities, displayFilePriority, isEntryName, planFileRename, reconcileFilePriorities, topLevelRenameTarget } from './app/file-tree.js';
+import { inspectTorrentFile } from './app/torrent-inspection.js';
+import { daemonHostStatus, addedHostId, connectDaemonHost } from '../server/hosted-contracts.mjs';
+import { preferenceFormValues, savePreferenceSection } from './app/preferences.js';
 import { saveDaemonConfig, assertRemovalResult, torrentOptionConfig, assertTorrentAdded, torrentBatchResult } from './app/action-results.js';
 import { storage as localStorage } from './app/storage.js';
 import { APP_VERSION } from './app/version.js';
@@ -265,15 +264,14 @@ function TrackerFavicon({ host }) {
     />
   );
 }
-const fallbackMagnet = (torrent) =>
-  `magnet:?xt=${torrent.hash?.length === 64 ? 'urn:btmh:1220' : 'urn:btih:'}${torrent.hash}&dn=${encodeURIComponent(torrent.name || '')}`;
 async function copyText(value) {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(value);
-      return;
+      return true;
     }
   } catch {}
+  const opener = document.activeElement;
   const field = document.createElement('textarea');
   field.value = value;
   field.readOnly = true;
@@ -281,10 +279,14 @@ async function copyText(value) {
   field.style.opacity = '0';
   document.body.appendChild(field);
   field.select();
-  const copied = document.execCommand?.('copy');
-  field.remove();
-  if (!copied)
-    throw new Error('Clipboard access is unavailable in this browser.');
+  try {
+    return Boolean(document.execCommand?.('copy'));
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  }
 }
 const icons = {
   downloading: ArrowDownToLine,
@@ -750,11 +752,22 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
   const popoverRef = useRef(null);
   const triggerRef = useRef(null);
   const portalHost = useViewportOverlayHost();
-  const [limits, setLimits] = useState({
-    down: '-1',
-    up: '-1',
-    connections: '-1',
-  });
+  const [limitEdits, setLimitEdits] = useState({});
+  const liveLimits = {
+    max_download_speed: stats.max_download,
+    max_upload_speed: stats.max_upload,
+    max_connections_global: stats.max_num_connections,
+  };
+  const limits = { ...liveLimits, ...limitEdits };
+  const changeLimit = (key, value) => {
+    setLimitEdits(current => {
+      const next = { ...current, [key]: value };
+      if (value === String(liveLimits[key] ?? '')) delete next[key];
+      return next;
+    });
+    setError('');
+    setMessage('');
+  };
   usePopoverDismiss(open, setOpen, anchor);
   usePopoverFocus(open, triggerRef, popoverRef);
   useEffect(() => {
@@ -766,13 +779,8 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
       window.removeEventListener('deluge-deck:close-popovers', close);
   }, []);
   useEffect(() => {
-    if (open)
-      setLimits({
-        down: String(stats.max_download ?? -1),
-        up: String(stats.max_upload ?? -1),
-        connections: String(stats.max_num_connections ?? -1),
-      });
-  }, [open, stats.max_download, stats.max_upload, stats.max_num_connections]);
+    if (!open) setLimitEdits({});
+  }, [open]);
   const operate = async (calls, label) => {
     const operations = typeof calls === 'string' ? [[calls, []]] : calls;
     setBusy(operations[0]?.[0] || 'session');
@@ -781,11 +789,11 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
     try {
       for (const [method, params = []] of operations) await rpc(method, params);
       setMessage(label);
-      if (!open) onFeedback(label);
+      if (!popoverRef.current) onFeedback(label);
       await onRefresh();
     } catch (reason) {
       setError(reason.message);
-      if (!open) onError(reason.message || 'Deluge could not complete that action.');
+      if (!popoverRef.current) onError(reason.message || 'Deluge could not complete that action.');
     } finally {
       setBusy('');
     }
@@ -802,28 +810,29 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
   };
   const save = async (event) => {
     event.preventDefault();
-    const config = {
-      max_download_speed: Number(limits.down),
-      max_upload_speed: Number(limits.up),
-      max_connections_global: Math.trunc(Number(limits.connections)),
-    };
-    if (
-      Object.values(config).some(
-        (value) => !Number.isFinite(value) || value < -1,
-      )
-    ) {
-      setError('Use -1 for unlimited, or enter a value of zero or greater.');
-      return;
+    const config = {};
+    for (const [key, raw] of Object.entries(limitEdits)) {
+      const value = Number(raw);
+      if (!raw.trim() || !Number.isFinite(value) || (value < 0 && value !== -1) ||
+          (key === 'max_connections_global' && !Number.isSafeInteger(value))) {
+        setError('Use -1 for unlimited or enter a nonnegative value. Connections must be a whole number.');
+        return;
+      }
+      config[key] = value;
     }
+    if (!Object.keys(config).length || busy) return;
     setBusy('save');
     setError('');
     setMessage('');
     try {
       await saveDaemonConfig(rpc, config);
-      setMessage('Global limits saved.');
       await onRefresh();
+      setLimitEdits({});
+      setMessage('Global limits saved.');
+      if (!popoverRef.current) onFeedback('Global limits saved.');
     } catch (reason) {
       setError(reason.message);
+      if (!popoverRef.current) onError(reason.message);
     } finally {
       setBusy('');
     }
@@ -894,10 +903,11 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
               <input
                 type="number"
                 min="-1"
-                step="0.1"
-                value={limits.down}
+                step="any"
+                value={limits.max_download_speed ?? ''}
+                disabled={Boolean(busy)}
                 onChange={(event) =>
-                  setLimits({ ...limits, down: event.target.value })
+                  changeLimit('max_download_speed', event.target.value)
                 }
               />
               <small>KiB/s</small>
@@ -911,10 +921,11 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
               <input
                 type="number"
                 min="-1"
-                step="0.1"
-                value={limits.up}
+                step="any"
+                value={limits.max_upload_speed ?? ''}
+                disabled={Boolean(busy)}
                 onChange={(event) =>
-                  setLimits({ ...limits, up: event.target.value })
+                  changeLimit('max_upload_speed', event.target.value)
                 }
               />
               <small>KiB/s</small>
@@ -929,16 +940,17 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
                 type="number"
                 min="-1"
                 step="1"
-                value={limits.connections}
+                value={limits.max_connections_global ?? ''}
+                disabled={Boolean(busy)}
                 onChange={(event) =>
-                  setLimits({ ...limits, connections: event.target.value })
+                  changeLimit('max_connections_global', event.target.value)
                 }
               />
               <small>max</small>
             </div>
           </label>
           <p>Use −1 for unlimited.</p>
-          <button className="primary-button" disabled={Boolean(busy)}>
+          <button className="primary-button" disabled={Boolean(busy) || !Object.keys(limitEdits).length}>
             {busy === 'save' ? (
               <RefreshCw className="spin" size={15} />
             ) : (
@@ -961,6 +973,7 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
         )}
         <div className="manager-links">
           <button
+            disabled={Boolean(busy)}
             onClick={() => {
               setOpen(false);
               onOpenConnections();
@@ -1028,64 +1041,106 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, onTorrentA
     </div>
   );
 }
+function hostAddress({ host, port, username }) {
+  const hostname = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  return `${username ? username + '@' : ''}${hostname}:${port}`;
+}
 function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
   const modalRef = useRef(null);
   useModalFocus(modalRef);
   const [hosts, setHosts] = useState([]);
-  const [busy, setBusy] = useState('load');
+  const [busy, setBusy] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useDialogDismiss(onClose, modalRef, Boolean(busy));
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [removingHost, setRemovingHost] = useState(null);
-  const [newHost, setNewHost] = useState({
-    host: '',
-    port: '58846',
-    username: '',
-    password: '',
-  });
+  const emptyHost = { host: '', port: '58846', username: '', password: '' };
+  const [newHost, setNewHost] = useState(emptyHost);
+  const statusChecks = useRef(null);
+  const showStatus = (id, status) => {
+    setHosts(current => current.map(host => host.id === id ? { ...host, status } : host));
+  };
+  const hostStatus = async (id, signal) =>
+    daemonHostStatus(await rpc('web.get_host_status', [id], { signal }), id);
+  const checkStatus = async (id, signal) => {
+    const status = await hostStatus(id, signal).catch(() => 'Unknown');
+    if (!signal.aborted) showStatus(id, status);
+  };
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    statusChecks.current = controller;
+    const { signal } = controller;
     const load = async () => {
+      setLoading(true);
       try {
-        const result = await rpc('web.get_hosts');
-        const enriched = await Promise.all(
-          (result || []).map(async (host) => {
-            const status = await rpc('web.get_host_status', [host[0]]).catch(() => null);
-            return {
-              id: host[0],
-              host: host[1],
-              port: host[2],
-              status: daemonHostStatus(status, host[0]),
-            };
-          }),
-        );
-        if (active) setHosts(enriched);
+        const result = await rpc('web.get_hosts', [], { signal });
+        if (!Array.isArray(result)) throw new Error('Deluge did not return its configured hosts.');
+        if (signal.aborted) return;
+        const listed = result.map(([id, host, port, username]) => ({ id, host, port, username, status: 'Checking…' }));
+        setHosts(listed);
+        setLoading(false);
+        // An unreachable host can take seconds to answer. Show each known
+        // daemon as soon as its status arrives and keep the dialog dismissible.
+        await Promise.all(listed.map(({ id }) => checkStatus(id, signal)));
       } catch (reason) {
-        if (active) setError(reason.message);
-      } finally {
-        if (active) setBusy('');
+        if (!signal.aborted) {
+          setHosts([]);
+          setLoading(false);
+          setError(reason.message || 'Unable to load configured hosts.');
+        }
       }
     };
     load();
-    return () => {
-      active = false;
-    };
-  }, []);
+    return () => controller.abort();
+  }, [loadAttempt]);
   const connect = async (host) => {
     setBusy(host.id);
     setError('');
-    onChanging();
+    let switching = false;
+    let previous;
+    const connectTo = async target => {
+      if (!await connectDaemonHost(rpc, target.id))
+        throw new Error(`Deluge could not connect to ${hostAddress(target)}.`);
+    };
     try {
-      const connected = await rpc('web.connected').catch(() => false);
+      const status = await hostStatus(host.id);
+      showStatus(host.id, status);
+      if (status === 'Connected') {
+        onChanged({ ...host, status });
+        onClose();
+        return;
+      }
+      const connected = await rpc('web.connected');
+      if (connected && status === 'Offline') throw new Error(`${hostAddress(host)} is offline.`);
+      if (connected) {
+        const current = hosts.find(item => item.status === 'Connected');
+        if (current && await hostStatus(current.id) === 'Connected') previous = current;
+      }
+      switching = true;
+      onChanging();
       if (connected) await rpc('web.disconnect');
-      const result = await rpc('web.connect', [host.id]);
-      if (result === false || !await rpc('web.connected'))
-        throw new Error(`Deluge could not connect to ${host.host}.`);
-      onChanged(host);
+      await connectTo(host);
+      onChanged({ ...host, status: 'Connected' });
       onClose();
     } catch (reason) {
-      onChanged(null);
-      setError(reason.message);
+      let message = reason.message || 'Deluge could not switch daemons.';
+      if (switching) {
+        let restored = null;
+        if (previous) {
+          try {
+            // Another Web client may have selected a daemon in the meantime.
+            // Reconnect our old host only if the WebUI is still disconnected.
+            if (!await rpc('web.connected')) await connectTo(previous);
+            if (await hostStatus(previous.id) === 'Connected') restored = previous;
+          } catch { /* Keep the switch failure visible and refresh the host list. */ }
+        }
+        if (restored) message += ` Connected to ${hostAddress(restored)}.`;
+        onChanged(restored);
+        setLoadAttempt(attempt => attempt + 1);
+      }
+      setError(message);
     } finally {
       setBusy('');
     }
@@ -1108,11 +1163,9 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
         newHost.password,
       ]);
       const id = addedHostId(result);
-      setHosts((current) => [
-        ...current,
-        { id, host, port, status: 'Offline' },
-      ]);
-      setNewHost({ host: '', port: '58846', username: '', password: '' });
+      setHosts(current => [...current, { id, host, port, username: newHost.username.trim(), status: 'Checking…' }]);
+      void checkStatus(id, statusChecks.current.signal);
+      setNewHost(emptyHost);
       setAdding(false);
     } catch (reason) {
       setError(reason.message || 'Deluge could not add this host.');
@@ -1124,6 +1177,12 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
     setBusy(`remove:${host.id}`);
     setError('');
     try {
+      const status = await hostStatus(host.id);
+      showStatus(host.id, status);
+      if (status === 'Connected') {
+        setRemovingHost(null);
+        throw new Error('Switch to another daemon before removing the connected host.');
+      }
       if (!await rpc('web.remove_host', [host.id]))
         throw new Error('Deluge could not remove this host.');
       setHosts((current) => current.filter((item) => item.id !== host.id));
@@ -1167,23 +1226,21 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
           </button>
         </div>
         <div className="manager-list">
-          {busy === 'load' ? (
+          {loading ? (
             <div className="manager-empty">
               <RefreshCw className="spin" size={21} />
               Discovering configured hosts…
             </div>
           ) : hosts.length ? (
             hosts.map((host) => {
-              const connected = String(host.status)
-                .toLowerCase()
-                .includes('connected');
+              const connected = host.status === 'Connected';
               const removing = removingHost === host.id;
               return (
                 <div key={host.id} className="host-card-wrap">
                   <button
                     className={`host-card ${connected ? 'connected' : ''}`}
                     onClick={() => connect(host)}
-                    disabled={Boolean(busy) || removing}
+                    disabled={Boolean(busy) || removing || host.status === 'Checking…'}
                   >
                     <span
                       className={`host-signal ${connected ? 'online' : ''}`}
@@ -1193,7 +1250,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
                     <span>
                       <strong>{host.host}</strong>
                       <small>
-                        {host.host}:{host.port}
+                        {hostAddress(host)}
                       </small>
                     </span>
                     <span className="host-status">
@@ -1203,18 +1260,18 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
                   </button>
                   {removing ? (
                     <div className="host-remove-confirm">
-                      <span>Remove this host?</span>
+                      <span>Remove {hostAddress(host)}?</span>
                       <button
                         className="secondary-button small"
                         onClick={() => setRemovingHost(null)}
-                        disabled={busy === `remove:${host.id}`}
+                        disabled={Boolean(busy)}
                       >
                         Cancel
                       </button>
                       <button
                         className="danger-button small"
                         onClick={() => removeHost(host)}
-                        disabled={busy === `remove:${host.id}`}
+                        disabled={Boolean(busy)}
                       >
                         {busy === `remove:${host.id}` ? 'Removing…' : 'Remove'}
                       </button>
@@ -1223,8 +1280,8 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
                     <button
                       className="host-remove-button"
                       onClick={() => setRemovingHost(host.id)}
-                      disabled={Boolean(busy) || connected}
-                      aria-label={`Remove host ${host.host}`}
+                      disabled={Boolean(busy) || connected || host.status === 'Checking…'}
+                      aria-label={`Remove host ${hostAddress(host)}`}
                       title={
                         connected
                           ? 'Disconnect before removing this host'
@@ -1246,7 +1303,11 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
           {error && (
             <div className="control-message error" role="alert">
               <AlertTriangle size={14} />
-              {error}
+              <span>{error}</span>
+              <button className="secondary-button small" disabled={Boolean(busy) || loading} onClick={() => {
+                setError('');
+                setLoadAttempt(attempt => attempt + 1);
+              }}>Refresh hosts</button>
             </div>
           )}
           {adding && (
@@ -1254,6 +1315,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
               <label>
                 Host
                 <input
+                  disabled={Boolean(busy)}
                   value={newHost.host}
                   onChange={(event) =>
                     setNewHost({ ...newHost, host: event.target.value })
@@ -1268,6 +1330,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
                   type="number"
                   min="1"
                   max="65535"
+                  disabled={Boolean(busy)}
                   value={newHost.port}
                   onChange={(event) =>
                     setNewHost({ ...newHost, port: event.target.value })
@@ -1277,6 +1340,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
               <label>
                 Username
                 <input
+                  disabled={Boolean(busy)}
                   value={newHost.username}
                   onChange={(event) =>
                     setNewHost({ ...newHost, username: event.target.value })
@@ -1287,6 +1351,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
                 Password
                 <input
                   type="password"
+                  disabled={Boolean(busy)}
                   value={newHost.password}
                   onChange={(event) =>
                     setNewHost({ ...newHost, password: event.target.value })
@@ -1297,15 +1362,15 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
                 <button
                   type="button"
                   className="secondary-button"
-                  onClick={() => setAdding(false)}
-                  disabled={busy === 'add'}
+                  onClick={() => { setNewHost(emptyHost); setAdding(false); setError(''); }}
+                  disabled={Boolean(busy)}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={busy === 'add'}
+                  disabled={Boolean(busy)}
                 >
                   {busy === 'add' ? 'Adding…' : 'Add host'}
                 </button>
@@ -1319,7 +1384,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
             <button
               className="secondary-button"
               onClick={() => setAdding((value) => !value)}
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || loading}
             >
               {adding ? 'Hide form' : 'Add host'}
             </button>
@@ -1910,7 +1975,7 @@ function LibraryEmptyState({ query, filter, librarySize, refreshError, onClearSe
   );
 }
 
-function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, onOpen, onMenu, loading, emptyState, sort, setSort }) {
+function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, extendRange, onOpen, onMenu, menuHash, loading, emptyState, sort, setSort }) {
   const listRef = useRef(null);
   const rows = useWindowedRows(torrents, { listRef, enabled: !loading, estimate: 120, resetKey: `${theme}:${sort.key}:${sort.direction}` });
   return (
@@ -1925,22 +1990,22 @@ function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, 
         </select></label>
         <button className="mobile-sort-direction" aria-label={sort.direction === 1 ? 'Sort descending' : 'Sort ascending'} onClick={() => setSort(s => ({ ...s, direction: -s.direction }))}>{sort.direction === 1 ? <ArrowDown size={16} /> : <ArrowUp size={16} />}</button>
       </div>
-      {loading ? <p className="mobile-list-empty" role="status">Loading torrents…</p> : torrents.length ? <ul className="mobile-transfer-list" ref={listRef}>
+      {loading ? <p className="mobile-list-empty" role="status">Loading torrents…</p> : torrents.length ? <ul className="mobile-transfer-list" ref={listRef} role="list">
         {rows.slots.map(slot => {
           if (slot.type === 'spacer') return <React.Fragment key={slot.key}><li className="virtual-spacer" aria-hidden="true" style={{ height: slot.height }} />{slot.parity === 0 && <li className="virtual-spacer" aria-hidden="true" style={{ height: 0 }} />}</React.Fragment>;
           const index = slot.index, t = torrents[index];
           const downloadRate = rate(t.download_payload_rate);
           const uploadRate = rate(t.upload_payload_rate);
           const progress = Number(t.progress || 0).toFixed(t.progress % 1 ? 1 : 0);
-          return <li data-virtual-index={index} data-virtual-hash={t.hash} key={t.hash} onKeyDown={event => rows.tabAcrossBoundary(event, index, 'button.row-menu', 'input')} className={`mobile-transfer ${selected.has(t.hash) ? 'selected' : ''}`}>
-          <label className="mobile-row-select"><input type="checkbox" aria-label={`Select ${t.name}`} checked={selected.has(t.hash)} onChange={event => selectRow(index, event)} /></label>
-          <button className="mobile-transfer-open" aria-haspopup="dialog" aria-label={`Open details for ${t.name}`} aria-description={`${t.state}, ${progress}% complete. Download ${downloadRate}. Upload ${uploadRate}.`} onKeyDown={event => rows.navigate(event, index, '.mobile-transfer-open')} onClick={() => onOpen(t)}>
+          return <li data-virtual-index={index} data-virtual-hash={t.hash} key={t.hash} aria-posinset={index + 1} aria-setsize={torrents.length} onKeyDown={event => rows.handleRowKey(event, index, '.mobile-transfer-open', extendRange)} className={`mobile-transfer ${selected.has(t.hash) ? 'selected' : ''}`}>
+          <label className="mobile-row-select"><input type="checkbox" aria-label={`Select ${t.name}`} aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End" checked={selected.has(t.hash)} onChange={event => selectRow(index, event)} /></label>
+          <button className="mobile-transfer-open" aria-haspopup="dialog" aria-label={`Open details for ${t.name}`} aria-description={`${t.state}, ${progress}% complete. Download ${downloadRate}. Upload ${uploadRate}.`} onClick={() => onOpen(t)}>
             <strong className="mobile-transfer-name">{t.name}</strong>
             <span className="mobile-transfer-meta"><span className={`state-badge ${stateKey(t.state)}`}><i />{t.state}</span><span>{formatBytes(t.total_size)}</span><span>Ratio {Number(t.ratio || 0).toFixed(2)}</span></span>
             <Progress value={t.progress} state={t.state} theme={theme} />
             <span className="mobile-transfer-rates"><span title="Download rate"><ArrowDown size={12} />{downloadRate}</span><span title="Upload rate"><ArrowUp size={12} />{uploadRate}</span><span>ETA {eta(t.eta)}</span></span>
           </button>
-          <button className="row-menu mobile-row-menu" aria-label={`Actions for ${t.name}`} onClick={event => onMenu(t, event)}><MoreHorizontal size={19} /></button>
+          <button className="row-menu mobile-row-menu" aria-haspopup="dialog" aria-expanded={menuHash === t.hash} aria-label={`Actions for ${t.name}`} onClick={event => onMenu(t, event)}><MoreHorizontal size={19} /></button>
         </li>; })}
       </ul> : <div className="mobile-list-empty library-empty">{emptyState}</div>}
     </section>
@@ -1977,11 +2042,13 @@ function columnMeasureKey(torrents, visibleColumns) {
 
 function TorrentTable({
   torrents,
+  viewKey,
   theme,
   selected,
   setSelected,
   onOpen,
   onMenu,
+  menuHash,
   loading,
   emptyState,
 }) {
@@ -2022,6 +2089,9 @@ function TorrentTable({
   const tableRef = useRef(null);
   const bodyRef = useRef(null);
   const scrollRef = useRef(null);
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [viewKey]);
   const [autoColumnWidths, setAutoColumnWidths] = useState(
     AUTO_COLUMN_FALLBACKS,
   );
@@ -2138,6 +2208,22 @@ function TorrentTable({
     [torrents, sort],
   );
   const selectionAnchor = useRef(null);
+  const keyboardRange = useRef(null);
+  useEffect(() => {
+    if (keyboardRange.current?.selection !== selected) keyboardRange.current = null;
+  }, [selected]);
+  const extendRange = (from, to) => {
+    const last = keyboardRange.current;
+    const continuing = last && last.lead === sortedTorrents[from].hash && last.selection === selected;
+    const anchor = continuing ? sortedTorrents.findIndex(row => row.hash === last.anchor) : from;
+    const start = anchor < 0 ? from : anchor;
+    const base = continuing && anchor >= 0 ? last.base : selected;
+    const next = new Set(base);
+    for (let index = Math.min(start, to); index <= Math.max(start, to); index++) next.add(sortedTorrents[index].hash);
+    selectionAnchor.current = sortedTorrents[start].hash;
+    keyboardRange.current = { anchor: selectionAnchor.current, lead: sortedTorrents[to].hash, base, selection: next };
+    setSelected(next);
+  };
   const selectRow = (index, event) => {
     const checked = event.target.checked;
     const anchorIndex = event.nativeEvent.shiftKey && selected.size
@@ -2263,7 +2349,7 @@ function TorrentTable({
         ? 'ascending'
         : 'descending'
       : 'none';
-  if (mobile) return <MobileTorrentList torrents={sortedTorrents} theme={theme} selected={selected} setSelected={setSelected} selectRow={selectRow} onOpen={onOpen} onMenu={onMenu} loading={loading} emptyState={emptyState} sort={sort} setSort={setSort} />;
+  if (mobile) return <MobileTorrentList torrents={sortedTorrents} theme={theme} selected={selected} setSelected={setSelected} selectRow={selectRow} extendRange={extendRange} onOpen={onOpen} onMenu={onMenu} menuHash={menuHash} loading={loading} emptyState={emptyState} sort={sort} setSort={setSort} />;
   const renderCell = (key, torrent, Icon, index) => {
     if (key === 'name')
       return (
@@ -2279,7 +2365,6 @@ function TorrentTable({
                 aria-label={`Open details for ${torrent.name}`}
                 aria-haspopup={theme === 'darkhand' ? undefined : 'dialog'}
                 onClick={() => onOpen(torrent)}
-                onKeyDown={event => rows.navigate(event, index, '.torrent-open')}
               >
                 <strong title={torrent.name}>{torrent.name}</strong>
               </button>
@@ -2542,14 +2627,15 @@ function TorrentTable({
                     onOpen(torrent);
                   }}
                   aria-rowindex={index + 2}
-                  onKeyDown={event => rows.tabAcrossBoundary(event, index, 'button.row-menu', 'input')}
+                  onKeyDown={event => rows.handleRowKey(event, index, '.torrent-open', extendRange)}
                 >
                   <td className="check-cell">
                     <input
                       type="checkbox"
                       checked={selected.has(torrent.hash)}
                       onChange={event => selectRow(index, event)}
-                      title="Shift-click to select a range"
+                      title="Shift-click or use Shift with the arrow keys to select a range"
+                      aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End"
                       aria-label={`Select ${torrent.name}`}
                     />
                   </td>
@@ -2557,6 +2643,7 @@ function TorrentTable({
                   <td>
                     <button
                       className="row-menu"
+                      aria-expanded={menuHash === torrent.hash}
                       onClick={(event) => {
                         event.stopPropagation();
                         onMenu(torrent, event);
@@ -2591,23 +2678,65 @@ function Detail({ label, value }) {
     </div>
   );
 }
+function MagnetLinkDialog({ torrent, link, onClose }) {
+  const dialog = useRef(null);
+  useModalFocus(dialog);
+  useDialogDismiss(onClose, dialog);
+  return <div className="modal-backdrop">
+    <section ref={dialog} className="add-modal magnet-copy" role="dialog" aria-modal="true" aria-labelledby="magnet-copy-title">
+      <div className="modal-head"><div><h2 id="magnet-copy-title">Copy magnet link</h2><p>{torrent.name}</p></div>
+        <button className="icon-button" onClick={onClose} aria-label="Close magnet link"><X size={18} /></button>
+      </div>
+      <label className="path-label">Copy this link using your browser’s copy command.
+        <input aria-label="Magnet link" data-initial-focus readOnly value={link} onFocus={event => event.target.select()} />
+      </label>
+    </section>
+  </div>;
+}
+function navigateActionButtons(event, selector) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  if (event.target.tagName === 'INPUT' && ['Home', 'End'].includes(event.key)) return;
+  const buttons = [...event.currentTarget.querySelectorAll(selector)].filter(button => !button.disabled);
+  if (!buttons.length) return;
+  const current = buttons.indexOf(event.target);
+  const count = buttons.length;
+  const next = {
+    Home: 0, End: count - 1,
+    ArrowDown: (current + 1) % count,
+    ArrowUp: current < 0 ? count - 1 : (current + count - 1) % count,
+  };
+  event.preventDefault();
+  event.stopPropagation();
+  buttons[next[event.key]].focus();
+}
 function CommandPalette({
   onClose,
   onAdd,
   onPreferences,
   onRefresh,
   onSearch,
+  selectedCount,
+  onSelectionAction,
 }) {
   const paletteRef = useRef(null);
   const [query, setQuery] = useState('');
   useModalFocus(paletteRef);
   useDialogDismiss(onClose, paletteRef);
+  const target = `${selectedCount} selected ${selectedCount === 1 ? 'torrent' : 'torrents'}`;
+  const terms = query.trim().toLowerCase().split(/\s+/);
   const commands = [
     ['Add torrent', onAdd, Plus],
     ['Open Preferences', onPreferences, Settings2],
     ['Refresh torrents', onRefresh, RefreshCw],
     ['Focus search', onSearch, Search],
-  ].filter(([label]) => label.toLowerCase().includes(query.trim().toLowerCase()));
+    ...(selectedCount ? [
+      [`Resume ${target}`, () => onSelectionAction('resume'), Play],
+      [`Pause ${target}`, () => onSelectionAction('pause'), Pause],
+      [`Recheck ${target}`, () => onSelectionAction('recheck'), RotateCcw],
+      [`Remove ${target}…`, () => onSelectionAction('remove'), Trash2],
+    ] : []),
+  ].filter(([label]) => terms.every(term => label.toLowerCase().includes(term)));
   const run = (action) => {
     onClose();
     action();
@@ -2623,6 +2752,7 @@ function CommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
+        onKeyDown={event => navigateActionButtons(event, '.command-list button')}
       >
         <div className="command-search">
           <Search size={17} />
@@ -2638,6 +2768,7 @@ function CommandPalette({
             placeholder="Type a command…"
             aria-label="Command search"
           />
+          <button className="icon-button" onClick={onClose} aria-label="Close command palette"><X size={16} /></button>
         </div>
         <div className="command-list">
           {!commands.length && <p className="command-empty" role="status">No matching commands.</p>}
@@ -2652,7 +2783,7 @@ function CommandPalette({
           ))}
         </div>
         <div className="command-hint">
-          <kbd>Esc</kbd> close
+          <kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>Enter</kbd> run · <kbd>Esc</kbd> close
         </div>
       </section>
     </div>
@@ -2775,11 +2906,9 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
   const filePanel = useRef(null);
   const [editingPath, setEditingPath] = useState('');
   const [renameState, setRenameState] = useState({ busy: false, error: '' });
-  const [options, setOptions] = useState({
-    sequential_download: Boolean(torrent.sequential_download),
-    prioritize_first_last: Boolean(torrent.prioritize_first_last),
-    is_auto_managed: torrent.is_auto_managed !== false,
-  });
+  const [savedOptions, setSavedOptions] = useState(() => torrentOptionConfig(torrent));
+  const [optionEdits, setOptionEdits] = useState({});
+  const options = { ...savedOptions, ...optionEdits };
   const [optionsState, setOptionsState] = useState({
     busy: false,
     message: '',
@@ -2797,16 +2926,16 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
       setCollapsedFolders(new Set());
       setFilePage(0);
     }
-    // Deluge Web's SessionProxy can serve file paths cached for 1.5 seconds.
+    // A rename acknowledgement can precede libtorrent's file-renamed event.
     const delays = expectedPaths ? [0, 150, 350, 1150] : [0, 0];
     let failure;
     for (let attempt = 0; attempt < delays.length; attempt += 1) {
       if (delays[attempt]) await new Promise(resolve => setTimeout(resolve, delays[attempt]));
       if (!gate.current.isCurrent(token)) return;
       try {
-        const result = normalizeTorrentFiles(
-          await rpc('web.get_torrent_files', [torrent.hash]),
-        );
+        const result = filesFromSnapshot(await rpc('core.get_torrent_status', [
+          torrent.hash, ['files', 'file_priorities', 'file_progress', 'deck_padding_indices'],
+        ]));
         if (!gate.current.isCurrent(token)) return;
         const confirmed = !expectedPaths || result.filter((file, position) =>
           expectedPaths.get(Number(file.index ?? position)) === file.path).length === expectedPaths.size;
@@ -2946,10 +3075,26 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
       });
     }
   };
+  useEffect(() => {
+    setSavedOptions(torrentOptionConfig(torrent));
+  }, [torrent.is_auto_managed, torrent.sequential_download, torrent.prioritize_first_last]);
+  const editOption = (key, checked) => {
+    setOptionEdits(current => {
+      const next = { ...current };
+      if (checked === savedOptions[key]) delete next[key];
+      else next[key] = checked;
+      return next;
+    });
+    setOptionsState({ busy: false, message: '', error: '' });
+  };
   const saveOptions = async () => {
+    if (optionsState.busy || !Object.keys(optionEdits).length) return;
     setOptionsState({ busy: true, message: '', error: '' });
     try {
-      await rpc('core.set_torrent_options', [[torrent.hash], torrentOptionConfig(options)]);
+      const result = await rpc('core.set_torrent_options', [[torrent.hash], optionEdits]);
+      if (result === false) throw new Error('Deluge declined the transfer options.');
+      setSavedOptions(current => ({ ...current, ...optionEdits }));
+      setOptionEdits({});
       setOptionsState({ busy: false, message: 'Options saved.', error: '' });
     } catch (reason) {
       setOptionsState({
@@ -2966,12 +3111,6 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
     setSelectedFiles(new Set());
     setEditingPath('');
     setRenameState({ busy: false, error: '' });
-    setOptions({
-      sequential_download: Boolean(torrent.sequential_download),
-      prioritize_first_last: Boolean(torrent.prioritize_first_last),
-      is_auto_managed: torrent.is_auto_managed !== false,
-    });
-    setOptionsState({ busy: false, message: '', error: '' });
     setFiles([]);
     setFileState({ status: 'idle', error: '' });
     setCollapsedFolders(new Set());
@@ -3090,7 +3229,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                 <button
                   className="primary-button small"
                   onClick={saveOptions}
-                  disabled={optionsState.busy}
+                  disabled={optionsState.busy || !Object.keys(optionEdits).length}
                 >
                   {optionsState.busy ? 'Saving…' : 'Save options'}
                 </button>
@@ -3099,13 +3238,9 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                 <label className="option-toggle">
                   <input
                     type="checkbox"
-                    checked={options.is_auto_managed}
-                    onChange={(event) =>
-                      setOptions((current) => ({
-                        ...current,
-                        is_auto_managed: event.target.checked,
-                      }))
-                    }
+                    checked={options.auto_managed}
+                    disabled={optionsState.busy}
+                    onChange={event => editOption('auto_managed', event.target.checked)}
                   />
                   <span>
                     <strong>Auto-managed queue</strong>
@@ -3118,12 +3253,8 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                   <input
                     type="checkbox"
                     checked={options.sequential_download}
-                    onChange={(event) =>
-                      setOptions((current) => ({
-                        ...current,
-                        sequential_download: event.target.checked,
-                      }))
-                    }
+                    disabled={optionsState.busy}
+                    onChange={event => editOption('sequential_download', event.target.checked)}
                   />
                   <span>
                     <strong>Sequential download</strong>
@@ -3133,13 +3264,9 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                 <label className="option-toggle">
                   <input
                     type="checkbox"
-                    checked={options.prioritize_first_last}
-                    onChange={(event) =>
-                      setOptions((current) => ({
-                        ...current,
-                        prioritize_first_last: event.target.checked,
-                      }))
-                    }
+                    checked={options.prioritize_first_last_pieces}
+                    disabled={optionsState.busy}
+                    onChange={event => editOption('prioritize_first_last_pieces', event.target.checked)}
                   />
                   <span>
                     <strong>Prioritize first and last pieces</strong>
@@ -3205,14 +3332,14 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
               </div>
               <div className="files-selection-bar">
                 <span role="status">
-                  {filteringFiles ? `${fileView.indexes.length} of ${files.length} files` : `${files.length} ${files.length === 1 ? 'file' : 'files'}`}
+                  {filteringFiles ? `${fileView.indexes.length} of ${fileTree.fileCount} files` : `${fileTree.fileCount} ${fileTree.fileCount === 1 ? 'file' : 'files'}`}
                   {!compactFiles && selectedFiles.size > 0 && ` · ${selectedFiles.size} selected`}
                 </span>
                 <div className="folder-actions">
                   {fileView.indexes.length > 1 && <button type="button" className="secondary-button small"
                     disabled={fileEditsBusy}
                     onClick={() => setSelectedFiles(new Set(fileView.indexes))}>
-                    {filteringFiles ? 'Select matches' : fileView.indexes.length === files.length ? 'Select all files' : 'Select expanded files'}
+                    {filteringFiles ? 'Select matches' : fileView.indexes.length === fileTree.fileCount ? 'Select all files' : 'Select expanded files'}
                   </button>}
                   {!compactFiles && bulkFileControls}
                 </div>
@@ -3231,7 +3358,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
             {fileState.status === 'ready' && (
               <div className="file-list" ref={fileList} tabIndex={-1} role="region" aria-label="Torrent files">
                 {!visibleFileRows.length && <p className="file-status">
-                  {files.length ? (fileQuery.trim() ? 'No files match this search.' : `No ${filePriorityFilter} files.`) : 'Deluge has not reported any files for this torrent.'}
+                  {fileTree.fileCount ? (fileQuery.trim() ? 'No files match this search.' : `No ${filePriorityFilter} files.`) : 'Deluge has not reported any files for this torrent.'}
                 </p>}
                 {visibleFileRows.map(entry => {
                   const indent = { '--file-depth': Math.min(entry.depth, 4) };
@@ -3254,7 +3381,8 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                             <button className="folder-priority-button"
                               onClick={() => setFolderPriority(entry)}
                               disabled={fileAction.index !== null || renameState.busy}
-                              aria-label={`${folderAction} folder ${entry.folder}`}>{folderAction}</button>
+                              aria-label={`${folderAction} ${filteringFiles ? 'matches in' : 'folder'} ${entry.folder}`}>
+                              {filteringFiles ? `${folderAction} matches` : folderAction}</button>
                             <button className="icon-button" onClick={() => setEditingPath(entry.folder)}
                               disabled={fileAction.index !== null || renameState.busy} aria-label={`Rename folder ${entry.folder}`}>
                               <Pencil size={14} />
@@ -3325,10 +3453,11 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
     </>
   );
 }
-function RemoveModal({ targets, onClose, onRemove, onModalState }) {
+function RemoveModal({ targets, names, onClose, onRemove, onModalState }) {
   const modalRef = useRef(null);
   useModalFocus(modalRef);
   const [busy, setBusy] = useState(false);
+  const [remaining, setRemaining] = useState(targets);
   useDialogDismiss(onClose, modalRef, Boolean(busy));
   const [error, setError] = useState('');
   useEffect(() => {
@@ -3345,16 +3474,15 @@ function RemoveModal({ targets, onClose, onRemove, onModalState }) {
     setBusy(true);
     setError('');
     try {
-      await onRemove(removeData);
+      await onRemove(remaining, removeData);
     } catch (reason) {
-      setError(
-        reason.message || 'Deluge could not remove the selected torrent.',
-      );
+      if (reason.remaining) setRemaining(reason.remaining);
+      setError(reason.message || 'Deluge could not remove the selected torrent.');
     } finally {
       setBusy(false);
     }
   };
-  const label = `${targets.length} torrent${targets.length === 1 ? '' : 's'}`;
+  const label = `${remaining.length} torrent${remaining.length === 1 ? '' : 's'}`;
   return (
     <div
       className="modal-backdrop"
@@ -3389,6 +3517,10 @@ function RemoveModal({ targets, onClose, onRemove, onModalState }) {
             <p>
               Choose exactly what Deluge should remove. This cannot be undone.
             </p>
+            <ul className="remove-targets" aria-label="Torrents to remove">
+              {remaining.slice(0, 8).map(id => <li key={id}>{names.get(id) || id}</li>)}
+              {remaining.length > 8 && <li>and {remaining.length - 8} more</li>}
+            </ul>
             {error && (
               <div className="form-error" role="alert">
                 <AlertTriangle size={15} />
@@ -3559,39 +3691,22 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
   const [busy, setBusy] = useState(false);
   useDialogDismiss(onClose, modalRef, Boolean(busy));
   const [error, setError] = useState('');
+  const lifetime = useRef(null);
+  const readFiles = async (signal) => filesFromSnapshot(await rpc('core.get_torrent_status', [
+    torrent.hash, ['files', 'file_priorities', 'deck_padding_indices'],
+  ], { signal }));
   useEffect(() => {
-    let current = true;
-    rpc('web.get_torrent_files', [torrent.hash])
-      .then((payload) => {
-        if (!current) return;
-        const files = normalizeTorrentFiles(payload);
-        if (!files.length)
-          throw new Error('Deluge did not return any files to rename.');
-        if (files.length === 1) {
-          const path = files[0].path;
-          setTarget({ kind: 'file', path, index: Number(files[0].index ?? 0) });
-          setName(path.split('/').pop() || torrent.name);
-          return;
-        }
-        const roots = new Set(
-          files.map((file) => file.path.split('/')[0]).filter(Boolean),
-        );
-        if (roots.size !== 1)
-          throw new Error(
-            'This torrent has no single top-level folder to rename.',
-          );
-        const path = [...roots][0];
-        setTarget({ kind: 'folder', path });
-        setName(path);
-      })
-      .catch(
-        (reason) =>
-          current &&
-          setError(reason.message || 'Deluge could not inspect this torrent.'),
-      );
-    return () => {
-      current = false;
-    };
+    const controller = new AbortController();
+    lifetime.current = controller;
+    readFiles(controller.signal).then(files => {
+      if (controller.signal.aborted) return;
+      const current = topLevelRenameTarget(files);
+      setTarget(current);
+      setName(current.path);
+    }).catch(reason => {
+      if (!controller.signal.aborted) setError(reason.message || 'Deluge could not inspect this torrent.');
+    });
+    return () => controller.abort();
   }, [torrent.hash]);
   useEffect(() => {
     deckModalState.locked = busy;
@@ -3619,17 +3734,32 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
     setBusy(true);
     setError('');
     try {
-      if (target.kind === 'folder')
-        await rpc('core.rename_folder', [torrent.hash, ...folderRenamePaths(target.path, nextName)]);
-      else {
-        const parent = target.path.includes('/')
-          ? `${target.path.slice(0, target.path.lastIndexOf('/') + 1)}`
-          : '';
-        await rpc('core.rename_files', [
-          torrent.hash,
-          [[target.index, `${parent}${nextName}`]],
-        ]);
+      const { signal } = lifetime.current;
+      const files = await readFiles(signal);
+      if (signal.aborted) return;
+      const current = topLevelRenameTarget(files);
+      if (current.kind !== target.kind || current.path !== target.path || current.index !== target.index) {
+        setTarget(current);
+        setName(current.path);
+        throw new Error('The name changed in Deluge. Review the current name before trying again.');
       }
+      if (current.path === nextName) { onClose(); return; }
+      const entry = current.kind === 'folder' ? { type: 'folder', folder: current.path }
+        : { type: 'file', file: current, index: current.index };
+      const { method, args, expectedPaths } = planFileRename(entry, nextName, files);
+      const result = await rpc(method, [torrent.hash, ...args], { signal });
+      if (result === false) throw new Error('Deluge declined the rename.');
+      let confirmed = false;
+      for (const delay of [0, 150, 350, 1150]) {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        if (signal.aborted) return;
+        const updated = await readFiles(signal);
+        if (updated.filter(file => expectedPaths.get(file.index) === file.path).length === expectedPaths.size) {
+          confirmed = true;
+          break;
+        }
+      }
+      if (!confirmed) throw new Error('Deluge has not confirmed the new name. Check the file list before trying again.');
       await onRenamed();
       onClose();
     } catch (reason) {
@@ -3746,6 +3876,8 @@ function useModalFocus(ref, enabled = true) {
   useLayoutEffect(() => {
     if (!enabled) return;
     const opener = document.activeElement;
+    const openerHash = opener?.closest('[data-virtual-hash]')?.dataset.virtualHash;
+    const rowControl = opener?.matches('.row-menu') ? '.row-menu' : opener?.matches('input') ? 'input' : '.torrent-open, .mobile-transfer-open';
     modalStack.push(ref);
     const handleTab = (event) => {
       const dialog = ref.current;
@@ -3769,7 +3901,11 @@ function useModalFocus(ref, enabled = true) {
       const index = modalStack.lastIndexOf(ref);
       const wasTop = index === modalStack.length - 1;
       modalStack.splice(index, 1);
-      if (wasTop && opener?.isConnected) opener.focus({ preventScroll: true });
+      if (wasTop) {
+        const row = !opener?.isConnected && openerHash && document.querySelector(`[data-virtual-hash="${CSS.escape(openerHash)}"]`);
+        const target = row ? row.querySelector(rowControl) : opener;
+        if (target?.isConnected) target.focus({ preventScroll: true });
+      }
     };
   }, [ref, enabled]);
   useLayoutEffect(() => {
@@ -3790,6 +3926,10 @@ function PreferencesModal({
   proxyHost,
   proxyPort,
   proxyType,
+  proxyUsername,
+  proxyPassword,
+  hasProxyPassword,
+  clearProxyPassword,
   cacheSize,
   cacheExpiry,
   plugins,
@@ -3809,18 +3949,20 @@ function PreferencesModal({
   cacheMessage,
   settingsReady,
   settingsError,
+  onRetry,
   onClose,
   onOpenNative,
 }) {
   const dialogRef = useRef(null);
   useModalFocus(dialogRef);
-  useDialogDismiss(onClose, dialogRef);
+  const saving = pathsBusy || networkBusy || proxyBusy || cacheBusy;
+  useDialogDismiss(onClose, dialogRef, saving);
   const nativeAvailable =
     pluginMode() && typeof window.deluge?.preferences?.show === 'function';
   return (
     <div
       className="modal-backdrop preferences-backdrop"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+      onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}
     >
       <section
         ref={dialogRef}
@@ -3844,13 +3986,17 @@ function PreferencesModal({
           <button
             className="icon-button"
             onClick={onClose}
+            disabled={saving}
             aria-label="Close preferences"
           >
             <X size={24} />
           </button>
         </div>
         <div className="preferences-content">
-          {settingsError && <p className="preferences-load-error" role="alert">{settingsError}</p>}
+          {settingsError && <div className="preferences-load-error" role="alert">
+            <span>{settingsError}</span>
+            <button className="secondary-button small" onClick={onRetry}>Retry settings</button>
+          </div>}
           <section className="preferences-card refresh-preference">
             <div className="preferences-card-icon">
               <RefreshCw size={22} />
@@ -3936,14 +4082,13 @@ function PreferencesModal({
             </div>
             <div className="preferences-card-copy">
               <strong>Network listening</strong>
-              <span>Configure the incoming port used by Deluge.</span>
+              <span>Set one incoming port or a range, such as 6881-6891.</span>
               <label className="path-setting">
                 <span>Listen port</span>
                 <input
                   disabled={!settingsReady || networkBusy}
-                  type="number"
-                  min="1"
-                  max="65535"
+                  type="text"
+                  spellCheck={false}
                   value={networkPort}
                   onChange={(event) =>
                     onPathChange('networkPort', event.target.value)
@@ -3997,13 +4142,14 @@ function PreferencesModal({
               <label className="path-setting">
                 <span>Type</span>
                 <select
-                  disabled={!settingsReady || proxyBusy}
-                  value={proxyType}
+                  disabled={!settingsReady || proxyBusy || !proxyEnabled}
+                  value={proxyEnabled ? proxyType : ''}
                   onChange={(event) =>
                     onPathChange('proxyType', event.target.value)
                   }
                   aria-label="Proxy type"
                 >
+                  {!proxyEnabled && <option value="">Disabled</option>}
                   <option value="HTTP">HTTP</option>
                   <option value="SOCKS5">SOCKS5</option>
                   <option value="SOCKS4">SOCKS4</option>
@@ -4038,6 +4184,26 @@ function PreferencesModal({
                   aria-label="Proxy port"
                 />
               </label>
+              {proxyEnabled && proxyType.endsWith('_AUTH') && <>
+                <label className="path-setting">
+                  <span>Username</span>
+                  <input aria-label="Proxy username" autoComplete="off" spellCheck={false}
+                    disabled={!settingsReady || proxyBusy} value={proxyUsername}
+                    onChange={event => onPathChange('proxyUsername', event.target.value)} />
+                </label>
+                <label className="path-setting">
+                  <span>Password</span>
+                  <input type="password" aria-label="Proxy password" autoComplete="new-password"
+                    placeholder={hasProxyPassword ? 'Leave blank to keep saved password' : ''}
+                    disabled={!settingsReady || proxyBusy || clearProxyPassword} value={proxyPassword}
+                    onChange={event => onPathChange('proxyPassword', event.target.value)} />
+                </label>
+                {hasProxyPassword && <label className="path-check">
+                  <input type="checkbox" checked={clearProxyPassword} disabled={!settingsReady || proxyBusy}
+                    onChange={event => onPathChange('clearProxyPassword', event.target.checked)} />
+                  {' '}Clear saved proxy password
+                </label>}
+              </>}
               {proxyMessage && (
                 <span className="path-message" role="status">
                   {proxyMessage}
@@ -4179,7 +4345,7 @@ function PreferencesModal({
             <button
               className="secondary-button"
               onClick={onOpenNative}
-              disabled={!nativeAvailable}
+              disabled={!nativeAvailable || saving}
               aria-label="Open native Deluge Preferences"
             >
               <Settings2 size={16} />
@@ -4191,7 +4357,7 @@ function PreferencesModal({
         </div>
         <div className="preferences-footer">
           <span>Save buttons update the connected Deluge server. Refresh and celebrations are saved in this browser.</span>
-          <button className="primary-button" onClick={onClose}>
+          <button className="primary-button" disabled={saving} onClick={onClose}>
             Done
           </button>
         </div>
@@ -4209,31 +4375,14 @@ function DeckPreferences({ onClose }) {
     },
   );
   const [plugins, setPlugins] = useState({ enabled: [], available: [] });
-  const proxySettings = useRef(null);
+  const baseline = useRef(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [celebrateCompletions, setCelebrateCompletions] = useState(
     () => localStorage.getItem('deck-celebrations') === 'true',
   );
-  const [paths, setPaths] = useState({
-    downloadLocation: '',
-    completedPath: '',
-    moveCompleted: false,
-    networkPort: '6881',
-    randomPort: false,
-    proxyEnabled: false,
-    proxyHost: '',
-    proxyPort: '8080',
-    proxyType: 'HTTP',
-    cacheSize: '512',
-    cacheExpiry: '60',
-  });
-  const [pathsBusy, setPathsBusy] = useState(false);
-  const [networkBusy, setNetworkBusy] = useState(false);
-  const [proxyBusy, setProxyBusy] = useState(false);
-  const [cacheBusy, setCacheBusy] = useState(false);
-  const [pathsMessage, setPathsMessage] = useState('');
-  const [proxyMessage, setProxyMessage] = useState('');
-  const [cacheMessage, setCacheMessage] = useState('');
-  const [networkMessage, setNetworkMessage] = useState('');
+  const [paths, setPaths] = useState(() => preferenceFormValues({}));
+  const [busy, setBusy] = useState({});
+  const [messages, setMessages] = useState({});
   useEffect(() => {
     let active = true;
     rpc('web.get_plugins')
@@ -4251,30 +4400,19 @@ function DeckPreferences({ onClose }) {
   }, []);
   useEffect(() => {
     let active = true;
+    setSettingsError('');
     rpc('core.get_config')
       .then((config) => {
-        if (active) {
-          proxySettings.current = config?.proxy || {};
-          setPaths({
-            downloadLocation: config?.download_location || '',
-            completedPath: config?.move_completed_path || '',
-            moveCompleted: Boolean(config?.move_completed),
-            networkPort: String(config?.listen_ports?.[0] || 6881),
-            randomPort: Boolean(config?.random_port),
-            ...proxyFormValues(config?.proxy),
-            cacheSize: String(config?.cache_size ?? 512),
-            cacheExpiry: String(config?.cache_expiry ?? 60),
-          });
-          setSettingsReady(true);
-        }
+        if (!active) return;
+        baseline.current = preferenceFormValues(config);
+        setPaths(baseline.current);
+        setSettingsReady(true);
       })
       .catch((reason) => {
-        if (active) setSettingsError(reason.message || 'Unable to load settings from Deluge. Close Preferences and reconnect before saving.');
+        if (active) setSettingsError(reason.message || 'Unable to load settings from Deluge.');
       });
-    return () => {
-      active = false;
-    };
-  }, []);
+    return () => { active = false; };
+  }, [loadAttempt]);
   const onPathChange = (key, value) => {
     if (key === 'celebrateCompletions') {
       setCelebrateCompletions(Boolean(value));
@@ -4286,99 +4424,27 @@ function DeckPreferences({ onClose }) {
       );
       return;
     }
-    setPaths((current) => ({ ...current, [key]: value }));
-    setPathsMessage('');
-    setNetworkMessage('');
-    setProxyMessage('');
-    setCacheMessage('');
+    setPaths(current => {
+      if (key === 'clearProxyPassword' && value) return { ...current, clearProxyPassword: true, proxyPassword: '' };
+      if ((key === 'proxyEnabled' && !value) || (key === 'proxyType' && !value.endsWith('_AUTH')))
+        return { ...current, [key]: value, proxyUsername: baseline.current.proxyUsername, proxyPassword: '', clearProxyPassword: false };
+      return { ...current, [key]: value };
+    });
+    setMessages({});
   };
-  const onSavePaths = async () => {
-    if (!settingsReady) return;
-    if (paths.moveCompleted && !paths.completedPath.trim()) {
-      setPathsMessage('Enter a completed download folder on the Deluge server.');
-      return;
-    }
-    setPathsBusy(true);
-    setPathsMessage('');
+  const saveSection = async (section, success) => {
+    if (!settingsReady || busy[section]) return;
+    setBusy(current => ({ ...current, [section]: true }));
+    setMessages(current => ({ ...current, [section]: '' }));
     try {
-      await saveDaemonConfig(rpc, {
-        download_location: paths.downloadLocation.trim(),
-        move_completed_path: paths.completedPath.trim(),
-        move_completed: paths.moveCompleted,
-      });
-      setPathsMessage('Paths saved.');
+      const saved = await savePreferenceSection(rpc, section, baseline.current, paths);
+      baseline.current = { ...baseline.current, ...saved };
+      setPaths(current => ({ ...current, ...saved }));
+      setMessages(current => ({ ...current, [section]: success }));
     } catch (reason) {
-      setPathsMessage(reason.message || 'Unable to save paths.');
+      setMessages(current => ({ ...current, [section]: reason.message || 'Unable to save settings.' }));
     } finally {
-      setPathsBusy(false);
-    }
-  };
-  const onSaveCache = async () => {
-    if (!settingsReady) return;
-    const size = Number(paths.cacheSize);
-    const expiry = Number(paths.cacheExpiry);
-    if (
-      !Number.isInteger(size) ||
-      size < -1 ||
-      !Number.isInteger(expiry) ||
-      expiry < -1
-    ) {
-      setCacheMessage('Enter whole numbers of -1 or greater, as in classic Deluge.');
-      return;
-    }
-    setCacheBusy(true);
-    setCacheMessage('');
-    try {
-      await saveDaemonConfig(rpc, { cache_size: size, cache_expiry: expiry });
-      setCacheMessage('Cache settings saved.');
-    } catch (reason) {
-      setCacheMessage(reason.message || 'Unable to save cache settings.');
-    } finally {
-      setCacheBusy(false);
-    }
-  };
-  const onSaveProxy = async () => {
-    if (!settingsReady) return;
-    const port = Number(paths.proxyPort);
-    if (
-      paths.proxyEnabled &&
-      (!Number.isInteger(port) ||
-        port < 1 ||
-        port > 65535 ||
-        !paths.proxyHost.trim())
-    ) {
-      setProxyMessage('Enter a proxy host and port from 1 to 65535.');
-      return;
-    }
-    setProxyBusy(true);
-    setProxyMessage('');
-    try {
-      await saveDaemonConfig(rpc, {
-        proxy: proxyConfig(proxySettings.current, paths),
-      });
-      setProxyMessage('Proxy settings saved.');
-    } catch (reason) {
-      setProxyMessage(reason.message || 'Unable to save proxy settings.');
-    } finally {
-      setProxyBusy(false);
-    }
-  };
-  const onSaveNetwork = async () => {
-    if (!settingsReady) return;
-    const port = Number(paths.networkPort);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      setNetworkMessage('Enter a port from 1 to 65535.');
-      return;
-    }
-    setNetworkBusy(true);
-    setNetworkMessage('');
-    try {
-      await saveDaemonConfig(rpc, { listen_ports: [port, port], random_port: paths.randomPort });
-      setNetworkMessage('Network settings saved.');
-    } catch (reason) {
-      setNetworkMessage(reason.message || 'Unable to save network settings.');
-    } finally {
-      setNetworkBusy(false);
+      setBusy(current => ({ ...current, [section]: false }));
     }
   };
   useEffect(() => {
@@ -4408,24 +4474,44 @@ function DeckPreferences({ onClose }) {
       celebrateCompletions={celebrateCompletions}
       {...paths}
       onPathChange={onPathChange}
-      onSavePaths={onSavePaths}
-      onSaveNetwork={onSaveNetwork}
-      pathsBusy={pathsBusy}
-      pathsMessage={pathsMessage}
-      networkBusy={networkBusy}
-      networkMessage={networkMessage}
-      onSaveProxy={onSaveProxy}
-      proxyBusy={proxyBusy}
-      proxyMessage={proxyMessage}
-      onSaveCache={onSaveCache}
-      cacheBusy={cacheBusy}
-      cacheMessage={cacheMessage}
+      onSavePaths={() => saveSection('paths', 'Paths saved.')}
+      onSaveNetwork={() => saveSection('network', 'Network settings saved.')}
+      pathsBusy={busy.paths}
+      pathsMessage={messages.paths}
+      networkBusy={busy.network}
+      networkMessage={messages.network}
+      onSaveProxy={() => saveSection('proxy', 'Proxy settings saved.')}
+      proxyBusy={busy.proxy}
+      proxyMessage={messages.proxy}
+      onSaveCache={() => saveSection('cache', 'Cache settings saved.')}
+      cacheBusy={busy.cache}
+      cacheMessage={messages.cache}
       settingsReady={settingsReady}
       settingsError={settingsError}
+      onRetry={() => setLoadAttempt(attempt => attempt + 1)}
       onClose={onClose}
       onOpenNative={openNative}
     />
   );
+}
+function reviewTorrentFiles(items, queuedNames = []) {
+  const names = new Set(queuedNames);
+  const files = [];
+  let unsupported = 0;
+  let duplicates = 0;
+  for (const file of items) {
+    if (!file.name?.toLowerCase().endsWith('.torrent')) unsupported++;
+    else if (names.has(file.name)) duplicates++;
+    else {
+      files.push(file);
+      names.add(file.name);
+    }
+  }
+  const notice = [
+    unsupported ? `Skipped ${unsupported} ${unsupported === 1 ? 'file' : 'files'} without the .torrent extension.` : '',
+    duplicates ? `Skipped ${duplicates} duplicate ${duplicates === 1 ? 'filename' : 'filenames'}.` : '',
+  ].filter(Boolean).join(' ');
+  return { files, notice };
 }
 function AddModal({
   initialFiles = [],
@@ -4441,12 +4527,13 @@ function AddModal({
     return (
       <RemoveModal
         targets={initialFiles.targets}
+        names={initialFiles.names}
         onClose={onClose}
         onModalState={onModalState}
-        onRemove={async (removeData) => {
-          const result = await rpc('core.remove_torrents', [initialFiles.targets, removeData]);
-          assertRemovalResult(result);
+        onRemove={async (targets, removeData) => {
+          const result = await rpc('core.remove_torrents', [targets, removeData]);
           await onAdded();
+          assertRemovalResult(result, targets);
           onClose();
           onRemoved();
         }}
@@ -4476,7 +4563,8 @@ function AddModal({
       : null;
   return (
     <AddTorrentModal
-      initialFiles={Array.isArray(initialFiles) ? initialFiles : []}
+      initialFiles={Array.isArray(initialFiles) ? initialFiles : initialFiles?.files || []}
+      initialNotice={initialFiles?.notice || ''}
       initialLink={initialFiles?.kind === 'link' ? initialFiles.link : null}
       onFeedback={onFeedback}
       existingNames={existingNames}
@@ -4485,6 +4573,32 @@ function AddModal({
       onModalState={onModalState}
     />
   );
+}
+function ReviewNavigation({ kind, query, setQuery, page, pageCount, goToPage, matchCount }) {
+  const payload = kind === 'files';
+  const search = value => { setQuery(value); goToPage(0); };
+  return <div className="payload-browser-controls">
+    <label className="payload-search">
+      <Search size={15} aria-hidden="true" />
+      <input type="search" aria-label={payload ? 'Search files to download' : 'Search queued torrents'}
+        placeholder={payload ? 'Search file paths…' : 'Search torrent names…'} value={query}
+        onChange={event => search(event.target.value)} data-local-escape={query ? true : undefined}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && query) {
+            event.preventDefault();
+            event.stopPropagation();
+            search('');
+          }
+        }} />
+    </label>
+    {(Boolean(query.trim()) || pageCount > 1) && <div className="payload-page" role="group" aria-label={payload ? 'File pages' : 'Queue pages'}>
+      <span role="status">{pageCount > 1 ? `Page ${page + 1} of ${pageCount}` : `${matchCount} ${matchCount === 1 ? 'match' : 'matches'}`}</span>
+      {pageCount > 1 && <div className="review-bulk-actions">
+        <button type="button" onClick={() => goToPage(page - 1)} disabled={page === 0}>Previous {kind}</button>
+        <button type="button" onClick={() => goToPage(page + 1)} disabled={page === pageCount - 1}>Next {kind}</button>
+      </div>}
+    </div>}
+  </div>;
 }
 function PayloadReview({ name, payload, selection, setSelection, hidden }) {
   const [query, setQuery] = useState('');
@@ -4495,7 +4609,6 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
   const scoped = Boolean(query.trim());
   const tree = useMemo(() => buildFileTree(payload?.files || []), [payload]);
   const { rows, indexes } = useMemo(() => browseFiles(tree, query, collapsed), [tree, query, collapsed]);
-  const matchedPositions = useMemo(() => new Set(indexes), [indexes]);
   const selectedBytes = useMemo(() => payload?.files.reduce((bytes, entry) =>
     bytes + (selection.has(entry.index) ? entry.size : 0), 0) || 0, [payload, selection]);
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
@@ -4539,21 +4652,9 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
           <button type="button" disabled={scoped ? !indexes.length : !payload.files.length} onClick={() => selectMatches(false)}>{scoped ? 'Clear matches' : 'Select none'}</button>
         </div>}
       </div>
-      {payload?.status === 'ready' && (payload.files.length >= 10 || pageCount > 1) && (
-        <div className="payload-browser-controls">
-          <label className="payload-search">
-            <Search size={15} aria-hidden="true" />
-            <input type="search" aria-label="Search files to download" placeholder="Search file paths…"
-              value={query} onChange={event => { setQuery(event.target.value); goToPage(0); }} />
-          </label>
-          {(scoped || pageCount > 1) && <div className="payload-page" role="group" aria-label="File pages">
-            <span role="status">{pageCount > 1 ? `Page ${visiblePage + 1} of ${pageCount}` : `${indexes.length} ${indexes.length === 1 ? 'match' : 'matches'}`}</span>
-            {pageCount > 1 && <div className="review-bulk-actions">
-              <button type="button" onClick={() => goToPage(visiblePage - 1)} disabled={visiblePage === 0}>Previous files</button>
-              <button type="button" onClick={() => goToPage(visiblePage + 1)} disabled={visiblePage === pageCount - 1}>Next files</button>
-            </div>}
-          </div>}
-        </div>
+      {payload?.status === 'ready' && (query || payload.files.length >= 10 || pageCount > 1) && (
+        <ReviewNavigation kind="files" query={query} setQuery={setQuery} page={visiblePage}
+          pageCount={pageCount} goToPage={goToPage} matchCount={indexes.length} />
       )}
       <div className="payload-file-list" ref={list}>
         {payload?.status === 'loading' && <div className="payload-state"><RefreshCw className="spin" size={18} /> Reading torrent contents…</div>}
@@ -4564,10 +4665,9 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
         {rows.slice(first, first + pageSize).map(entry => {
           const indent = { '--payload-depth': Math.min(entry.depth, 4) };
           if (entry.type === 'folder') {
-            const targets = entry.indexes.filter(position => !scoped || matchedPositions.has(position))
-              .map(position => payload.files[position].index);
+            const targets = entry.indexes.map(position => payload.files[position].index);
             const selected = targets.reduce((count, index) => count + Number(selection.has(index)), 0);
-            return <div className="payload-folder-row" key={entry.folder} style={indent}>
+            return <div className="payload-folder-row" key={`folder:${entry.folder}`} style={indent}>
               <label className="payload-folder-check">
                 <input type="checkbox" aria-label={`${scoped ? 'Download matches in' : 'Download folder'} ${entry.folder}`}
                   checked={selected === targets.length} ref={input => { if (input) input.indeterminate = selected > 0 && selected < targets.length; }}
@@ -4583,7 +4683,7 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
             </div>;
           }
           const { file } = entry;
-          return <label className="payload-file-row" key={file.index} style={indent}>
+          return <label className="payload-file-row" key={`file:${file.index}`} style={indent}>
             <input type="checkbox" checked={selection.has(file.index)} aria-label={`Download ${file.path}`}
               onChange={event => applySelection([file.index], event.target.checked)} />
             <FileArchive size={14} aria-hidden="true" />
@@ -4597,6 +4697,7 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
 }
 function AddTorrentModal({
   initialFiles = [],
+  initialNotice = '',
   initialLink,
   onFeedback,
   existingNames = [],
@@ -4616,6 +4717,18 @@ function AddTorrentModal({
   const [reviewPane, setReviewPane] = useState('payload');
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [files, setFiles] = useState(initialFiles);
+  const [queueQuery, setQueueQuery] = useState('');
+  const [queuePage, setQueuePage] = useState(0);
+  const queueList = useRef(null);
+  const queuePageSize = 40;
+  const queueFilter = queueQuery.trim().toLowerCase();
+  const queuedMatches = useMemo(() => queueFilter ? files.filter(file => file.name.toLowerCase().includes(queueFilter)) : files, [files, queueFilter]);
+  const queuePageCount = Math.max(1, Math.ceil(queuedMatches.length / queuePageSize));
+  const visibleQueuePage = Math.min(queuePage, queuePageCount - 1);
+  const goToQueuePage = page => {
+    setQueuePage(page);
+    if (queueList.current) queueList.current.scrollTop = 0;
+  };
   const [selectedAddFiles, setSelectedAddFiles] = useState(
     () => new Set(initialFiles.map((file) => file.name)),
   );
@@ -4631,21 +4744,41 @@ function AddTorrentModal({
   const [activeTorrentName, setActiveTorrentName] = useState(
     () => initialFiles[0]?.name || '',
   );
-  const [allocation, setAllocation] = useState('full');
+  const [addDefaults, setAddDefaults] = useState(null);
+  const [addOverrides, setAddOverrides] = useState({});
   const [freeSpace, setFreeSpace] = useState(null);
+  const [uploadProgress, setUploadProgress] = useState('');
   const [magnet, setMagnet] = useState(initialLink?.kind === 'magnet' ? initialLink.text : '');
   const [url, setUrl] = useState(initialLink?.kind === 'url' ? initialLink.text : '');
   const [pasteNotice, setPasteNotice] = useState('');
-  const [fileNotice, setFileNotice] = useState('');
+  const [fileNotice, setFileNotice] = useState(initialNotice);
   const [path, setPath] = useState('');
-  const [paused, setPaused] = useState(false);
-  const [sequential, setSequential] = useState(false);
+  const paused = addOverrides.add_paused ?? addDefaults?.add_paused;
+  const sequential = addOverrides.sequential_download ?? addDefaults?.sequential_download;
+  const setAddOption = (key, value) => setAddOverrides(current => {
+    const next = { ...current };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    return next;
+  });
+  useEffect(() => {
+    const controller = new AbortController();
+    const keys = ['add_paused', 'sequential_download', 'pre_allocate_storage'];
+    rpc('core.get_config_values', [keys], { signal: controller.signal })
+      .then(result => {
+        if (!controller.signal.aborted) setAddDefaults(Object.fromEntries(
+          keys.filter(key => typeof result?.[key] === 'boolean').map(key => [key, result[key]])));
+      })
+      .catch(() => { if (!controller.signal.aborted) setAddDefaults({}); });
+    return () => controller.abort();
+  }, []);
   const [busy, setBusy] = useState(false);
-  useDialogDismiss(onClose, modalRef, Boolean(busy));
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
+  useDialogDismiss(error ? () => setError('') : onClose, modalRef, busy);
   const input = useRef();
   const inspections = useRef(new Map());
+  const inspectionQueue = useRef(Promise.resolve());
   const showOptions = compact && optionsOpen;
   const toggleOptions = () => {
     if (!optionsOpen) reviewScroll.current = bodyRef.current?.scrollTop || 0;
@@ -4680,56 +4813,55 @@ function AddTorrentModal({
     };
   }, [busy, error, onModalState]);
   const inspectTorrentFiles = (items) => {
-    Array.from(items || []).forEach(async (file) => {
-      inspections.current.set(file.name, file);
-      setTorrentPayloads((current) => ({
-        ...current,
-        [file.name]: { status: 'loading', files: [] },
-      }));
-      try {
-        if (file.size > 64 * 1024 * 1024) throw new Error('This torrent metadata file is too large.');
-        const bytes = await file.arrayBuffer();
-        if (inspections.current.get(file.name) !== file) return;
-        const metadataFiles = decodeTorrentMetadata(bytes);
-        const payloadFiles = metadataFiles.filter(entry => !entry.padding);
-        setTorrentPayloads((current) => ({
-          ...current,
-          [file.name]: { status: 'ready', files: payloadFiles, fileCount: metadataFiles.length },
-        }));
-        setSelectedPayloadFiles((current) => ({
-          ...current,
-          [file.name]: new Set(payloadFiles.map((entry) => entry.index)),
-        }));
-      } catch (reason) {
-        if (inspections.current.get(file.name) !== file) return;
-        setTorrentPayloads((current) => ({
-          ...current,
-          [file.name]: {
-            status: 'error',
-            files: [],
-            error: reason.message || 'Could not read torrent contents.',
-          },
-        }));
-      }
-    });
+    if (!items.length) return;
+    // Each drop goes to one daemon. A batch of v2 torrents can share its version.
+    let version;
+    const getVersion = async signal => {
+      if (version === undefined) version = await rpc('core.get_libtorrent_version', [], { signal });
+      return version;
+    };
+    setTorrentPayloads(current => ({
+      ...current,
+      ...Object.fromEntries(items.map(file => [file.name, { status: 'loading', files: [] }])),
+    }));
+    for (const file of items) {
+      const controller = new AbortController();
+      inspections.current.set(file.name, controller);
+      // Read one metainfo file at a time even across consecutive drops.
+      inspectionQueue.current = inspectionQueue.current.then(async () => {
+        if (controller.signal.aborted) return;
+        try {
+          const metadata = await inspectTorrentFile(file, controller.signal, () => getVersion(controller.signal));
+          if (controller.signal.aborted) return;
+          const files = metadata.filter(entry => !entry.padding);
+          setTorrentPayloads(current => ({
+            ...current, [file.name]: { status: 'ready', files, fileCount: metadata.length },
+          }));
+          setSelectedPayloadFiles(current => ({
+            ...current, [file.name]: new Set(files.map(entry => entry.index)),
+          }));
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          setTorrentPayloads(current => ({
+            ...current,
+            [file.name]: { status: 'error', files: [], error: error.message || 'Could not read torrent contents.' },
+          }));
+        }
+      });
+    }
   };
   useEffect(() => {
-    if (initialFiles.length) inspectTorrentFiles(initialFiles);
+    inspectTorrentFiles(initialFiles);
+    return () => {
+      for (const controller of inspections.current.values()) controller.abort();
+      inspections.current.clear();
+    };
   }, []);
   const addFiles = (items) => {
-    const names = new Set(inspections.current.keys());
-    const incoming = Array.from(items || []);
-    const next = incoming.filter((file) => {
-      if (!file.name?.toLowerCase().endsWith('.torrent') || names.has(file.name)) return false;
-      names.add(file.name);
-      return true;
-    });
-    const unsupported = incoming.filter(file => !file.name?.toLowerCase().endsWith('.torrent')).length;
-    const duplicates = incoming.length - next.length - unsupported;
-    setFileNotice([
-      unsupported ? 'Choose files with the .torrent extension.' : '',
-      duplicates ? 'A file with this name is already in the review.' : '',
-    ].filter(Boolean).join(' '));
+    const { files: next, notice } = reviewTorrentFiles(items || [], inspections.current.keys());
+    setFileNotice(notice);
+    setDragging(false);
+    if (!next.length) return;
     setFiles((current) => [...current, ...next]);
     setSelectedAddFiles(
       (current) => new Set([...current, ...next.map((file) => file.name)]),
@@ -4741,7 +4873,6 @@ function AddTorrentModal({
     setActiveTorrentName((current) => current || next[0]?.name || '');
     if (!files.length && next.length) setReviewPane('payload');
     inspectTorrentFiles(next);
-    setDragging(false);
   };
   const activeTorrent =
     files.find((file) => file.name === activeTorrentName) || files[0] || null;
@@ -4760,9 +4891,11 @@ function AddTorrentModal({
     });
   };
   const removeReviewTorrent = (name) => {
+    inspections.current.get(name)?.abort();
     inspections.current.delete(name);
     const remaining = files.filter(file => file.name !== name);
     setFiles(remaining);
+    if (!remaining.length) { setQueueQuery(''); setQueuePage(0); }
     setTorrentIncluded(name, false);
     for (const update of [setTorrentPayloads, setSelectedPayloadFiles, setAddFilePriorities]) {
       update(current => {
@@ -4783,15 +4916,17 @@ function AddTorrentModal({
     : unreadableTorrent ? `Remove or deselect ${unreadableTorrent.name} to continue.`
     : emptyPayload ? `Select at least one file in ${emptyPayload.name}.`
     : '';
-  const duplicateNames = files
-    .filter((file) =>
-      existingNames.some(
-        (name) =>
-          String(name).toLowerCase() ===
-          file.name.replace(/\.torrent$/i, '').toLowerCase(),
-      ),
-    )
-    .map((file) => file.name);
+  const existingNameSet = useMemo(() => new Set(existingNames.map(name => String(name).toLowerCase())), [existingNames]);
+  const duplicateNames = useMemo(() => files.filter(file => existingNameSet.has(file.name.replace(/\.torrent$/i, '').toLowerCase())), [files, existingNameSet]);
+  const selectQueued = include => setSelectedAddFiles(current => {
+    if (!queueFilter) return new Set(include ? files.map(file => file.name) : []);
+    const next = new Set(current);
+    for (const file of queuedMatches) {
+      if (include) next.add(file.name);
+      else next.delete(file.name);
+    }
+    return next;
+  });
   const magnetPreview = readTransferLink(magnet);
   const validMagnet = magnetPreview?.kind === 'magnet';
   const validUrl = readTransferLink(url)?.kind === 'url';
@@ -4805,9 +4940,8 @@ function AddTorrentModal({
     try {
       const options = {
         download_location: path.trim(),
-        add_paused: paused,
-        sequential_download: sequential,
-        pre_allocate_storage: allocation === 'full',
+        // Deluge applies its current per-torrent defaults for omitted options.
+        ...addOverrides,
       };
       if (tab === 'magnet')
         assertTorrentAdded(await rpc('core.add_torrent_magnet', [magnet.trim(), options]));
@@ -4830,7 +4964,11 @@ function AddTorrentModal({
           throw new Error(
             `Not enough free space. ${formatBytes(availableBytes)} available, ${formatBytes(requiredBytes)} required.`,
           );
-        const uploaded = await api.upload(selectedTorrents);
+        const uploaded = await api.upload(selectedTorrents, (first, last) => {
+          if (first > 1 || last < selectedTorrentCount)
+            setUploadProgress(`Uploading torrents ${first}–${last} of ${selectedTorrentCount}…`);
+        });
+        setUploadProgress('');
         const result = await rpc('web.add_torrents', [
           uploaded.map((file, index) => ({
             path: file,
@@ -4850,6 +4988,8 @@ function AddTorrentModal({
         if (failed.length) {
           setSelectedAddFiles(new Set(failed.map(file => file.name)));
           setActiveTorrentName(failed[0].name);
+          setQueueQuery('');
+          goToQueuePage(Math.floor(files.findIndex(file => file.name === failed[0].name) / queuePageSize));
           if (added.length) await onAdded();
           throw new Error(`${added.length ? `${added.length} torrent(s) added. Only failed torrents remain selected for retry. ` : ''}${failed.map(file => `${file.name}: ${file.reason}`).join(' ')}`);
         }
@@ -4861,6 +5001,7 @@ function AddTorrentModal({
     } catch (reason) {
       setError(reason.message || 'Deluge could not add this torrent.');
     } finally {
+      setUploadProgress('');
       setBusy(false);
     }
   };
@@ -4904,7 +5045,6 @@ function AddTorrentModal({
     <div
       className="modal-backdrop transfer-backdrop"
       ref={backdropRef}
-      onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}
     >
       <section
         ref={modalRef}
@@ -5028,21 +5168,20 @@ function AddTorrentModal({
                       <strong>{files.length} queued</strong>
                     </div>
                     <div className="review-bulk-actions">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedAddFiles(new Set(files.map((file) => file.name)))
-                        }
-                      >
-                        All
+                      <button type="button" onClick={() => selectQueued(true)} disabled={!queuedMatches.length}>
+                        {queueFilter ? 'Select matches' : 'All'}
                       </button>
-                      <button type="button" onClick={() => setSelectedAddFiles(new Set())}>
-                        None
+                      <button type="button" onClick={() => selectQueued(false)} disabled={!queuedMatches.length}>
+                        {queueFilter ? 'Clear matches' : 'None'}
                       </button>
                     </div>
                   </div>
-                  <div className="torrent-review-list">
-                    {files.map((file) => {
+                  {(files.length >= 10 || queueQuery) && <ReviewNavigation kind="torrents" query={queueQuery}
+                    setQuery={setQueueQuery} page={visibleQueuePage} pageCount={queuePageCount}
+                    goToPage={goToQueuePage} matchCount={queuedMatches.length} />}
+                  <div className="torrent-review-list" ref={queueList}>
+                    {!queuedMatches.length && <div className="payload-state">No torrent names match your search.</div>}
+                    {queuedMatches.slice(visibleQueuePage * queuePageSize, (visibleQueuePage + 1) * queuePageSize).map(file => {
                       const payload = torrentPayloads[file.name];
                       const selectedCount = selectedPayloadFiles[file.name]?.size || 0;
                       const isActive = activeTorrent?.name === file.name;
@@ -5193,6 +5332,9 @@ function AddTorrentModal({
         )}
         <div className="add-options" id="add-download-options" inert={busy} hidden={compact && !showOptions}>
           {showOptions && <h3>Download options</h3>}
+          {addDefaults && !Object.keys(addDefaults).length && <small className="add-defaults-notice" role="status">
+            Deluge settings are unavailable. Untouched options use the daemon’s defaults.
+          </small>}
           <label className="path-label">
             <FolderOpen size={15} /> Download to
             <input
@@ -5205,8 +5347,9 @@ function AddTorrentModal({
           <label className="toggle-row">
             <input
               type="checkbox"
-              checked={paused}
-              onChange={(event) => setPaused(event.target.checked)}
+              checked={Boolean(paused)}
+              ref={input => { if (input) input.indeterminate = paused === undefined; }}
+              onChange={event => setAddOption('add_paused', event.target.checked)}
             />
             <span className="toggle" />
             Add paused
@@ -5214,8 +5357,9 @@ function AddTorrentModal({
           <label className="toggle-row">
             <input
               type="checkbox"
-              checked={sequential}
-              onChange={(event) => setSequential(event.target.checked)}
+              checked={Boolean(sequential)}
+              ref={input => { if (input) input.indeterminate = sequential === undefined; }}
+              onChange={event => setAddOption('sequential_download', event.target.checked)}
             />
             <span className="toggle" />
             Sequential download
@@ -5230,12 +5374,13 @@ function AddTorrentModal({
           <label className="allocation-label">
             Storage allocation
             <select
-              value={allocation}
-              onChange={(event) => setAllocation(event.target.value)}
+              value={addOverrides.pre_allocate_storage === undefined ? 'default' : addOverrides.pre_allocate_storage ? 'full' : 'sparse'}
+              onChange={event => setAddOption('pre_allocate_storage', event.target.value === 'default' ? undefined : event.target.value === 'full')}
               aria-label="Storage allocation mode"
             >
+              <option value="default">Deluge default{typeof addDefaults?.pre_allocate_storage === 'boolean' ? (addDefaults.pre_allocate_storage ? ' (full)' : ' (sparse)') : ''}</option>
               <option value="full">Full allocation</option>
-              <option value="compact">Compact allocation</option>
+              <option value="sparse">Sparse allocation</option>
             </select>
           </label>
         </div>
@@ -5243,7 +5388,7 @@ function AddTorrentModal({
         <div className="modal-foot">
           <span id="add-review-status" className="add-footer-summary" role="status">
             {tab === 'files' && selectedTorrentCount > 0
-              ? reviewIssue || `${selectedTorrentCount} torrent${selectedTorrentCount === 1 ? '' : 's'} · ${selectedPayloadCount} files selected${paused ? ' · Paused' : ''}`
+              ? uploadProgress || reviewIssue || `${selectedTorrentCount} torrent${selectedTorrentCount === 1 ? '' : 's'} · ${selectedPayloadCount} files selected${paused ? ' · Paused' : ''}`
               : paused ? 'Add paused' : null}
           </span>
           <div className="add-footer-actions">
@@ -5308,18 +5453,48 @@ function App() {
   useEffect(() => { if (!detailOpen) setDetailTab('overview'); }, [detailOpen]);
   const [addFiles, setAddFiles] = useState(null);
   const [menuTorrent, setMenuTorrent] = useState(null);
-  const [menuPosition, setMenuPosition] = useState(null);
+  const [menuPoint, setMenuPoint] = useState(null);
   const menuRef = useRef(null);
   const menuTrigger = useRef(null);
   const menuHash = menuTorrent?.hash;
+  const mobileMenuOpen = Boolean(mobileLayout && menuHash);
+  useModalFocus(menuRef, mobileMenuOpen);
+  useDialogDismiss(() => setMenuTorrent(null), menuRef, false, mobileMenuOpen);
   useLayoutEffect(() => {
     if (!menuHash) return;
     const trigger = menuTrigger.current;
-    menuRef.current?.querySelector('button')?.focus({ preventScroll: true });
+    const menu = menuRef.current;
+    if (!mobileLayout) menu?.querySelector('button')?.focus({ preventScroll: true });
     return () => {
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      const active = document.activeElement;
+      if (trigger?.isConnected && (active === document.body || menu?.contains(active))) trigger.focus({ preventScroll: true });
     };
-  }, [menuHash]);
+  }, [menuHash, mobileLayout]);
+  useLayoutEffect(() => {
+    if (!menuHash || mobileLayout) return;
+    const menu = menuRef.current;
+    const trigger = menuTrigger.current;
+    const place = () => {
+      const rect = trigger.getBoundingClientRect();
+      const left = menuPoint ? menuPoint.x : rect.right - menu.offsetWidth;
+      const top = menuPoint ? menuPoint.y : rect.bottom + 8;
+      menu.style.left = `${Math.max(12, Math.min(left, innerWidth - menu.offsetWidth - 12))}px`;
+      menu.style.top = `${Math.max(12, Math.min(top, innerHeight - menu.offsetHeight - 12))}px`;
+    };
+    const outsideScroll = event => {
+      if (!menu.contains(event.target)) setMenuTorrent(null);
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(menu);
+    window.addEventListener('resize', place);
+    document.addEventListener('scroll', outsideScroll, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+      document.removeEventListener('scroll', outsideScroll, true);
+    };
+  }, [menuHash, menuPoint, mobileLayout]);
   const [theme, setThemeState] = useState(
     () => {
       const saved = localStorage.getItem('deck-theme');
@@ -5357,6 +5532,7 @@ function App() {
   }, []);
   const [refreshError, setRefreshError] = useState('');
   const [copied, setCopied] = useState('');
+  const [manualMagnet, setManualMagnet] = useState(null);
   const [celebrateCompletions, setCelebrateCompletions] = useState(
     () => localStorage.getItem('deck-celebrations') === 'true',
   );
@@ -5388,6 +5564,7 @@ function App() {
     setRefreshError('');
     setNotice('');
     setCopied('');
+    setManualMagnet(null);
     setCelebration('');
     setTelemetryHistory({ download: [], upload: [], connections: [], library: [] });
   };
@@ -5399,7 +5576,7 @@ function App() {
     setLoading(false);
   };
   useEffect(() => {
-    if (!menuTorrent) return undefined;
+    if (!menuHash || mobileMenuOpen) return undefined;
     const dismiss = (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (event.type === 'keydown' && event.key === 'Escape' && !modalStack.length) {
@@ -5419,7 +5596,7 @@ function App() {
       document.removeEventListener('keydown', dismiss, true);
       document.removeEventListener('pointerdown', dismiss, true);
     };
-  }, [menuTorrent]);
+  }, [menuHash, mobileMenuOpen]);
   const refresh = async () => {
     if (changingDaemon.current) return;
     const token = refreshGate.current.begin();
@@ -5445,6 +5622,7 @@ function App() {
         if (completed) setCelebration(`${completed.name} completed! 🎉`);
       }
       setTorrents(next);
+      setMenuTorrent(current => current && (next.find(torrent => torrent.hash === current.hash) || null));
       setStats(nextStats);
       if (Object.hasOwn(nextStats, 'download_rate') || Object.hasOwn(nextStats, 'upload_rate')) {
         const appendSample = (series, value) => Number.isFinite(value) && value >= 0
@@ -5632,24 +5810,27 @@ function App() {
     if (theme === 'darkhand') setDarkhandLayout(current => ({ ...current, collapsed: false }));
   };
   const copyMagnet = async (torrent) => {
+    const generation = daemonGeneration.current;
     setMenuTorrent(null);
     try {
-      const status = await rpc('web.get_torrent_status', [
-        torrent.hash,
-        ['magnet_uri'],
-      ]);
-      const magnet = status?.magnet_uri || fallbackMagnet(torrent);
-      await copyText(magnet);
-      setCopied(`Magnet link copied for ${torrent.name}`);
+      const link = await rpc('core.get_magnet_uri', [torrent.hash]);
+      if (generation !== daemonGeneration.current) return;
+      if (typeof link !== 'string' || readTransferLink(link)?.kind !== 'magnet')
+        throw new Error('Deluge did not return a magnet link for this torrent.');
+      const copied = await copyText(link);
+      if (generation !== daemonGeneration.current) return;
+      if (copied) setCopied(`Magnet link copied for ${torrent.name}`);
+      else setManualMagnet({ torrent, link });
     } catch (reason) {
-      setNotice(reason.message || 'Deluge could not provide a magnet link.');
+      if (generation === daemonGeneration.current) setNotice(reason.message || 'Deluge could not provide a magnet link.');
     }
   };
   const act = async (action, target = [...selected]) => {
     if (!target.length || actionBusy || changingDaemon.current) return;
     if (action === 'remove') {
       setMenuTorrent(null);
-      setAddFiles({ kind: 'remove', targets: target });
+      const names = new Map(torrents.map(torrent => [torrent.hash, torrent.name]));
+      setAddFiles({ kind: 'remove', targets: target, names });
       return;
     }
     const methods = {
@@ -5717,14 +5898,41 @@ function App() {
     if (!event.dataTransfer?.files.length) return;
     event.preventDefault();
     if (modalStack.length) return;
-    const names = new Set();
-    const files = Array.from(event.dataTransfer.files).filter(file => {
-      if (!file.name?.toLowerCase().endsWith('.torrent') || names.has(file.name)) return false;
-      names.add(file.name);
-      return true;
-    });
-    if (files.length) setAddFiles(files);
+    const review = reviewTorrentFiles(event.dataTransfer.files);
+    if (review.files.length) setAddFiles(review);
     else setNotice('Choose a .torrent file to start a transfer.');
+  };
+  const showRowMenu = (torrent, trigger, point) => {
+    menuTrigger.current = trigger;
+    trigger.focus({ preventScroll: true });
+    setMenuPoint(point);
+    setMenuTorrent(torrent);
+  };
+  const openRowContext = event => {
+    const row = event.target.closest?.('[data-virtual-hash]');
+    const button = row?.querySelector('button.row-menu');
+    if (!button || modalStack.length) return false;
+    const torrent = torrents.find(item => item.hash === row.dataset.virtualHash);
+    if (!torrent) return false;
+    const pointer = event.type === 'contextmenu' && (event.clientX || event.clientY);
+    const trigger = !pointer && row.contains(document.activeElement) ? document.activeElement : button;
+    showRowMenu(torrent, trigger, pointer ? { x: event.clientX, y: event.clientY } : null);
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  };
+  const menuKeys = event => {
+    if (!mobileLayout && event.key === 'Tab') {
+      const buttons = menuRef.current.querySelectorAll('button:not(:disabled)');
+      if (event.target === (event.shiftKey ? buttons[0] : buttons[buttons.length - 1])) {
+        // Return to the row before resuming native Tab order outside the portal.
+        event.preventDefault();
+        menuTrigger.current?.focus({ preventScroll: true });
+        setMenuTorrent(null);
+      }
+      return;
+    }
+    navigateActionButtons(event, 'button');
   };
   if (!sessionReady) return <div className="deck-boot-splash">Deluge</div>;
   if (!connected)
@@ -5759,9 +5967,13 @@ function App() {
         if (opener && opener !== document.activeElement) opener.focus({ preventScroll: true });
       }}
       onContextMenuCapture={(event) => {
+        if (openRowContext(event)) return;
         if (event.target.closest?.('input,textarea,[contenteditable="true"]')) return;
         event.preventDefault();
         event.stopPropagation();
+      }}
+      onKeyDownCapture={event => {
+        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openRowContext(event);
       }}
       onDragOver={(event) => {
         if (Array.from(event.dataTransfer?.types || []).includes('Files'))
@@ -5940,28 +6152,16 @@ function App() {
           <PanelContainer {...(theme === 'darkhand' ? { className: 'dh-panels' } : {})}>
             <TorrentTable
               key={theme}
+              menuHash={menuHash}
+              viewKey={`${filter}:${query}`}
               torrents={filtered}
               theme={theme}
               selected={selected}
               setSelected={setSelected}
               onOpen={openDetails}
               onMenu={(torrent, event) => {
-                menuTrigger.current = event.currentTarget;
-                const rect = event.currentTarget.getBoundingClientRect();
-                const width = 224;
-                const height = 420;
-                const left = Math.max(
-                  12,
-                  Math.min(window.innerWidth - width - 12, rect.right - width),
-                );
-                const top = Math.max(
-                  12,
-                  Math.min(window.innerHeight - height - 12, rect.bottom + 8),
-                );
-                setMenuPosition({ top, left });
-                setMenuTorrent(
-                  menuTorrent?.hash === torrent.hash ? null : torrent,
-                );
+                if (menuHash === torrent.hash) setMenuTorrent(null);
+                else showRowMenu(torrent, event.currentTarget);
               }}
               loading={loading}
               emptyState={<LibraryEmptyState
@@ -6055,7 +6255,7 @@ function App() {
       {menuTorrent && viewportOverlay(
         <>
         {mobileLayout && <div className="mobile-menu-backdrop" onClick={() => setMenuTorrent(null)} />}
-        <div ref={menuRef} className="context-menu" role="group" aria-label={`Actions for ${menuTorrent.name}`} style={menuPosition || {}}>
+        <div ref={menuRef} className="context-menu" role={mobileLayout ? 'dialog' : 'group'} aria-modal={mobileLayout || undefined} aria-label={`Actions for ${menuTorrent.name}`} onKeyDown={menuKeys}>
           {mobileLayout && <button className="mobile-menu-close" onClick={() => setMenuTorrent(null)} aria-label="Close torrent actions"><X size={18} />Close</button>}
           <strong>{menuTorrent.name}</strong>
           <button
@@ -6158,15 +6358,18 @@ function App() {
           {copied}
         </div>
       )}
-      {commandPaletteOpen && (
+      {commandPaletteOpen && viewportOverlay(
         <CommandPalette
           onClose={() => setCommandPaletteOpen(false)}
           onAdd={() => setAddFiles([])}
           onPreferences={openPreferences}
           onRefresh={refresh}
+          selectedCount={actionBusy ? 0 : selected.size}
+          onSelectionAction={act}
           onSearch={() => requestAnimationFrame(() => document.querySelector('.search-wrap input')?.focus())}
         />
       )}
+      {manualMagnet && viewportOverlay(<MagnetLinkDialog {...manualMagnet} onClose={() => setManualMagnet(null)} />)}
       {addFiles && viewportOverlay(
         <AddModal
           initialFiles={addFiles}
@@ -6212,14 +6415,12 @@ function Stat({ theme, icon: Icon, label, value, detail, tone = '', trend = [] }
     </div>
   );
 }
-let mounted = false;
 const resolveMountRoot = () => {
   const hostedRootId = window.__DELUGE_DECK_ROOT_ID__;
   if (hostedRootId) return document.getElementById(hostedRootId) || null;
   return document.getElementById('root');
 };
 const mount = async () => {
-  if (mounted) return;
   const root = resolveMountRoot();
   if (!root) {
     // A concurrent hosted bundle waits for bootstrap to create its dedicated
@@ -6229,7 +6430,10 @@ const mount = async () => {
     });
     return;
   }
-  mounted = true;
+  // Deluge reloads the plugin scripts when a daemon reconnects. Claim the
+  // element before loading themes so concurrent bundles share the same app.
+  if (root.dataset.delugeDeckMounted) return;
+  root.dataset.delugeDeckMounted = 'true';
   let theme = localStorage.getItem('deck-theme');
   if (!THEMES.some(([key]) => key === theme)) theme = 'forest';
   try {

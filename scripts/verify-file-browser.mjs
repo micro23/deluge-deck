@@ -19,23 +19,39 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
   let failRead = true;
   let files = fixture.map(file => ({ ...file }));
   const writes = [];
+  let autoManaged = true;
+  let acceptOptions = false;
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(theme => localStorage.setItem('deck-theme', theme), theme);
+  await page.route('**/api/torrents', async route => {
+    const response = await route.fetch();
+    const feed = await response.json();
+    for (const torrent of Object.values(feed.torrents)) {
+      torrent.is_auto_managed = autoManaged;
+      torrent.sequential_download = false;
+    }
+    return route.fulfill({ response, json: feed });
+  });
   await page.route('**/api/rpc', async route => {
     const { method, params } = route.request().postDataJSON();
-    if (method === 'web.get_torrent_files') {
-      reads++;
-      return route.fulfill({ json: failRead ? { error: { message: 'Fixture file service unavailable' } } : { result: files } });
-    }
     if (method === 'core.get_torrent_status') {
-      return route.fulfill({ json: { result: { files, file_priorities: files.map(file => file.priority) } } });
+      if (params[1].includes('file_progress')) {
+        reads++;
+        if (failRead) return route.fulfill({ json: { error: { message: 'Fixture file service unavailable' } } });
+      }
+      return route.fulfill({ json: { result: { files, file_priorities: files.map(file => file.priority),
+        file_progress: files.map(file => file.progress) } } });
     }
     if (method === 'core.set_torrent_options' && Array.isArray(params[1].file_priorities)) {
       writes.push([method, params]);
       files = files.map(file => ({ ...file, priority: params[1].file_priorities[file.index] }));
       return route.fulfill({ json: { result: null } });
+    }
+    if (method === 'core.set_torrent_options') {
+      writes.push([method, params]);
+      return route.fulfill({ json: { result: acceptOptions ? null : false } });
     }
     if (method === 'core.rename_folder') {
       writes.push([method, params]);
@@ -53,6 +69,22 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     assert.equal(await overview.getByRole('progressbar', { name: 'Torrent progress' }).getAttribute('value'), '68.4');
     assert.ok(await overview.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Overview fits without horizontal scroll');
     if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({ path: `${process.env.DECK_FILE_SCREENSHOTS}/overview-${theme}-${width}.jpg`, quality: 89 });
+    const autoManagedInput = overview.getByRole('checkbox', { name: /Auto-managed queue/ });
+    const sequentialInput = overview.getByRole('checkbox', { name: /Sequential download/ });
+    const saveOptions = overview.getByRole('button', { name: 'Save options' });
+    assert.ok(await saveOptions.isDisabled());
+    await sequentialInput.check();
+    autoManaged = false;
+    await page.waitForFunction(() => !document.querySelector('.torrent-options input').checked);
+    assert.ok(await sequentialInput.isChecked(), 'Polling preserves the edited option');
+    await saveOptions.click();
+    await overview.getByRole('alert').getByText('Deluge declined the transfer options.').waitFor();
+    acceptOptions = true;
+    await saveOptions.click();
+    await overview.getByText('Options saved.').waitFor();
+    assert.deepEqual(writes.at(-1)[1][1], { sequential_download: true });
+    assert.equal(await autoManagedInput.isChecked(), false, 'Saving preserves another client’s change');
+    assert.ok(await saveOptions.isDisabled());
     await page.getByRole('tab', { name: 'overview', exact: true }).press('ArrowRight');
     const panel = page.getByRole('tabpanel', { name: 'files', exact: true });
     await panel.getByRole('alert').getByText('Fixture file service unavailable', { exact: false }).waitFor();
@@ -83,6 +115,15 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await page.getByLabel('Priority for selected files', { exact: true }).selectOption('7');
     await selectedPriority;
     assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [7, 7, 5, 4]);
+    await search.fill('clip 01');
+    const scopedPriority = priorityResponse();
+    await panel.getByRole('button', { name: 'Skip matches in Files', exact: true }).click();
+    await scopedPriority;
+    assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [0, 7, 5, 4]);
+    const restoreMatch = priorityResponse();
+    await panel.getByRole('button', { name: 'Download matches in Files', exact: true }).click();
+    await restoreMatch;
+    assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [4, 7, 5, 4]);
     await search.clear();
     const folderPriority = priorityResponse();
     await panel.getByRole('button', { name: 'Skip folder Files', exact: true }).click();

@@ -13,6 +13,7 @@ test('hosted session restoration reconnects a daemon using the existing cookie',
     const result = {
       'auth.check_session': true,
       'web.connected': connected,
+      'core.get_libtorrent_version': '2.0.13.0',
       'web.get_hosts': [['local', 'localhost', 58846]],
       'web.get_host_status': ['local', 'Online'],
       'web.connect': true,
@@ -32,7 +33,7 @@ test('hosted session restoration reconnects a daemon using the existing cookie',
 
   calls.length = 0;
   await api.session();
-  assert.deepEqual(calls, ['auth.check_session', 'web.connected']);
+  assert.deepEqual(calls, ['auth.check_session', 'web.connected', 'core.get_libtorrent_version']);
 });
 
 test('a valid cookie remains authenticated when all daemon hosts are offline', async (t) => {
@@ -68,6 +69,24 @@ test('hosted login signs in once and opens the dashboard even with no online dae
     mode: 'plugin', authenticated: true, connected: false, delugeUrl: 'https://deluge.example',
   });
   assert.deepEqual(calls, ['auth.login', 'web.connected', 'web.get_hosts']);
+});
+
+test('hosted discovery distinguishes an expired Web cookie from an offline daemon', async (t) => {
+  globalThis.window = { __DELUGE_DECK_PLUGIN__: true, location: { origin: 'https://deluge.example' } };
+  globalThis.document = { baseURI: 'https://deluge.example/deck/' };
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { method } = JSON.parse(options.body);
+    calls.push(method);
+    if (method === 'web.get_host_status') return Response.json({ error: { code: 1, message: 'Not authenticated' } });
+    return Response.json({ result: { 'auth.login': true, 'auth.check_session': true, 'web.connected': false, 'web.get_hosts': [['local']] }[method] });
+  });
+  const restored = await api.session();
+  assert.equal(restored.authenticated, false);
+  assert.equal(restored.connected, false);
+  await assert.rejects(api.connect('', 'fixture'), { status: 401 });
+  assert.ok(!calls.includes('web.connect'));
 });
 
 test('hosted sign-out requires confirmation from Deluge and accepts an expired session', async (t) => {

@@ -14,7 +14,7 @@ setup(
     version=VERSION,
     description='Modern Deluge WebUI with drag-and-drop torrent intake',
     author='Deluge Deck contributors',
-    url='https://github.com/deluge-torrent/deluge',
+    url='https://github.com/micro23/deluge-deck',
     license='GPL-3.0-or-later',
     packages=find_packages(),
     package_data={'deluge_deck': ['data/*.js', 'data/*.css', 'data/*.txt', 'data/resources/*.json', 'data/resources/themes/*.json', 'data/resources/assets/*']},

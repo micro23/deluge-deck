@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile, stat } from 'node:fs/promises';
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 import { terminalColumnWidths, tableStorageKey } from '../src/app/terminal-theme.js';
 import { THEMES } from '../src/app/themes.js';
 
@@ -12,7 +12,6 @@ const { version } = JSON.parse(await readFile(path.join(root, 'package.json')));
 const data = path.join(root, 'plugin/deluge_deck/data');
 const baseline = process.env.DECK_BASELINE_DIST;
 let librarySize = 5000;
-let delayForest = 0;
 const names = Array.from({ length: 5000 }, (_, index) => `Fixture ${String(index).padStart(5, '0')}`);
 const feed = () => ({ connected: true, torrents: Object.fromEntries(names.slice(0, librarySize).map((name, index) => [`hash-${index}`, { queue: index, name, state: 'Paused', progress: 42, total_size: 1000000, ratio: 0, tracker_host: '', num_seeds: 0, total_seeds: 0, num_peers: 0, total_peers: 0 }])), stats: { download_rate: 0, upload_rate: 0, free_space: 1000000000, num_connections: 0 } });
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2' };
@@ -38,7 +37,6 @@ const server = http.createServer(async (req, res) => {
     else if (url.pathname.startsWith('/deluge/deluge-deck-resources/')) file = path.join(data, 'resources', url.pathname.slice('/deluge/deluge-deck-resources/'.length));
     else file = path.join(root, 'dist', url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
     try { await stat(file); } catch { if (baseline && url.pathname.startsWith('/assets/')) file = path.join(baseline, url.pathname.slice(1)); }
-    if (delayForest && /\/themes\/forest-/.test(url.pathname)) await new Promise(resolve => setTimeout(resolve, delayForest));
     const content = await readFile(file);
     res.setHeader('content-type', types[path.extname(file)] || 'application/octet-stream');
     res.setHeader('cache-control', file.endsWith('manifest.json') || file.endsWith('deck-themes.json') ? 'no-cache' : 'public, max-age=31536000, immutable');
@@ -47,7 +45,9 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const engine = { chromium, firefox, webkit }[process.env.DECK_BROWSER || 'chromium'];
+assert.ok(engine, 'Choose chromium, firefox or webkit');
+const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {});
 const output = [];
 try {
   for (const [mode, pathname] of [['companion', '/'], ['hosted', '/deluge/']]) {
@@ -55,6 +55,12 @@ try {
     const page = await browser.newPage({ viewport: { width: 1456, height: 900 }, reducedMotion: 'reduce' });
     const errors = [], requests = [];
     page.on('pageerror', error => errors.push(error.message)); page.on('request', request => requests.push(request.url()));
+    const expectFocusedRow = (index, selector) => page.waitForFunction(({ index, selector }) => {
+      const control = document.activeElement;
+      if (!control?.matches(selector) || Number(control.closest('[data-virtual-index]')?.dataset.virtualIndex) !== index) return false;
+      const rect = control.getBoundingClientRect();
+      return control.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    }, { index, selector }, { timeout: 3000 });
     await page.goto(origin + pathname);
     await page.locator('tbody tr[data-virtual-index]').first().waitFor();
     await page.waitForTimeout(800);
@@ -80,14 +86,26 @@ try {
     assert.equal(await page.getByRole('checkbox', { name: `Select ${names[4999]}`, exact: true }).isChecked(), true);
     await page.getByRole('checkbox', { name: 'Select all filtered torrents', exact: true }).uncheck();
     await page.locator('.torrent-open').first().focus();
+    const scrollBefore = await page.locator('.table-shell').evaluate(el => el.scrollTop);
+    await page.keyboard.press('ArrowDown');
+    await expectFocusedRow(1, '.torrent-open');
+    assert.equal(await page.locator('.table-shell').evaluate(el => el.scrollTop), scrollBefore, 'Visible rows retain their scroll position');
     await page.keyboard.press('End');
-    await page.waitForFunction(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex === '4999');
+    await expectFocusedRow(4999, '.torrent-open');
     await page.keyboard.press('ArrowUp');
     await page.waitForFunction(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex === '4998');
     await page.keyboard.press('Home');
     await page.waitForFunction(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex === '0');
     await page.keyboard.press('PageDown');
     assert.ok(Number(await page.evaluate(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex)) > 0);
+    await page.keyboard.press('End');
+    await expectFocusedRow(4999, '.torrent-open');
+    await page.locator('.search-wrap input').first().fill('hash-3');
+    await page.waitForFunction(() => {
+      const table = document.querySelector('table.auto-sized-table');
+      return table?.getAttribute('aria-rowcount') === '1112' && table.closest('.table-shell').scrollTop === 0 &&
+        table.querySelector('tbody tr[data-virtual-index="0"] .torrent-open')?.textContent === 'Fixture 03999';
+    });
     await page.locator('.search-wrap input').first().fill('04999');
     await page.waitForFunction(() => document.querySelectorAll('tbody tr[data-virtual-index]').length === 1);
     await page.locator('.search-wrap input').first().fill('');
@@ -101,10 +119,17 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'forest');
     assert.equal(await page.evaluate(() => localStorage.getItem('deck-theme')), 'forest');
     await page.unroute('**/themes/sunset-*.json');
-    delayForest = 400;
+    // Hold the pending Sunset response until Ocean has actually rendered.
+    // Forest is already cached and cannot exercise out-of-order completion.
+    let releaseSunset;
+    const sunsetGate = new Promise(resolve => { releaseSunset = resolve; });
+    await page.route('**/themes/sunset-*.json', async route => { await sunsetGate; await route.continue(); });
     await choose('Sunset'); await choose('Ocean');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'ocean');
-    await page.waitForTimeout(500); delayForest = 0;
+    const sunsetResponse = page.waitForResponse(response => /\/themes\/sunset-/.test(response.url()));
+    releaseSunset();
+    await (await sunsetResponse).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'ocean', 'Late theme replies cannot replace a newer choice');
     const oceanRequests = requests.filter(url => /\/themes\/ocean-/.test(url)).length;
     await choose('Forest'); await page.waitForFunction(() => document.documentElement.dataset.theme === 'forest');
@@ -115,11 +140,28 @@ try {
     await page.locator('.mobile-transfer').first().waitFor();
     assert.ok(await page.locator('.mobile-transfer').count() < 80);
     await page.locator('.mobile-transfer-open').first().focus();
+    await page.keyboard.press('ArrowDown');
+    await expectFocusedRow(1, '.mobile-transfer-open');
+    await page.keyboard.press('PageDown');
     await page.keyboard.press('End');
-    await page.waitForFunction(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex === '4999');
+    await expectFocusedRow(4999, '.mobile-transfer-open');
+    await page.keyboard.press('ArrowUp');
+    await expectFocusedRow(4998, '.mobile-transfer-open');
     await page.keyboard.press('Home');
-    await page.waitForFunction(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex === '0');
-    await page.getByRole('checkbox', { name: 'Select all filtered torrents', exact: true }).check();
+    await expectFocusedRow(0, '.mobile-transfer-open');
+    const firstCheck = page.getByRole('checkbox', { name: `Select ${names[4999]}`, exact: true });
+    await firstCheck.focus();
+    await page.keyboard.press('Shift+End');
+    await expectFocusedRow(4999, 'input[type=checkbox]');
+    assert.match(await page.locator('.bulk-count').textContent(), /5000 selected/);
+    await page.keyboard.press('Shift+ArrowUp');
+    await expectFocusedRow(4998, 'input[type=checkbox]');
+    assert.match(await page.locator('.bulk-count').textContent(), /4999 selected/);
+    await page.keyboard.press('End');
+    await page.keyboard.press('Space');
+    assert.ok(await page.getByRole('checkbox', { name: `Select ${names[0]}`, exact: true }).isChecked());
+    assert.equal(await page.locator('.mobile-transfer').last().getAttribute('aria-posinset'), '5000');
+    assert.equal(await page.locator('.mobile-transfer').last().getAttribute('aria-setsize'), '5000');
     assert.match(await page.locator('.bulk-count').textContent(), /5000 selected/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     assert.deepEqual(errors, []);

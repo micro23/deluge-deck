@@ -25,13 +25,13 @@ for (const file of readdirSync(dataDir)) {
 for (const file of ['deluge-deck.js', 'deluge-deck-style.js', 'deluge-deck.css'])
   rmSync(path.join(dataDir, file), { force: true });
 const builtAssetNames = readdirSync(builtAssets);
-const builtAssetSet = new Set(builtAssetNames);
 const findAsset = (suffix) => {
-  const file = builtAssetNames.find((candidate) => candidate.endsWith(suffix));
+  const file = builtAssetNames.find((candidate) => candidate.startsWith('index-') && candidate.endsWith(suffix));
   if (!file) throw new Error(`Could not find the Vite ${suffix} asset. Run npm run build first.`);
   return path.join(builtAssets, file);
 };
 const cssAsset = findAsset('.css');
+const jsAsset = findAsset('.js');
 // Theme resources are registered as a static directory, not executable startup
 // scripts. Keep artwork and fonts as individual cached files in the egg.
 const resources = path.join(dataDir, 'resources');
@@ -41,11 +41,12 @@ copyFileSync(path.join(root, 'dist', 'deck-themes.json'), path.join(resources, '
 cpSync(path.join(root, 'dist', 'themes'), path.join(resources, 'themes'), { recursive: true });
 mkdirSync(path.join(resources, 'assets'), { recursive: true });
 for (const name of builtAssetNames) {
-  if (!name.endsWith('.js') && !name.endsWith('.css')) copyFileSync(path.join(builtAssets, name), path.join(resources, 'assets', name));
+  const source = path.join(builtAssets, name);
+  if (source !== jsAsset && source !== cssAsset) copyFileSync(source, path.join(resources, 'assets', name));
 }
 // Deluge loads plugin resources as classic scripts. Keep Vite's minified
 // bindings private so they cannot replace names provided by the native WebUI.
-const hostedApp = `(() => {\n${readFileSync(findAsset('.js'), 'utf8')}\n})();\n`;
+const hostedApp = `(() => {\n${readFileSync(jsAsset, 'utf8')}\n})();\n`;
 new Script(hostedApp, { filename: 'Deluge Deck WebUI bundle' });
 writeFileSync(path.join(dataDir, `deluge-deck-${version}.js`), hostedApp);
 // Retain the optional CSS filename for older hosts without duplicating rules.

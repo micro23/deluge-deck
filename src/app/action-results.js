@@ -2,7 +2,7 @@
 // remove_torrents reports per-torrent failures in its result, not RPC errors.
 export function torrentOptionConfig(status) {
   return {
-    auto_managed: Boolean(status.is_auto_managed),
+    auto_managed: status.is_auto_managed !== false,
     sequential_download: Boolean(status.sequential_download),
     prioritize_first_last_pieces: Boolean(status.prioritize_first_last),
   };
@@ -19,9 +19,16 @@ export async function saveDaemonConfig(rpc, changes) {
   return saved;
 }
 
-export function assertRemovalResult(result) {
+export function assertRemovalResult(result, requested = []) {
   if (Array.isArray(result) && result.length) {
-    throw new Error(result.map(item => Array.isArray(item) ? item[1] : String(item)).join('; '));
+    const ids = new Set(requested);
+    const knownFailures = result.every(item => Array.isArray(item) && ids.has(item[0]));
+    const failed = new Set(result.map(item => Array.isArray(item) ? item[0] : null));
+    const remaining = knownFailures ? requested.filter(id => failed.has(id)) : requested;
+    const removed = requested.length - remaining.length;
+    const messages = result.map(item => Array.isArray(item) ? item[1] : String(item));
+    const summary = removed ? `${removed} of ${requested.length} torrents removed. ` : '';
+    throw Object.assign(new Error(summary + messages.join('; ')), { remaining });
   }
   if (result === false) throw new Error('Deluge could not remove the selected torrents.');
 }

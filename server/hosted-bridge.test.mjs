@@ -78,11 +78,10 @@ test('compiled app waits for hosted bootstrap when script completion order is re
     readFile(path.join(root, 'plugin/deluge_deck/data/deluge-deck-plugin.js'), 'utf8'),
   ]);
   assert.match(ui, /const pluginMode = \(\) => Boolean\(window\.__DELUGE_DECK_PLUGIN__\)/);
-  assert.match(ui, /let mounted = false/);
   assert.match(ui, /const resolveMountRoot = \(\) =>/);
   assert.match(ui, /window\.addEventListener\('deluge-deck-bootstrap-ready', mount, \{\s*once: true,?\s*\}\)/);
   assert.match(ui, /if \(!root\) \{[\s\S]*deluge-deck-bootstrap-ready[\s\S]*return;/);
-  assert.match(ui, /if \(mounted\) return;/);
+  assert.match(ui, /if \(root\.dataset\.delugeDeckMounted\) return;\s*root\.dataset\.delugeDeckMounted = 'true';[\s\S]*await prepareTheme\(theme\)/);
   assert.match(bridge, /window\.__DELUGE_DECK_BOOTSTRAP_READY__ = true/);
   assert.match(bridge, /window\.dispatchEvent\(new Event\('deluge-deck-bootstrap-ready'\)\)/);
   assert.match(webui, /resource\(f'deluge-deck-\{__version__\}-style\.js'\),[\s\S]*resource\(f'deluge-deck-\{__version__\}-plugin\.js'\),[\s\S]*resource\(f'deluge-deck-\{__version__\}\.js'\)/);
@@ -127,10 +126,9 @@ test('hosted requests are base-aware and a dashboard drop only opens a review mo
     readFile(path.join(root, 'src/app/api.js'), 'utf8'),
   ]).then(([main, api]) => `${main}\n${api}`);
   assert.match(source, /new URL\(resource, new URL\('\.', document\.baseURI\)\)/);
-  assert.match(source, /setAddFiles\(files\)/);
   const dropStart = source.indexOf('const drop =');
   const dropBlock = source.slice(dropStart, source.indexOf('if (!connected) return', dropStart));
-  assert.notEqual(dropBlock.length, 0);
+  assert.match(dropBlock, /if \(review\.files\.length\) setAddFiles\(review\)/);
   assert.doesNotMatch(dropBlock, /api\.upload|web\.add_torrents|core\.add_torrent/);
   assert.match(source, /onClick=\{submit\} disabled=\{busy \|\| !canSubmit\}/);
   assert.match(source, /preferences\.show\(\)/);

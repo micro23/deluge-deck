@@ -1,9 +1,11 @@
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { serveStatic } from './static.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { connectHostedDaemon, endWebSession, readRpcResponse, UI_KEYS } from './hosted-contracts.mjs';
+import { CookieJar } from 'tough-cookie';
+import { connectDaemonHost, connectHostedDaemon, daemonUnavailable, endWebSession, readRpcResponse, MAX_TORRENT_FILE_BYTES, UI_KEYS } from './hosted-contracts.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKAGE = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
@@ -11,17 +13,19 @@ const VERSION = PACKAGE.version;
 const PORT = Number(process.env.PORT || 8118);
 const HOST = process.env.HOST || '127.0.0.1';
 const DEMO = process.env.DELUGE_DEMO === '1' || process.argv.includes('--demo');
-const MAX_BODY = 64 * 1024 * 1024;
+// The raw 64 MiB allowance is for metainfo. Multipart requests also carry
+// per-file MIME headers, filenames, and boundaries.
+const MAX_UPLOAD_BODY = MAX_TORRENT_FILE_BYTES + 1024 * 1024;
 const ALLOWED_METHODS = new Set([
   'delugedeck.get_speed_history',
   'auth.login', 'auth.check_session', 'auth.delete_session', 'web.connected', 'web.connect', 'web.disconnect',
   'web.update_ui', 'web.get_torrent_status', 'web.get_torrent_files', 'web.get_torrent_info', 'core.get_torrent_status',
-  'web.add_torrents', 'web.download_torrent_from_url', 'core.add_torrent_magnet', 'core.add_torrent_url',
+  'web.add_torrents', 'web.download_torrent_from_url', 'core.add_torrent_magnet', 'core.add_torrent_url', 'core.get_magnet_uri',
   'core.pause_torrents', 'core.resume_torrents', 'core.remove_torrents', 'core.force_recheck',
   'core.force_reannounce', 'core.queue_top', 'core.queue_up', 'core.queue_down', 'core.queue_bottom',
   'core.set_torrent_options', 'core.move_storage', 'core.set_torrent_file_priorities', 'core.rename_files', 'core.rename_folder',
   'core.pause_session', 'core.resume_session', 'core.get_session_status', 'core.get_config',
-  'core.set_config', 'core.get_free_space', 'system.listMethods', 'web.get_hosts', 'web.get_host_status', 'web.add_host', 'web.remove_host', 'web.get_plugins',
+  'core.set_config', 'core.get_config_values', 'core.get_free_space', 'core.get_libtorrent_version', 'system.listMethods', 'web.get_hosts', 'web.get_host_status', 'web.add_host', 'web.remove_host', 'web.get_plugins',
 ]);
 
 const json = (value) => JSON.stringify(value);
@@ -31,7 +35,7 @@ function send(res, status, body, headers = {}) {
   res.end(payload);
 }
 function error(res, status, message, detail) { send(res, status, { error: message, ...(detail ? { detail } : {}) }); }
-async function bodyBuffer(req, limit = MAX_BODY) {
+async function bodyBuffer(req, limit = MAX_UPLOAD_BODY) {
   const chunks = []; let size = 0;
   for await (const chunk of req) { size += chunk.length; if (size > limit) throw new Error('Request is too large.'); chunks.push(chunk); }
   return Buffer.concat(chunks);
@@ -71,13 +75,40 @@ function safeOrigin(req) {
 }
 
 class DelugeClient {
-  constructor() { this.baseUrl = normalizeUrl(process.env.DELUGE_URL || 'http://127.0.0.1:8112'); this.cookie = ''; this.connected = false; this.host = null; this.methods = []; this.requestId = 1; }
+  baseUrl = normalizeUrl(process.env.DELUGE_URL || 'http://127.0.0.1:8112');
+  cookies = new CookieJar();
+  connected = false;
+  host = null;
+  methods = [];
+  requestId = 1;
+  knownHosts = [];
+  restoring = null;
+  get cookie() {
+    return this.cookies.getCookieStringSync(delugeEndpoint(this.baseUrl, 'json'));
+  }
+  async post(resource, contentType, body) {
+    const url = delugeEndpoint(this.baseUrl, resource);
+    const cookie = this.cookies.getCookieStringSync(url);
+    const response = await fetch(url, {
+      method: 'POST', headers: { 'content-type': contentType, ...(cookie && { cookie }) },
+      body, signal: AbortSignal.timeout(30000), redirect: 'error',
+    });
+    for (const value of response.headers.getSetCookie()) {
+      this.cookies.setCookieSync(value, url, { ignoreError: true });
+    }
+    return response;
+  }
   async rpc(method, params = []) {
     if (!ALLOWED_METHODS.has(method) && !method.startsWith('label.')) throw new Error(`RPC method is not enabled: ${method}`);
-    const response = await fetch(delugeEndpoint(this.baseUrl, 'json'), { method: 'POST', headers: { 'content-type': 'application/json', ...(this.cookie ? { cookie: this.cookie } : {}) }, body: json({ method, params, id: this.requestId++ }), signal: AbortSignal.timeout(30000), redirect: 'error' });
-    const setCookie = response.headers.getSetCookie?.() || [];
-    if (setCookie.length) this.cookie = setCookie.map((item) => item.split(';')[0]).join('; ');
-    return readRpcResponse(response);
+    const response = await this.post('json', 'application/json', json({ method, params, id: this.requestId++ }));
+    const result = await readRpcResponse(response);
+    if (method === 'web.get_hosts' && Array.isArray(result)) {
+      this.knownHosts = result;
+    } else if (method === 'web.connect' && (Array.isArray(result) || result === true)) {
+      const [id, host, port] = this.knownHosts.find(entry => entry?.[0] === params[0]) || params;
+      this.host = { id, host, port, status: 'Connected' };
+    }
+    return result;
   }
   async login(password, hostId) {
     if (!password || typeof password !== 'string') throw Object.assign(new Error('Enter your Deluge Web password.'), { status: 400 });
@@ -89,28 +120,45 @@ class DelugeClient {
       const host = hosts?.find((item) => item[0] === hostId);
       if (!host) throw Object.assign(new Error('The selected Deluge daemon host is not configured.'), { status: 400 });
       if (await this.rpc('web.connected')) await this.rpc('web.disconnect');
-      await this.rpc('web.connect', [hostId]);
-      if (!await this.rpc('web.connected')) throw new Error('Deluge Web could not connect to the selected daemon host.');
+      if (!await connectDaemonHost((method, params) => this.rpc(method, params), hostId))
+        throw new Error('Deluge Web could not connect to the selected daemon host.');
       this.host = { id: host[0], host: host[1], port: host[2], status: 'Connected' };
       this.connected = true;
     } else {
-      this.connected = await connectHostedDaemon((method, params) => this.rpc(method, params)).catch(() => false);
+      this.connected = await connectHostedDaemon((method, params) => this.rpc(method, params)).catch(daemonUnavailable);
     }
     if (this.connected) this.methods = await this.rpc('system.listMethods', []).catch(() => []);
     return { mode: 'live', authenticated: true, connected: this.connected, delugeUrl: this.baseUrl, host: this.host, methods: this.methods };
   }
-  async session() {
-    if (!this.cookie) return { mode: 'live', authenticated: false, connected: false, delugeUrl: this.baseUrl };
-    const authenticated = await this.rpc('auth.check_session', []).catch((error) => {
+  async authenticated() {
+    if (!this.cookie) return false;
+    return this.rpc('auth.check_session', []).catch((error) => {
       if (error.sessionExpired) return false;
       throw error;
     });
-    const connected = authenticated ? await this.rpc('web.connected', []).catch(() => false) : false;
-    this.connected = connected; return { mode: 'live', authenticated, connected, delugeUrl: this.baseUrl, host: this.host, methods: this.methods };
+  }
+  session() {
+    // Multiple tabs can restore the same browser session at once. Share the
+    // handshake so they cannot issue competing web.connect calls.
+    this.restoring ??= this.restoreSession().finally(() => { this.restoring = null; });
+    return this.restoring;
+  }
+  async restoreSession() {
+    const signedOut = { mode: 'live', authenticated: false, connected: false, delugeUrl: this.baseUrl };
+    if (!await this.authenticated()) return signedOut;
+    try {
+      const connected = await connectHostedDaemon((method, params) => this.rpc(method, params), this.host?.id).catch(daemonUnavailable);
+      if (connected && !this.connected) this.methods = await this.rpc('system.listMethods').catch(() => []);
+      this.connected = connected;
+      return { mode: 'live', authenticated: true, connected, delugeUrl: this.baseUrl, host: connected ? this.host : null, methods: connected ? this.methods : [] };
+    } catch (error) {
+      if (error.sessionExpired) return signedOut;
+      throw error;
+    }
   }
   async upload(req) {
     const raw = await bodyBuffer(req);
-    const response = await fetch(delugeEndpoint(this.baseUrl, 'upload'), { method: 'POST', headers: { 'content-type': req.headers['content-type'] || 'multipart/form-data', ...(this.cookie ? { cookie: this.cookie } : {}) }, body: raw, signal: AbortSignal.timeout(30000), redirect: 'error' });
+    const response = await this.post('upload', req.headers['content-type'] || 'multipart/form-data', raw);
     const text = await response.text();
     if (!response.ok) throw new Error(`Deluge upload failed with HTTP ${response.status}.`);
     try { return JSON.parse(text); } catch { throw new Error('Deluge upload returned an invalid response.'); }
@@ -123,7 +171,7 @@ const demoTorrents = new Map([
   ['d1c4a2f7e8894b70a6f4a8e2cf1200aa99887766', { name: 'Open Source Design Systems 2025', state: 'Paused', progress: 24.1, total_size: 952000000, total_done: 229000000, total_uploaded: 0, download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0, num_seeds: 15, total_seeds: 31, num_peers: 0, total_peers: 14, num_pieces: 908, piece_length: 1048576, active_time: 2380, seeding_time: 0, queue: 3, tracker_host: 'academictorrents.com', tracker_status: 'Error', save_path: 'D:\\Media\\Reference', time_added: 1717700400, label: 'Learning', message: '' }],
   ['e8c2a33d91b84714ac2a99e7f5b05c0a11aa8822', { name: 'Sundown Circuit — Live at Primavera', state: 'Queued', progress: 0, total_size: 7360000000, total_done: 0, total_uploaded: 0, download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0, num_seeds: 4, total_seeds: 12, num_peers: 0, total_peers: 8, num_pieces: 1755, piece_length: 4194304, active_time: 0, seeding_time: 0, queue: 4, tracker_host: 'tracker.example.net', tracker_status: 'Queued', save_path: 'D:\\Media\\Music', time_added: 1718129000, label: 'Music', message: '' }],
 ]);
-const demoConfig = { max_download_speed: 25000, max_upload_speed: 5000, max_connections_global: 200, download_location: 'D:\\Torrents', move_completed: false, move_completed_path: 'D:\\Completed', listen_ports: [6881, 6881], random_port: false, proxy: { hostname: '', port: 8080, type: 0, username: '', password: '', proxy_hostnames: true, proxy_peer_connections: true, proxy_tracker_connections: true, force_proxy: false, anonymous_mode: false }, cache_size: 512, cache_expiry: 60 };
+const demoConfig = { add_paused: false, sequential_download: false, pre_allocate_storage: false, max_download_speed: 25000, max_upload_speed: 5000, max_connections_global: 200, download_location: 'D:\\Torrents', move_completed: false, move_completed_path: 'D:\\Completed', listen_ports: [6881, 6881], random_port: false, proxy: { hostname: '', port: 8080, type: 0, username: '', password: '', proxy_hostnames: true, proxy_peer_connections: true, proxy_tracker_connections: true, force_proxy: false, anonymous_mode: false }, cache_size: 512, cache_expiry: 60 };
 const demoHosts = new Map([
   ['demo-local', ['demo-local', '127.0.0.1', 58846, 'demo']],
   ['demo-archive', ['demo-archive', '192.168.1.24', 58846, 'demo']],
@@ -206,13 +254,14 @@ function addDemoTorrent(source, options = {}) {
   try { name = decodeURIComponent(name); } catch { /* Keep literal percent signs in names. */ }
   name = (magnet ? url.searchParams.get('dn') || id : name.replace(/\.torrent$/i, '')) || id;
   demoTorrents.set(id, {
-    name, state: options.add_paused ? 'Paused' : 'Downloading',
+    ...(magnet ? { magnet_uri: source } : {}),
+    name, state: (options.add_paused ?? demoConfig.add_paused) ? 'Paused' : 'Downloading',
     progress: 0, total_size: 0, total_done: 0, total_uploaded: 0,
     download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0,
     num_seeds: 0, total_seeds: 0, num_peers: 0, total_peers: 0,
     queue: Math.max(-1, ...Array.from(demoTorrents.values(), torrent => torrent.queue)) + 1,
     tracker_host: '', save_path: options.download_location || demoConfig.download_location,
-    sequential_download: Boolean(options.sequential_download),
+    sequential_download: options.sequential_download ?? demoConfig.sequential_download,
     is_auto_managed: options.auto_managed !== false, prioritize_first_last: Boolean(options.prioritize_first_last_pieces),
     time_added: Math.floor(Date.now() / 1000), label: '', message: '',
   });
@@ -242,7 +291,10 @@ function demoRpc(method, params) {
   if (method === 'web.get_host_status') return [params[0], params[0] === demoHostId ? 'Connected' : demoHosts.has(params[0]) ? 'Online' : 'Offline', '2.1.1'];
   if (method === 'web.get_plugins') return { enabled_plugins: ['Label', 'Scheduler', 'WebUi'], available_plugins: ['AutoAdd', 'Blocklist', 'Extractor', 'Label', 'Notifications', 'Scheduler', 'WebUi'] };
   if (method === 'core.get_config') return { ...demoConfig };
+  if (method === 'core.get_config_values') return Object.fromEntries(
+    (params[0] || []).map(key => [key, Object.hasOwn(demoConfig, key) ? demoConfig[key] : null]));
   if (method === 'core.set_config') { Object.assign(demoConfig, params[0] || {}); return true; }
+  if (method === 'core.get_libtorrent_version') return '2.0.13.0';
   if (method === 'core.get_free_space') return 428_600_000_000;
   if (method === 'core.pause_session') { demoSessionPaused = true; return true; }
   if (method === 'core.resume_session') { demoSessionPaused = false; return true; }
@@ -253,12 +305,14 @@ function demoRpc(method, params) {
   if (method === 'core.force_reannounce') { ids.forEach((id) => { if (demoTorrents.has(id)) demoTorrents.get(id).tracker_status = 'Announcing'; }); return true; }
   if (method === 'core.get_torrent_status') {
     const files = demoFiles(params[0]);
-    return { files, file_priorities: files.map(file => file.priority) };
+    return { files, file_priorities: files.map(file => file.priority), file_progress: files.map(file => file.progress) };
   }
-  if (method === 'web.get_torrent_status') {
+  if (method === 'web.get_torrent_status' || method === 'core.get_magnet_uri') {
     const torrent = demoTorrents.get(params[0]);
-    if (!torrent) return {};
-    const status = { ...torrent, magnet_uri: `magnet:?xt=urn:btih:${params[0]}&dn=${encodeURIComponent(torrent.name)}` };
+    if (!torrent) return method === 'core.get_magnet_uri' ? null : {};
+    const magnet = torrent.magnet_uri || `magnet:?xt=urn:btih:${params[0]}&dn=${encodeURIComponent(torrent.name)}`;
+    if (method === 'core.get_magnet_uri') return magnet;
+    const status = { ...torrent, magnet_uri: magnet };
     if (params[1]?.includes('trackers')) status.trackers = torrent.tracker_host ? [{ url: `https://${torrent.tracker_host}/announce`, tier: 0 }] : [];
     if (params[1]?.includes('peers')) {
       const count = demoSessionPaused || !['Downloading', 'Seeding'].includes(torrent.state) ? 0 : torrent.num_peers;
@@ -418,28 +472,15 @@ async function route(req, res) {
         const files = form.getAll('file').filter(file => typeof file.name === 'string');
         return send(res, 200, { success: files.length > 0, files: files.map((file, index) => `/demo/${index}-${file.name}`) });
       }
-      if (!client?.cookie || !(await client.session()).authenticated) return error(res, 401, 'Your Deluge session expired. Sign in again.');
+      if (!client || !await client.authenticated()) return error(res, 401, 'Your Deluge session expired. Sign in again.');
       return send(res, 200, await client.upload(req));
     }
     if (pathname.startsWith('/api/')) return error(res, 404, 'API route not found.');
-    if (req.method !== 'GET') return error(res, 405, 'Method not allowed.');
-    return serveStatic(pathname, res);
-  } catch (e) { return error(res, e.status || (e.message?.includes('too large') ? 413 : 500), e.message || 'Unexpected server error.'); }
-}
-async function serveStatic(pathname, res) {
-  const candidate = path.resolve(ROOT, 'dist', pathname === '/' ? 'index.html' : pathname.slice(1));
-  if (!candidate.startsWith(path.resolve(ROOT, 'dist') + path.sep)) return error(res, 403, 'Invalid path.');
-  try {
-    const info = await stat(candidate);
-    if (!info.isFile()) throw new Error('not file');
-    const content = await readFile(candidate);
-    const ext = path.extname(candidate);
-    const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8' };
-    res.writeHead(200, { 'content-type': types[ext] || 'application/octet-stream', 'cache-control': ext === '.html' || pathname === '/deck-themes.json' ? 'no-cache' : 'public, max-age=31536000, immutable' });
-    res.end(content);
-  } catch {
-    if (pathname !== '/' && !path.extname(pathname) && !pathname.startsWith('/assets/')) return serveStatic('/', res);
-    error(res, 404, pathname === '/' ? 'Build the frontend first with npm run build.' : 'File not found.');
+    if (req.method !== 'GET' && req.method !== 'HEAD') return error(res, 405, 'Method not allowed.');
+    return await serveStatic(path.join(ROOT, 'dist'), pathname, req, res, error);
+  } catch (e) {
+    if (res.headersSent || res.destroyed) return;
+    return error(res, e.status || (e.message?.includes('too large') ? 413 : 500), e.message || 'Unexpected server error.');
   }
 }
 

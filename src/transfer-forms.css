@@ -157,6 +157,8 @@
   clip-path: inset(50%);
   overflow: hidden;
 }
+.transfer-review .toggle-row input:indeterminate + .toggle::after { left: 8px; }
+.transfer-review .add-defaults-notice { grid-column: 1 / -1; color: var(--muted); }
 .transfer-review .toggle-row input:focus-visible + .toggle,
 .transfer-review :is(input, textarea, select, button):focus-visible,
 .login-form :is(button, input):focus-visible {
@@ -224,6 +226,7 @@
   .transfer-review .review-pane-heading > div:first-child > span { display: none; }
   .transfer-review .review-pane-heading > div:first-child > strong { font-size: 12px; }
   .transfer-review .review-pane-heading > div:first-child > small { font-size: 11px; }
+  .transfer-review .torrent-review-queue .review-pane-heading strong { white-space: normal; overflow: visible; }
   .transfer-review .payload-review-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
   .transfer-review .payload-review-heading > div:first-child { display: contents; }
   .transfer-review .payload-review-heading strong { grid-column: 1 / -1; }
@@ -231,9 +234,12 @@
   .transfer-review .review-bulk-actions button { min-height: 36px; padding-inline: 6px; font-size: 11px; }
   .transfer-review .torrent-review-card { grid-template-columns: 18px minmax(0,1fr) auto 42px; gap: 6px; }
   .transfer-review .torrent-review-name { min-height: 44px; }
-  .transfer-review .torrent-review-name strong { font-size: 12px; }
+  .transfer-review .torrent-review-name strong {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    white-space: normal; overflow-wrap: anywhere; font-size: 12px;
+  }
   .transfer-review .torrent-review-name small { font-size: 10px; }
-  .transfer-review .torrent-review-card .add-file-priority { grid-column: 3; min-height: 42px; width: 70px; font-size: 12px; }
+  .transfer-review .torrent-review-card .add-file-priority { grid-column: 3; min-height: 42px; width: 82px; font-size: 12px; }
   .transfer-review .torrent-review-card .remove-review-torrent { grid-column: 4; width: 42px; min-height: 42px; }
   .transfer-review .payload-file-list :is(.payload-file-row, .payload-folder-row) {
     min-height: 44px;
@@ -282,3 +288,5 @@
   .transfer-review .payload-page > span { white-space: nowrap; }
   .transfer-review .modal-foot { padding-block: 5px; }
 }
+.remove-body > div { min-width: 0; }
+.remove-targets { margin: .6em 0 0; padding-inline-start: 1.3em; color: var(--text); overflow-wrap: anywhere; }

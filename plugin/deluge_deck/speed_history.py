@@ -26,11 +26,40 @@ class SpeedHistory:
         self.rows = [deque(maxlen=keep // step + 2) for step, keep in TIERS]
         self.pending = [None, None]
 
+    def _raw_bucket(self, key, step):
+        """Recover an unfinished aggregate from the newest retained raw samples."""
+        rows = self.rows[0]
+        if not rows or rows[-1][0] // step != key:
+            return None
+        down_total = up_total = count = 0
+        for timestamp, down, up in reversed(rows):
+            if timestamp // step != key:
+                break
+            down_total += down
+            up_total += up
+            count += 1
+        return [key, down_total, up_total, count, rows[-1][0]]
+
     def add(self, timestamp, down, up):
-        t = number(timestamp, 0, 2**53 - 1)
-        down, up = number(down, 0, 2**53 - 1), number(up, 0, 2**53 - 1)
-        if self.rows[0] and t <= self.rows[0][-1][0]:
+        t = number(timestamp, -1, 2**53 - 1)
+        if t < 0:
             return
+        down, up = number(down, 0, 2**53 - 1), number(up, 0, 2**53 - 1)
+        if self.rows[0]:
+            latest = self.rows[0][-1][0]
+            if t == latest:
+                return
+            if t < latest:
+                # These timestamps come from the daemon wall clock. Once it
+                # moves back, resume sampling on the corrected timeline.
+                while self.rows[0] and self.rows[0][-1][0] >= t:
+                    self.rows[0].pop()
+                for i, (step, _) in enumerate(TIERS[1:]):
+                    key = t // step
+                    rows = self.rows[i + 1]
+                    while rows and rows[-1][0] // step >= key:
+                        rows.pop()
+                    self.pending[i] = self._raw_bucket(key, step)
         self.rows[0].append([t, down, up])
         for i, (step, _) in enumerate(TIERS[1:]):
             key = t // step
@@ -109,6 +138,15 @@ class SpeedHistory:
                         0 < bucket[3] <= step and bucket[0] == bucket[4] // step and
                         rows and rows[-1] == bucket_sample(bucket)):
                     # Restore the accumulator and remove its compatibility snapshot.
+                    rows.pop()
+                    self.pending[i] = bucket
+        else:
+            # Version-1 files from before accumulator persistence contain a
+            # snapshot of the last unfinished bucket in each aggregate tier.
+            for i, (step, _) in enumerate(TIERS[1:]):
+                rows = self.rows[i + 1]
+                bucket = self._raw_bucket(now // step, step)
+                if rows and bucket and rows[-1] == bucket_sample(bucket):
                     rows.pop()
                     self.pending[i] = bucket
 

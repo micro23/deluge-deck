@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFileTree, browseFiles, changeFilePriorities, displayFilePriority, folderRenamePaths, isEntryName, planFileRename, reconcileFilePriorities } from '../src/app/file-tree.js';
+import { buildFileTree, browseFiles, changeFilePriorities, displayFilePriority, folderRenamePaths, isEntryName, planFileRename, reconcileFilePriorities, filesFromSnapshot, topLevelRenameTarget } from '../src/app/file-tree.js';
 
 const files = [
   { path: 'Files/Season 1/Clip 01.mkv', index: 2, priority: 4 },
@@ -26,10 +26,16 @@ test('search can find a collapsed descendant and ignores unrelated branches', ()
     ['Files', 0], ['Season 1', 1], ['Clip 01.mkv', 2],
   ]);
   assert.equal(view.rows[0].collapsed, false);
+  assert.deepEqual(view.rows[0].indexes, [0]);
+  assert.equal(view.rows[0].wantedCount, 1);
   assert.deepEqual(browseFiles(buildFileTree(files), 'missing', new Set()).rows, []);
   const skipped = browseFiles(buildFileTree(files), 'readme', new Set(['Files']), 'skipped');
   assert.deepEqual(skipped.indexes, [2]);
   assert.deepEqual(skipped.rows.map(row => row.name), ['Files', 'readme.txt']);
+  assert.deepEqual(skipped.rows[0].indexes, [2]);
+  assert.equal(skipped.rows[0].wantedCount, 0);
+  assert.deepEqual(planFileRename(skipped.rows[0], 'New', files).expectedPaths,
+    new Map([[2, 'New/Season 1/Clip 01.mkv'], [1, 'New/readme.txt']]));
   assert.deepEqual(browseFiles(buildFileTree(files), '', new Set(), 'wanted').indexes, [0, 1, 3]);
 });
 
@@ -73,4 +79,21 @@ test('renaming checks the existing namespace and still allows a case-only change
     args: ['Files/', 'files/'],
     expectedPaths: new Map([[2, 'files/Season 1/Clip 01.mkv'], [1, 'files/readme.txt']]),
   });
+});
+
+test('repeated native padding slots survive priority edits and a real .pad payload stays visible', () => {
+  const paths = ['release/.pad/data', 'release/.pad/16383', 'release/b', 'release/.pad/16383'];
+  const snapshot = { files: paths.map((path, index) => ({ path, index })), file_priorities: [4, 0, 0, 0],
+    file_progress: [1, 0, 0.5, 0], deck_padding_indices: [1, 3] };
+  const files = filesFromSnapshot(snapshot);
+  assert.equal(files[2].progress, 0.5);
+  const visible = browseFiles(buildFileTree(files), '', new Set()).indexes;
+  assert.deepEqual(visible, [0, 2]);
+  assert.deepEqual(changeFilePriorities(files, new Set([2]), 7).priorities, [4, 0, 7, 0]);
+  assert.deepEqual(topLevelRenameTarget(files), { kind: 'folder', path: 'release' });
+  assert.deepEqual(topLevelRenameTarget([files[2]]), { kind: 'folder', path: 'release' });
+  assert.deepEqual(topLevelRenameTarget([{ path: 'video', index: 0 }, { path: 'video/.pad/16383', index: 1, padding: true }]),
+    { kind: 'file', path: 'video', index: 0 });
+  delete snapshot.deck_padding_indices;
+  assert.equal(buildFileTree(filesFromSnapshot(snapshot)).fileCount, 4, 'Companion-only daemons keep every native slot');
 });

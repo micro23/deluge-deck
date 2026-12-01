@@ -27,10 +27,13 @@ class WebUI(WebPluginBase):
     # Keep the legacy optional stylesheet registration as a harmless stub.
     stylesheets = [resource(f'deluge-deck-{__version__}.css')]
     debug_stylesheets = stylesheets
+    # Resolving a directory in a zipped egg verifies every file in it. Use
+    # the same extracted assets when Deluge Web reconnects to the daemon.
+    _resources_path = resource('resources')
 
     def enable(self):
         self._resource_parent = component.get('DelugeWeb').top_level
-        self._theme_resources = File(resource('resources'))
+        self._theme_resources = File(self._resources_path)
         self._resource_parent.putChild(b'deluge-deck-resources', self._theme_resources)
 
     def disable(self):

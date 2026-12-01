@@ -77,6 +77,18 @@ def main():
             def get_session_status(self, keys):
                 return {'payload_download_rate': 12345, 'payload_upload_rate': 6789}
 
+        class StatusFields(component.Component):
+            def __init__(self):
+                super().__init__('CorePluginManager')
+                self.fields = {}
+
+            def register_status_field(self, name, callback):
+                self.fields[name] = callback
+
+            def deregister_status_field(self, name):
+                del self.fields[name]
+
+        status_fields = StatusFields()
         session_source = SessionSource()
         # Isolated registrars and telemetry source avoid a real daemon.
         rpc = Registrar('RPCServer')
@@ -92,6 +104,7 @@ def main():
             assert instance.plugin.__class__.__module__.startswith('deluge_deck.')
             instance.enable()
             if group == 'core':
+                assert 'deck_padding_indices' in status_fields.fields
                 instance.plugin._sample()
                 history = instance.plugin.get_speed_history(300000, 600)
                 assert history['samples'][-1][1:] == [12345, 6789]
@@ -108,12 +121,24 @@ def main():
                     assert Path(resource).is_file() and Path(resource).stat().st_size > 0
                     assert f'deluge-deck-{version}' in Path(resource).name
             instance.disable()
-            rpc.deregister_object(instance.plugin)
+            if group == 'core':
+                assert not status_fields.fields
+                assert 'delugedeck' not in rpc.objects
+                assert not instance.plugin.sampler.running and not instance.plugin.saver.running
+                component.deregister(instance.plugin)
+                # Deluge creates a fresh wrapper when a plugin is re-enabled.
+                instance = wrapper('DelugeDeck')
+                instance.enable()
+                restored = rpc.objects['delugedeck'].get_speed_history()
+                assert restored['samples'][-1][1:] == [12345, 6789]
+                instance.disable()
+                assert 'delugedeck' not in rpc.objects
             json_rpc.deregister_object(instance.plugin)
             component.deregister(instance.plugin)
             del instance
             gc.collect()
         # Keep registrars alive until all plugin destructors have run.
+        component.deregister(status_fields)
         component.deregister(session_source)
         component.deregister(rpc)
         component.deregister(json_rpc)

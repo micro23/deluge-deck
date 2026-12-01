@@ -83,8 +83,8 @@ test('remove choices are in-app and pass Deluge the selected remove_data boolean
   assert.match(ui, /Remove torrent and data/);
   assert.match(ui, /remove\(false\)/);
   assert.match(ui, /remove\(true\)/);
-  assert.match(ui, /core\.remove_torrents', \[initialFiles\.targets, removeData\]/);
-  assert.match(ui, /setAddFiles\(\{ kind: 'remove', targets: target \}\)/);
+  assert.match(ui, /core\.remove_torrents', \[targets, removeData\]/);
+  assert.match(ui, /setAddFiles\(\{ kind: 'remove', targets: target, names \}\)/);
   assert.match(ui, /setError\(reason\.message \|\| 'Deluge could not remove/);
   assert.doesNotMatch(ui, /window\.(alert|confirm)\s*\(/);
 });
@@ -159,7 +159,7 @@ test('preferences expose modern network listen controls', async () => {
   const [ui, css, server] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8'), readFile(path.join(root, 'server/index.mjs'), 'utf8')]);
   assert.match(ui, /networkPort/);
   assert.match(ui, /randomPort/);
-  assert.match(ui, /listen_ports/);
+  assert.match(ui, /Set one incoming port or a range/);
   assert.match(ui, /Save network/);
   assert.match(css, /\.network-preference/);
   assert.match(server, /listen_ports/);
@@ -329,7 +329,7 @@ test('remove dialog traps focus and restores it after dismissal', async () => {
 
 test('successful removal restores focus to a remaining torrent or the Add action', async () => {
   const ui = await source();
-  assert.match(ui, /assertRemovalResult\(result\);\s+await onAdded\(\);\s+onClose\(\);\s+onRemoved\(\);/);
+  assert.match(ui, /await onAdded\(\);\s+assertRemovalResult\(result, targets\);\s+onClose\(\);\s+onRemoved\(\);/);
   assert.match(ui, /document\.querySelector\('\.torrent-open, \.mobile-transfer-open, \.empty-table button, \.mobile-list-empty button'\)\?\.focus\(\)/);
 });
 
@@ -370,8 +370,8 @@ test('connection manager provides an in-app add host form', async () => {
 test('connection manager provides confirmed host removal', async () => {
   const [ui, css, server] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8'), readFile(path.join(root, 'server/index.mjs'), 'utf8')]);
   assert.match(ui, /web\.remove_host/);
-  assert.match(ui, /Remove this host\?/);
-  assert.match(ui, /Remove host \$\{host\.host\}/);
+  assert.match(ui, /Remove \{hostAddress\(host\)\}\?/);
+  assert.match(ui, /Remove host \$\{hostAddress\(host\)\}/);
   assert.match(ui, /className="host-remove-confirm"/);
   assert.match(css, /\.host-remove-confirm/);
   assert.match(server, /'web\.remove_host'/);
@@ -528,7 +528,7 @@ test('top bar exposes complete global daemon operations and account controls', a
   assert.match(ui, /web\.get_hosts/);
   assert.match(ui, /web\.get_host_status/);
   assert.match(ui, /web\.disconnect/);
-  assert.match(ui, /web\.connect/);
+  assert.match(ui, /connectDaemonHost\(rpc, target\.id\)/);
   assert.doesNotMatch(ui, /function PluginStatusModal/);
   assert.doesNotMatch(ui, /Plugin status/);
   assert.match(ui, /function AccountMenu/);
@@ -635,8 +635,10 @@ test('torrent row menu renames native top-level files or folders', async () => {
   assert.match(ui, /function RenameTorrentModal/);
   assert.match(ui, /setAddFiles\(\{ kind: 'rename', torrent: menuTorrent \}\)/);
   assert.match(ui, /initialFiles\?\.kind === 'rename'/);
-  assert.match(ui, /rpc\('core\.rename_folder', \[torrent\.hash, \.\.\.folderRenamePaths\(target\.path, nextName\)\]\)/);
-  assert.match(ui, /rpc\('core\.rename_files', \[\s*torrent\.hash,\s*\[\[target\.index,/);
+  const modal = ui.slice(ui.indexOf('function RenameTorrentModal'), ui.indexOf('function focusModal'));
+  assert.match(modal, /const current = topLevelRenameTarget\(files\)/);
+  assert.match(modal, /const \{ method, args, expectedPaths \} = planFileRename/);
+  assert.match(modal, /expectedPaths\.get\(file\.index\) === file\.path/);
   assert.match(ui, /Use a name without folder separators or control characters/);
   assert.match(ui, /aria-label="Close rename torrent"/);
   assert.match(server, /'core\.rename_files', 'core\.rename_folder'/);
@@ -645,8 +647,7 @@ test('torrent row menu renames native top-level files or folders', async () => {
 test('torrent row menu copies a magnet link with insecure-http fallback', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
   assert.match(ui, /Copy magnet link/);
-  assert.match(ui, /rpc\('web\.get_torrent_status', \[\s*torrent\.hash,\s*\['magnet_uri'\],?\s*\]\)/);
-  assert.match(ui, /status\?\.magnet_uri \|\| fallbackMagnet\(torrent\)/);
+  assert.match(ui, /rpc\('core\.get_magnet_uri', \[torrent\.hash\]\)/);
   assert.match(ui, /navigator\.clipboard\?\.writeText/);
   assert.match(ui, /document\.execCommand\?\.\('copy'\)/);
   assert.match(ui, /className="action-toast"\s+role="status"\s+aria-live="polite"/);
@@ -761,12 +762,11 @@ test('add torrent review splits wide panes and uses one scroll surface in compac
   assert.match(transferCss, /\.transfer-review \.add-form-body \{ display: block; overflow: auto/);
 });
 
-test('add torrent review supports full and compact storage allocation', async () => {
+test('add torrent review allows native, full and sparse storage allocation', async () => {
   const [ui, css] = await Promise.all([source(), readFile(path.join(root, 'src/styles.css'), 'utf8')]);
-  assert.match(ui, /const \[allocation, setAllocation\] = useState\('full'\)/);
-  assert.match(ui, /pre_allocate_storage: allocation === 'full'/);
+  assert.match(ui, /<option value="default">Deluge default/);
   assert.match(ui, /Full allocation/);
-  assert.match(ui, /Compact allocation/);
+  assert.match(ui, /Sparse allocation/);
   assert.match(css, /\.allocation-label/);
 });
 
@@ -1016,11 +1016,12 @@ test('top bar overlays stay dismissible and inside the viewport', async () => {
 test('every Deck overlay supports Escape and outside-pointer dismissal', async () => {
   const [ui, bridge] = await Promise.all([source(), readFile(path.join(root, 'plugin/deluge_deck/data/deluge-deck-plugin.js'), 'utf8')]);
   assert.match(ui, /function useDialogDismiss[\s\S]*event\.type === 'pointerdown'[\s\S]*event\.key === 'Escape'/);
-  for (const name of ['ConnectionManagerModal', 'DetailDrawer', 'RemoveModal', 'MoveStorageModal', 'RenameTorrentModal', 'PreferencesModal', 'AddTorrentModal']) {
+  for (const name of ['ConnectionManagerModal', 'DetailDrawer', 'RemoveModal', 'MoveStorageModal', 'RenameTorrentModal', 'PreferencesModal']) {
     const start = ui.indexOf(`function ${name}`);
     const end = ui.indexOf('\nfunction ', start + 1);
-    assert.match(ui.slice(start, end < 0 ? undefined : end), /useDialogDismiss\(onClose, (modalRef|drawerRef|dialogRef)(?:, Boolean\(busy\)|, false, !inline)?\)/, `${name} should use shared dismissal`);
+    assert.match(ui.slice(start, end < 0 ? undefined : end), /useDialogDismiss\(onClose, (modalRef|drawerRef|dialogRef)(?:, Boolean\(busy\)|, saving|, false, !inline)?\)/, `${name} should use shared dismissal`);
   }
+  assert.match(ui, /function AddTorrentModal[\s\S]*useDialogDismiss\(error \? \(\) => setError\(''\) : onClose, modalRef, busy\)/);
   assert.match(ui, /function ThemeGallery[\s\S]*useDialogDismiss\(onClose, dialogRef\)/);
   assert.match(ui, /function ColumnChooser[\s\S]*useDialogDismiss\(onClose, dialogRef\)/);
   assert.match(ui, /closest\('\.context-menu, \.row-menu'\)/);

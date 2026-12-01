@@ -1,3 +1,5 @@
+export const MAX_TORRENT_FILE_BYTES = 64 * 1024 * 1024;
+
 export const UI_KEYS = [
   'queue', 'name', 'state', 'progress', 'total_size', 'total_done',
   'total_uploaded', 'download_payload_rate', 'upload_payload_rate', 'eta',
@@ -86,12 +88,45 @@ export async function readRpcResponse(response) {
   return payload.result;
 }
 
-export async function connectHostedDaemon(call) {
-  if (await call('web.connected')) return true;
+// A Web login can remain valid with every daemon offline. Preserve a Web
+// authentication failure so callers can take the user back to sign-in.
+export function daemonUnavailable(error) {
+  if (error.status === 401) throw error;
+  return false;
+}
+
+// Deluge can retain a TCP transport after daemon authentication has failed.
+// Only detach on its known unauthenticated responses. A transient failure or
+// an expired Web cookie does not establish that the daemon should disconnect.
+async function verifyDaemonAccess(call) {
+  try {
+    await call('core.get_libtorrent_version');
+    return true;
+  } catch (error) {
+    if (error.status === 401 || !(error.message === 'Unknown method' || /Auth level too low: 0 </.test(error.message)))
+      throw error;
+    await call('web.disconnect');
+    return false;
+  }
+}
+
+export async function connectDaemonHost(call, id) {
+  const methods = await call('web.connect', [id]);
+  const connected = await call('web.connected');
+  if (methods === true || (Array.isArray(methods) && methods.length)) return connected === true;
+  // A rejected login returns null. The protected read preserves any working
+  // connection that another Web client established in the meantime.
+  if (connected) await verifyDaemonAccess(call);
+  return false;
+}
+
+export async function connectHostedDaemon(call, preferredHostId) {
+  if (await call('web.connected') && await verifyDaemonAccess(call)) return true;
   const hosts = await call('web.get_hosts');
-  const configured = (Array.isArray(hosts) ? hosts : []).filter(host => Array.isArray(host) && host[0]);
+  const configured = (Array.isArray(hosts) ? hosts : []).filter(host =>
+    Array.isArray(host) && host[0] && (!preferredHostId || host[0] === preferredHostId));
   const statuses = await Promise.all(configured.map(async ([id]) => {
-    const response = await call('web.get_host_status', [id]).catch(() => null);
+    const response = await call('web.get_host_status', [id]).catch(daemonUnavailable);
     return { id, status: daemonHostStatus(response, id) };
   }));
   // Respect the saved order within each group and try the previously connected
@@ -100,8 +135,7 @@ export async function connectHostedDaemon(call) {
   if (!candidates.length) throw new Error('No available Deluge daemon hosts are configured in this WebUI.');
   for (const { id } of candidates) {
     try {
-      await call('web.connect', [id]);
-      if (await call('web.connected')) return true;
+      if (await connectDaemonHost(call, id)) return true;
     } catch (error) {
       if (error.status === 401) throw error;
     }
@@ -111,7 +145,7 @@ export async function connectHostedDaemon(call) {
 
 export async function authenticateAndConnectHosted(call, password) {
   if (!await call('auth.login', [password])) throw new Error('Deluge rejected that password.');
-  return connectHostedDaemon(call).catch(() => false);
+  return connectHostedDaemon(call).catch(daemonUnavailable);
 }
 
 export async function endWebSession(call) {

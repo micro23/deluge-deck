@@ -8,25 +8,40 @@ function scrollParent(element) {
   return window;
 }
 
+function revealControl(list, container, control) {
+  const rect = control.getBoundingClientRect();
+  const bounds = container === window ? { top: 0, bottom: innerHeight } : container.getBoundingClientRect();
+  const toolbar = list.closest('table')?.tHead?.querySelector('th') || list.closest('.app-shell')?.querySelector('.topbar');
+  const top = Math.max(bounds.top, toolbar?.getBoundingClientRect().bottom ?? 0);
+  const actions = list.closest('.app-shell')?.querySelector('.bulk-bar')?.getBoundingClientRect();
+  const overlapsActions = actions && rect.right > actions.left && rect.left < actions.right;
+  const bottom = overlapsActions ? Math.min(bounds.bottom, actions.top) : bounds.bottom;
+  const delta = rect.top < top ? rect.top - top : Math.max(0, rect.bottom - bottom);
+  if (Math.abs(delta) > .5) container.scrollBy({ top: delta, behavior: 'instant' });
+}
+
 export function useWindowedRows(items, { listRef, scrollRef, enabled = true, estimate = 48, resetKey = '' }) {
   const active = enabled && items.length > 200;
   const heights = useRef(new Map());
   const scroller = useRef(null);
   const pendingFocus = useRef(null);
+  const keyboardControl = useRef(null);
   const [version, setVersion] = useState(0);
   const [focusedHash, setFocusedHash] = useState(null);
   const [viewport, setViewport] = useState({ top: 0, height: 800, atEnd: false });
-  const offsets = useMemo(() => rowOffsets(items, heights.current, estimate), [items, version, estimate]);
-  const focused = useMemo(() => focusedHash ? items.findIndex(item => item.hash === focusedHash) : -1, [items, focusedHash]);
+  const offsets = useMemo(() => active ? rowOffsets(items, heights.current, estimate) : null, [active, items, version, estimate]);
+  const focused = useMemo(() => active && focusedHash ? items.findIndex(item => item.hash === focusedHash) : -1, [active, items, focusedHash]);
   const slots = useMemo(() => {
+    if (!enabled) return [];
     if (!active) return items.map((_, index) => ({ type: 'row', index, key: index }));
     const top = viewport.atEnd ? Math.max(0, offsets.at(-1) - viewport.height) : viewport.top;
     return windowSlots(offsets, top, viewport.height, focused);
-  }, [active, items, offsets, viewport, focused]);
+  }, [enabled, active, items, offsets, viewport, focused]);
 
   useLayoutEffect(() => {
     heights.current.clear();
     pendingFocus.current = null;
+    keyboardControl.current = null;
     setFocusedHash(null);
     if (scrollRef?.current) scrollRef.current.scrollTop = 0;
     setViewport(current => ({ ...current, top: 0, atEnd: false }));
@@ -59,6 +74,9 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
       if (row && list.contains(row)) setFocusedHash(row.dataset.virtualHash);
     };
     const blur = event => { if (event.relatedTarget && !list.contains(event.relatedTarget)) setFocusedHash(null); };
+    const manualScroll = () => { keyboardControl.current = null; };
+    container.addEventListener('wheel', manualScroll, { passive: true });
+    container.addEventListener('pointerdown', manualScroll, true);
     container.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
     list.addEventListener('focusin', focus);
@@ -71,6 +89,8 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
       scroller.current = null;
       cancelAnimationFrame(frame);
       resize.disconnect();
+      container.removeEventListener('wheel', manualScroll);
+      container.removeEventListener('pointerdown', manualScroll, true);
       container.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
       list.removeEventListener('focusin', focus);
@@ -98,39 +118,51 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
       });
     });
     list.querySelectorAll('[data-virtual-index]').forEach(row => observer.observe(row));
-    if (pendingFocus.current) {
-      const { index, selector } = pendingFocus.current;
-      const row = list.querySelector(`[data-virtual-index="${index}"]`);
-      if (row) {
-        (selector ? row.querySelector(selector) : row)?.focus({ preventScroll: true });
-        pendingFocus.current = null;
-      }
-    }
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [active, slots, listRef]);
 
-  const focusRow = (index, selector = '') => {
+  const focusInRow = (list, row, selector) => {
+    const control = selector ? row.querySelector(selector) : row;
+    if (!control) return;
+    keyboardControl.current = control;
+    control.focus({ preventScroll: true });
+    revealControl(list, scrollRef?.current || scroller.current || scrollParent(list), control);
+  };
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!pendingFocus.current || !list) return;
+    const { hash, selector } = pendingFocus.current;
+    const row = list.querySelector(`[data-virtual-hash="${CSS.escape(hash)}"]`);
+    if (row) {
+      focusInRow(list, row, selector);
+      pendingFocus.current = null;
+    }
+  });
+  useLayoutEffect(() => {
+    // Replacing estimated spacers with measured rows can move a focused
+    // control after the jump. Keep it in view until the user scrolls manually.
+    const control = keyboardControl.current;
+    if (active && control && control === document.activeElement && listRef.current?.contains(control))
+      revealControl(listRef.current, scroller.current || scrollParent(listRef.current), control);
+  }, [active, slots, version, listRef]);
+
+  const focusRow = (index, selector = '', waitForSelection = false) => {
     if (!items.length) return;
-    index = Math.max(0, Math.min(items.length - 1, index));
     const list = listRef.current;
     if (!list) return;
-    if (!active) {
-      const row = list.querySelector(`[data-virtual-index="${index}"]`);
-      (selector ? row?.querySelector(selector) : row)?.focus();
+    const row = list.querySelector(`[data-virtual-index="${index}"]`);
+    if (row && !waitForSelection) {
+      pendingFocus.current = null;
+      focusInRow(list, row, selector);
       return;
     }
-    pendingFocus.current = { index, selector };
+    // Mount the destination and any new bulk toolbar before measuring either.
+    pendingFocus.current = { hash: items[index].hash, selector };
     setFocusedHash(items[index].hash);
-    const container = scroller.current || scrollParent(list);
-    const position = offsets[index];
-    const delta = position - viewport.top;
-    if (container === window) window.scrollBy({ top: delta, behavior: 'instant' });
-    else container.scrollTop += delta;
-    setViewport(current => ({ ...current, top: position, atEnd: index === items.length - 1 }));
   };
 
-  const navigate = (event, index, selector = '') => {
-    if (!enabled || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+  const navigate = (event, index, selector, extendRange) => {
+    if (!enabled || event.altKey || event.metaKey || event.ctrlKey) return;
     let page = 1;
     if (event.key === 'PageDown' || event.key === 'PageUp') {
       if (active) page = Math.max(1, rowAt(offsets, viewport.top + viewport.height) - rowAt(offsets, viewport.top));
@@ -142,11 +174,12 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
       }
     }
     const targets = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1, PageDown: index + page, PageUp: index - page };
-    if (!Object.hasOwn(targets, event.key)) return false;
+    if (!Object.hasOwn(targets, event.key)) return;
     event.preventDefault();
     event.stopPropagation();
-    focusRow(targets[event.key], selector);
-    return true;
+    const target = Math.max(0, Math.min(items.length - 1, targets[event.key]));
+    if (event.shiftKey) extendRange(index, target);
+    focusRow(target, selector, event.shiftKey);
   };
 
   const tabAcrossBoundary = (event, index, lastSelector, firstSelector = '') => {
@@ -159,5 +192,15 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
     focusRow(target, event.shiftKey ? lastSelector : firstSelector);
   };
 
-  return { slots, navigate, tabAcrossBoundary };
+  const handleRowKey = (event, index, openSelector, extendRange) => {
+    if (event.key === 'Tab') {
+      tabAcrossBoundary(event, index, 'button.row-menu', 'input');
+      return;
+    }
+    const control = event.target.closest('button,input');
+    if (!control) return;
+    const selector = control.matches('input') ? 'input' : control.matches('.row-menu') ? '.row-menu' : openSelector;
+    navigate(event, index, selector, extendRange);
+  };
+  return { slots, handleRowKey };
 }

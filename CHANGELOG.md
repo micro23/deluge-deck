@@ -1,3 +1,12 @@
+## 1.0.112 — adding torrents, managing files, and navigating large queues
+
+- Preview v2 and hybrid torrents, including large file lists. Add Torrent keeps the interface responsive during inspection, remembers file selections across pages, and respects the daemon’s add defaults.
+- Review large batches in order. Retry failed removals individually and apply a folder’s file priority to just the files matching your search.
+- Preserve changes made in another Deluge client when saving preferences, file priorities, transfer options, and top-level renames.
+- Navigate large torrent lists with the keyboard on desktop and in compact windows. Open actions for the focused torrent and copy its daemon-provided magnet link.
+- Keep dialogs open when Deluge reloads the plugin interface, restore the active daemon after a failed connection attempt, and preserve speed history across restarts and clock changes.
+- Load the standalone companion faster with precompressed assets and conditional requests. Both the hosted plugin and companion use the same torrent and file workflows.
+
 ## 1.0.111 — a refresh for all 38 themes
 
 - Refine the eight regular themes, from Darkhand’s instrumentation and Ocean’s sonar to Paper’s notebook and Sunset’s railway manifest.
