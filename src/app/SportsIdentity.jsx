@@ -4,7 +4,7 @@ import { SPORTS_DESIGNS } from './sports-designs.js';
 import { SportsMotif } from './SportsMotif.jsx';
 import { MetsIdentity, MetsMasthead } from './MetsBrand.jsx';
 import { YankeesIdentity, YankeesMasthead } from './YankeesBrand.jsx';
-import { SportsTitles, SportsVenue } from './SportsHeritage.jsx';
+import { SportsMastheadContent } from './SportsHeritage.jsx';
 import { SPORTS_CLUBS } from './sports-clubs.js';
 
 import stadiumYankees from '../assets/sports/yankees-stadium-optimized.webp';
@@ -77,7 +77,6 @@ export function SportsIdentity({ theme, compact = false, fallback = null }) {
       <div className="sports-logo-stage"><SportsMotif theme={theme} /><img src={logo} alt={club.name} width="88" height="88" /></div>
       <strong className="sports-wordmark">{club.short}</strong>
       <span className="sports-club-sport">{club.city} · EST. {club.established}</span>
-      <SportsTitles club={club} compact />
     </div>
   );
 }
@@ -90,15 +89,7 @@ export function SportsMasthead({ theme }) {
   const design = SPORTS_DESIGNS[theme];
   return (
     <div className={`sports-masthead sports-facts-masthead sports-lettering-${design?.lettering || 'serif'}`}>
-      <div className="sports-masthead-title">
-        <div className="sports-stadium-frame">
-          <img src={assetUrl(STADIUMS[theme])} alt={club.venue} className="sports-stadium-thumb" width="96" height="54" />
-        </div>
-        <div className="sports-name-lockup">
-          <span>{club.city} · EST. {club.established}</span>
-        </div>
-      </div>
-      <div className="sports-facts"><SportsVenue club={club} /><SportsTitles club={club} /></div>
+      <SportsMastheadContent club={club} stadium={STADIUMS[theme]} />
       <SportsMotif theme={theme} />
     </div>
   );

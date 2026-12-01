@@ -80,6 +80,12 @@ try {
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${theme} layout fits the viewport`);
         const masthead = page.locator(theme === 'mets' ? '.mets-masthead' : theme === 'yankees' ? '.yankees-masthead' : '.sports-masthead');
         assert.equal(await masthead.isVisible(), true);
+        const venueArt = await masthead.locator('.sports-venue-art img').evaluate(async image => {
+          await image.decode();
+          return { source: new URL(image.currentSrc).pathname, width: image.getBoundingClientRect().width };
+        });
+        assert.match(venueArt.source, new RegExp(`/${theme}-stadium-optimized-`));
+        assert.ok(venueArt.width >= (await masthead.boundingBox()).width / 2, `${theme}: venue art anchors the masthead`);
         const heritage = await page.locator('.sports-facts').evaluate(el => {
           const hex = color => '#' + color.match(/\d+/g).slice(0,3).map(v => Number(v).toString(16).padStart(2,'0')).join('');
           return { background:hex(getComputedStyle(el).backgroundColor), text:[...el.querySelectorAll('strong,small,span')].filter(node => node.getBoundingClientRect().width).map(node => ({text:node.textContent,color:hex(getComputedStyle(node).color),fits:node.scrollWidth <= node.clientWidth + 1})) };

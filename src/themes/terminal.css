@@ -14,16 +14,16 @@
   --terminal-font:"Deck CRT Mono","SFMono-Regular",Consolas,monospace;
   --bg:#000000;
   --surface:#000000;
-  --surface-2:#0b0b0b;
-  --surface-3:#181818;
-  --text:#e8e8e5;
-  --muted:#b4b4b1;
-  --muted-2:#aaaaa7;
-  --line:#444;
-  --line-strong:#9a9a96;
-  --cyan:#e8e8e5;
+  --surface-2:#101010;
+  --surface-3:#202020;
+  --text:#f2f2ee;
+  --muted:#c4c4bf;
+  --muted-2:#b1b1ad;
+  --line:#4a4a48;
+  --line-strong:#a1a19c;
+  --cyan:#f2f2ee;
   --accent-fg:#000000;
-  --cyan-soft:#ffffff0d;
+  --cyan-soft:#ffffff14;
   --violet:#d0d0cd;
   --amber:#c0c0bd;
   --green:#e0e0dd;
@@ -523,7 +523,7 @@
   :root[data-theme="terminal"] .theme-trigger { width:auto!important; padding:0 4px!important; font-size:16px; }
   :root[data-theme="terminal"] .global-trigger svg,
   :root[data-theme="terminal"] .theme-trigger>svg { display:none; }
-  :root[data-theme="terminal"] .global-trigger::after { content:"[ Global Limit: -- ]"; }
+  :root[data-theme="terminal"] .global-trigger::after { content:"[ Limits ]"; }
   :root[data-theme="terminal"] .theme-trigger::after { content:"[ Theme ]"; }
   :root[data-theme="terminal"] .avatar { display:flex; align-items:center; gap:4px; width:auto; font-size:16px; }
   :root[data-theme="terminal"] .avatar::before { content:"[ (U)ser: "; }
@@ -567,7 +567,7 @@
    override shared geometry only while this theme is active. */
 :root[data-theme="terminal"] body,
 :root[data-theme="terminal"].deluge-deck-hosted #deluge-deck-root {
-  background:linear-gradient(115deg,#b9bab8,#9b9c9a 52%,#b2b3b1);
+  background:linear-gradient(145deg,#303033,#202022 54%,#2c2c2e);
 }
 :root[data-theme="terminal"] body::before,
 :root[data-theme="terminal"].deluge-deck-hosted #deluge-deck-root::before {
@@ -576,9 +576,10 @@
   inset:29px 30px 25px;
   z-index:0;
   pointer-events:none;
-  border-radius:15px;
-  background:linear-gradient(180deg,#454642 0%,#8d8e89 40%,#d5d6d1 100%);
-  box-shadow:inset 0 1px 4px #ffffff8c,inset 0 -2px 4px #fff9,0 0 2px 1px #ffffff50;
+  border:1px solid #626260;
+  border-radius:17px;
+  background:linear-gradient(180deg,#171718 0%,#2d2d2e 12%,#434342 100%);
+  box-shadow:0 6px 24px #0009,inset 0 1px #ffffff22,inset 0 -1px #000b;
 }
 :root[data-theme="terminal"] body::after,
 :root[data-theme="terminal"].deluge-deck-hosted #deluge-deck-root::after {
@@ -593,12 +594,12 @@
 :root[data-theme="terminal"] body .app-shell {
   position:relative;
   z-index:1;
-  margin:52px 56px 48px;
-  height:calc(100dvh - 100px);
+  margin:44px 46px 40px;
+  height:calc(100dvh - 84px);
   min-height:0;
   overflow:hidden;
-  border-radius:24px / 17px;
-  box-shadow:0 -8px 19px 4px #0008,0 6px 12px #0004,inset 0 0 28px #000;
+  border-radius:15px / 11px;
+  box-shadow:0 0 0 1px #080808,0 0 0 3px #575752,0 6px 16px #000b;
 }
 :root[data-theme="terminal"] body .app-shell::before {
   position:absolute;
@@ -615,7 +616,7 @@
   border-radius:inherit;
   pointer-events:none;
   box-shadow:inset 0 0 22px 8px #0009;
-  background:radial-gradient(ellipse at center,transparent 58%,#0006);
+  background:radial-gradient(ellipse at center,transparent 68%,#0004);
 }
 :root[data-theme="terminal"] body .external-ip { display:none; }
 :root[data-theme="terminal"] body button:focus-visible { outline:1px dashed #deded8; outline-offset:3px; }
@@ -702,9 +703,9 @@
     align-self:center;
     white-space:nowrap;
   }
-  :root[data-theme="terminal"] body .topbar-heading h1 { display:none; }
+  :root[data-theme="terminal"] body .topbar-heading h1 { display:block; }
   :root[data-theme="terminal"] body .topbar-heading::after { content:none; }
-  :root[data-theme="terminal"] body .topbar-heading::before { content:"[ CLI TORRENT CLIENT v1.0 ]"; font-size:19px; }
+  :root[data-theme="terminal"] body .topbar-heading::before { content:none; }
   :root[data-theme="terminal"] body .topbar .search-wrap {
     flex:0 1 115px;
     min-width:102px;
@@ -744,7 +745,7 @@
   }
   :root[data-theme="terminal"] body .topbar :is(.global-trigger,.theme-trigger)>svg,
   :root[data-theme="terminal"] body .avatar-presence { display:none!important; }
-  :root[data-theme="terminal"] body .topbar .global-trigger::before { content:"[ Global Limit: -- ]"!important; color:var(--muted-2); }
+  :root[data-theme="terminal"] body .topbar .global-trigger::before { content:"[ Limits ]"!important; color:var(--muted-2); }
   :root[data-theme="terminal"] body .topbar .avatar::before { content:"[ (U)ser:"!important; color:var(--muted-2); }
   :root[data-theme="terminal"] body .topbar .avatar::after { content:"]"!important; color:var(--muted-2); }
   :root[data-theme="terminal"] body .topbar .theme-trigger::before { content:"[ T ]"!important; color:var(--muted-2); }
@@ -772,7 +773,7 @@
     padding:13px 6px 5px!important;
     gap:6px!important;
     overflow:visible;
-    border:1px solid #c2c2bb!important;
+    border:1px solid var(--line)!important;
   }
   :root[data-theme="terminal"] body .workspace .stats-grid .stat-card>.stat-icon { display:none!important; }
   :root[data-theme="terminal"] body .workspace .stats-grid .stat-card>div:nth-child(2) { position:static!important; gap:0!important; overflow:visible; width:calc(100% - 56px)!important; }
@@ -805,7 +806,7 @@
   :root[data-theme="terminal"] body .table-shell th {
     height:29px!important;
     padding:0 8px!important;
-    border-bottom:0!important;
+    border-bottom:1px solid var(--line-strong)!important;
     font-size:15px!important;
     line-height:20px;
   }
@@ -825,7 +826,7 @@
   :root[data-theme="terminal"] body .table-shell .check-cell { width:25px!important; padding:0 0 0 3px!important; }
   :root[data-theme="terminal"] body .table-shell td.name-cell { padding-left:0!important; }
   :root[data-theme="terminal"] body .table-shell :is(th,td):last-child { width:20px!important; padding:0!important; }
-  :root[data-theme="terminal"] body .table-shell .row-menu { width:18px; height:23px; min-width:0; opacity:.2; }
+  :root[data-theme="terminal"] body .table-shell .row-menu { width:18px; height:23px; min-width:0; opacity:.75; }
   :root[data-theme="terminal"] body .table-shell tr:hover .row-menu { opacity:1; }
   :root[data-theme="terminal"] body .table-shell .torrent-name strong { font-size:16px!important; line-height:20px; color:#cecec7; }
   :root[data-theme="terminal"] body .table-shell .name-content { gap:0; }
@@ -862,10 +863,8 @@
 }
 @media (min-width:761px) and (max-width:1200px) {
   :root[data-theme="terminal"] body .topbar { padding-left:0!important; gap:8px; }
-  :root[data-theme="terminal"] body .topbar-heading::before { content:"[ CLI TORRENT v1.0 ]"; font-size:15px; }
   :root[data-theme="terminal"] body .topbar .session-quick-actions button,
   :root[data-theme="terminal"] body .topbar :is(.global-trigger,.theme-trigger,.avatar) { font-size:14px!important; }
-  :root[data-theme="terminal"] body .topbar .global-trigger::before { content:"[ Limit: -- ]"!important; }
 }
 @media (min-width:761px) and (max-width:1000px) {
   :root[data-theme="terminal"] body .terminal-cli-logo { font-size:12px!important; }
@@ -873,7 +872,6 @@
   :root[data-theme="terminal"] body::before,
 :root[data-theme="terminal"].deluge-deck-hosted #deluge-deck-root::before { inset:16px; }
   :root[data-theme="terminal"] body .app-shell { --deck-sidebar-size:142px; }
-  :root[data-theme="terminal"] body .topbar-heading::before { content:"[ CLI ]"; }
   :root[data-theme="terminal"] body .topbar .avatar::before { content:"["!important; }
   :root[data-theme="terminal"] body .workspace .stats-grid { margin:10px 0 8px!important; }
   :root[data-theme="terminal"] body .workspace .stats-grid .stat-card>div:nth-child(2) { width:100%!important; }
@@ -957,5 +955,125 @@
 @media (min-width:761px) and (min-height:541px) {
   :root[data-theme="terminal"] body .workspace .stats-grid {
     margin-left:0!important;
+  }
+}
+
+:root[data-theme="terminal"] body .topbar .search-wrap {
+  box-shadow:inset 0 -1px var(--line)!important;
+}
+
+:root[data-theme="terminal"] body .topbar .search-wrap:focus-within {
+  box-shadow:inset 0 -2px var(--text)!important;
+}
+
+:root[data-theme="terminal"] body .sidebar > nav > .nav-item.active {
+  background:var(--surface-3)!important;
+  box-shadow:inset 2px 0 var(--text)!important;
+  color:var(--text);
+}
+
+:root[data-theme="terminal"] :is(.sidebar:not(.collapsed) .add-button,.mobile-add-torrent,.transfer-review .modal-foot .primary-button):not(:disabled),
+:root[data-theme="terminal"] .drawer-tabs button[aria-selected="true"] {
+  color:var(--accent-fg)!important;
+  background:var(--text)!important;
+}
+
+:root[data-theme="terminal"] :is(.sidebar:not(.collapsed) .add-button,.mobile-add-torrent,.transfer-review .modal-foot .primary-button):not(:disabled):is(:hover,:active) {
+  background:#fff!important;
+}
+
+:root[data-theme="terminal"] :is(.sidebar:not(.collapsed) .add-button,.mobile-add-torrent,.transfer-review .modal-foot .primary-button):not(:disabled)::before,
+:root[data-theme="terminal"] :is(.sidebar:not(.collapsed) .add-button,.mobile-add-torrent,.transfer-review .modal-foot .primary-button):not(:disabled)::after {
+  color:inherit;
+}
+
+:root[data-theme="terminal"] body .table-shell th {
+  background:var(--surface-2)!important;
+}
+
+:root[data-theme="terminal"] body .table-shell th:is([aria-sort="ascending"],[aria-sort="descending"]) {
+  background:var(--surface-3)!important;
+  box-shadow:inset 0 -2px var(--text);
+}
+
+:root[data-theme="terminal"] body .table-shell tr[data-virtual-index]:nth-child(even) td {
+  background:#101010;
+}
+
+:root[data-theme="terminal"] body :is(.table-shell tr[data-virtual-index]:focus-within td,.mobile-transfer:focus-within) {
+  background:#191919;
+}
+
+:root[data-theme="terminal"] body :is(.table-shell tr.selected td,.mobile-transfer.selected),
+:root[data-theme="terminal"] #drawer-panel-files .file-row-selected {
+  background:#2b2b2b!important;
+  color:var(--text);
+}
+
+:root[data-theme="terminal"] body :is(.table-shell tr.selected td:first-child,.mobile-transfer.selected),
+:root[data-theme="terminal"] #drawer-panel-files .file-row-selected {
+  box-shadow:inset 3px 0 var(--text);
+}
+
+:root[data-theme="terminal"] body .table-shell .progress-track::after,
+:root[data-theme="terminal"] body .table-shell .progress-bar {
+  background:transparent!important;
+}
+
+:root[data-theme="terminal"] .state-badge.seeding i {
+  background:transparent;
+  border:1px solid currentColor;
+}
+
+:root[data-theme="terminal"] .state-badge.paused i {
+  border-radius:0;
+  background:transparent;
+  border-inline:2px solid currentColor;
+}
+
+:root[data-theme="terminal"] .state-badge.queued i {
+  border-radius:0;
+  transform:scaleY(.35);
+}
+
+:root[data-theme="terminal"] body :is(.deck-status-rail,.drawer-footer,.transfer-review .modal-foot) {
+  background:var(--surface-2)!important;
+}
+
+:root[data-theme="terminal"] :is(.detail-drawer,.transfer-review) :is(.drawer-head,.modal-head) {
+  background:var(--surface-2);
+  border-bottom-color:var(--line-strong);
+}
+
+:root[data-theme="terminal"] .detail-drawer :is(.drawer-tabs,.files-browser) {
+  border-color:var(--line-strong);
+}
+
+:root[data-theme="terminal"] :is(.torrent-progress-summary progress,.context-menu button,.option-settings,.payload-folder-row) {
+  border-radius:0!important;
+}
+
+@media (min-width:761px) and (min-height:761px) {
+  :root[data-theme="terminal"] body .workspace .stats-grid .stat-card {
+    background:linear-gradient(180deg,#131313,#050505)!important;
+    border-top-color:var(--line-strong)!important;
+  }
+
+  :root[data-theme="terminal"] body .workspace .stats-grid .stat-card span {
+    background:transparent;
+  }
+
+  :root[data-theme="terminal"] body .workspace .stats-grid .stat-card > .stat-spark {
+    border-block-end:1px solid var(--line);
+    opacity:.8;
+  }
+}
+
+@media (prefers-contrast:more), (forced-colors:active) {
+  :root[data-theme="terminal"] body .app-shell::before,
+  :root[data-theme="terminal"] body .app-shell::after,
+  :root[data-theme="terminal"] body::after,
+  :root[data-theme="terminal"].deluge-deck-hosted #deluge-deck-root::after {
+    display:none;
   }
 }

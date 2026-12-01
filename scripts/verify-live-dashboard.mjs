@@ -160,7 +160,12 @@ try {
     const row = page.getByRole('button', { name: 'Open details for deck-fixture.txt', exact: true });
     await row.waitFor();
     const trigger = page.getByRole('button', { name: /Choose color theme/ });
-    for (const [label, id, width, height] of [['The Matrix', 'matrix', 1440, 900], ['Forest', 'forest', 820, 580], ['Paper', 'light', 390, 690]]) {
+    for (const [label, id, width, height] of [
+      ['The Matrix', 'matrix', 1440, 900],
+      ['NY Yankees', 'yankees', 1440, 900],
+      ['Forest', 'forest', 820, 580],
+      ['Paper', 'light', 390, 690],
+    ]) {
       await page.setViewportSize({ width, height });
       await trigger.click();
       const gallery = page.getByRole('dialog', { name: 'Dashboard themes' });
@@ -168,6 +173,14 @@ try {
       await gallery.getByRole('button', { name: label, exact: true }).click();
       await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, id);
       await page.evaluate(() => document.fonts.ready);
+      if (id === 'yankees') {
+        const path = await page.locator('.sports-venue-art img').evaluate(async image => {
+          await image.decode();
+          return new URL(image.currentSrc).pathname;
+        });
+        const assetRoot = native ? '/deluge-deck-resources/assets/' : '/assets/';
+        assert.ok(path.startsWith(`${assetRoot}yankees-stadium-optimized-`), `Unexpected Yankees venue image: ${path}`);
+      }
       try {
         await until(async () => {
           const bounds = await row.boundingBox();
@@ -178,7 +191,7 @@ try {
         const layout = await page.evaluate(() => {
           const r = selector => document.querySelector(selector)?.getBoundingClientRect().toJSON();
           return { theme: document.documentElement.dataset.theme, viewport: [innerWidth, innerHeight],
-            table: r('.table-shell, .mobile-transfers'), stats: r('.stats-grid'), mast: r('.forest-masthead') };
+            table: r('.table-shell, .mobile-transfers'), stats: r('.stats-grid'), mast: r('.forest-masthead, .sports-masthead') };
         });
         console.error('Dashboard geometry', JSON.stringify({ native, bounds, layout }));
         throw error;

@@ -73,9 +73,6 @@
     min-height:0!important;
     margin-bottom:9px!important;
   }
-  :root[data-theme] body .workspace > :is(.sports-masthead,.mets-masthead,.yankees-masthead) .sports-stadium-thumb {
-    max-height:54px!important;
-  }
   :root[data-theme="forest"] .forest-feature { padding-block:8px; }
   :root[data-theme="forest"] .forest-feature h2 { font-size:clamp(20px,2.5vw,30px); margin-block:3px 5px; }
   :root[data-theme="forest"][data-theme] body .workspace > .stats-grid .stat-card > .stat-spark {

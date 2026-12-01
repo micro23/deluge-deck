@@ -19,6 +19,9 @@
   --cyan-soft: #b6523021;
   --core-radius: 2px;
   --sunset-night: #58271e;
+  --sunset-rust: #713125;
+  --sunset-paper-light: #fff3d7;
+  --sunset-paper-shadow: #f1d6b0;
   --sunset-railway: url('../assets/sunset-desert-railway.webp');
   --sunset-grain: url('../assets/sunset-print-grain.webp');
   --deck-table-row-height: clamp(38px,6.3dvh,61px);
@@ -49,6 +52,10 @@
   background: #4f261e!important;
   border-color: #bca089!important;
   border-radius: 2px!important;
+}
+:root[data-theme="sunset"] body .topbar .search-wrap:focus-within {
+  border-color: #fff3d7!important;
+  box-shadow: 0 0 0 2px #ffd18c;
 }
 :root[data-theme="sunset"] body .topbar .top-actions :is(.theme-trigger,.icon-button,.avatar,.global-trigger) { border-radius: 2px!important; }
 :root[data-theme="sunset"] body .workspace { background: transparent!important; }
@@ -165,6 +172,10 @@
   color: #fff0cf!important;
 }
 :root[data-theme="sunset"] body .table-shell .sort-button { color:#fff0cf!important; }
+:root[data-theme="sunset"] body .table-shell th:is([aria-sort="ascending"],[aria-sort="descending"]) {
+  background: var(--sunset-night)!important;
+  box-shadow: inset 0 -3px #f4bd7d;
+}
 :root[data-theme="sunset"] body .table-shell th input[type="checkbox"] { border-color:#f4d9ac!important; }
 :root[data-theme="sunset"] body .table-shell th input[type="checkbox"]:checked,
 :root[data-theme="sunset"] body .table-shell th input[type="checkbox"]:indeterminate {
@@ -179,7 +190,14 @@
   background: var(--sunset-grain),#fff2d5!important;
 }
 :root[data-theme="sunset"] body .table-shell tbody tr:nth-child(even) td { background:var(--sunset-grain),#fae7c3!important; }
-:root[data-theme="sunset"] body .table-shell tbody tr:is(:hover,.selected) td { background: #efcca0!important; }
+:root[data-theme="sunset"] body .table-shell tbody tr:hover td { background: #f5dbb3!important; }
+:root[data-theme="sunset"] body .table-shell tbody tr.selected td {
+  background: var(--sunset-paper-shadow)!important;
+  border-bottom-color: #8d503a!important;
+}
+:root[data-theme="sunset"] body .table-shell tbody tr.selected td:first-child {
+  box-shadow: inset 3px 0 var(--sunset-rust);
+}
 :root[data-theme="sunset"] body .table-shell .torrent-name strong,
 :root[data-theme="sunset"] body .mobile-transfer-name {
   color: #33282c!important;
@@ -308,6 +326,7 @@
     box-shadow: none!important;
     background:
       var(--sunset-grain),
+      repeating-linear-gradient(90deg, #87493070 0 3px, transparent 3px 6px) center bottom 4px / calc(100% - 22px) 1px no-repeat,
       radial-gradient(circle at 0 0,transparent 0 5px,var(--ticket-paper) 5.8px) top left / 51% 52% no-repeat,
       radial-gradient(circle at 100% 0,transparent 0 5px,var(--ticket-paper) 5.8px) top right / 51% 52% no-repeat,
       radial-gradient(circle at 0 100%,transparent 0 5px,var(--ticket-paper) 5.8px) bottom left / 51% 52% no-repeat,
@@ -414,12 +433,15 @@
   :root[data-theme="sunset"] body .sidebar > nav .nav-item span { flex:none!important; font:650 12px/1.1 system-ui,sans-serif!important; }
   :root[data-theme="sunset"] body .sidebar > nav .nav-item b { flex:none!important; margin:0!important; opacity:1; font-size:11px; }
   :root[data-theme="sunset"] body .sidebar > nav .nav-item:last-child { border-right-color:transparent!important; }
+  :root[data-theme="sunset"] body .sidebar > nav .nav-item:hover { background: #efd1a1!important; }
   :root[data-theme="sunset"] body .sidebar > nav .nav-item.active {
-    color: #4c281e!important;
-    background: #efb477!important;
-    border-color: #a86444!important;
-    box-shadow:inset 0 -3px #a45031!important;
+    color: var(--sunset-paper-light)!important;
+    background: var(--sunset-grain), var(--sunset-rust)!important;
+    border-color: var(--sunset-night)!important;
+    box-shadow: inset 0 -2px #e3a96e!important;
   }
+  :root[data-theme="sunset"] body .sidebar > nav .nav-item:focus-visible { outline-offset: -3px; }
+  :root[data-theme="sunset"] body .sidebar > nav .nav-item.active:focus-visible { outline-color: var(--sunset-paper-light); }
   :root[data-theme="sunset"] .sidebar > nav .nav-item::before { content: none!important; }
   :root[data-theme="sunset"] body .sidebar .sidebar-command-row {
     order: 0; flex: 0 0 auto;
@@ -429,7 +451,7 @@
     width: auto!important; min-width: 0!important;
     height: 32px!important;
     color: #fff0cf!important;
-    background: #8d3a27!important;
+    background: var(--sunset-grain), var(--sunset-rust)!important;
     border-radius: 2px!important;
     padding: 0 12px!important;
   }
@@ -570,7 +592,10 @@
     border-radius: 0!important; background: #fff2d5!important;
   }
   :root[data-theme="sunset"] body .mobile-transfers .mobile-transfer:nth-child(even) { background:#f9e6c3!important; }
-  :root[data-theme="sunset"] body .mobile-transfers .mobile-transfer.selected { background:#eac696!important; }
+  :root[data-theme="sunset"] body .mobile-transfers .mobile-transfer.selected {
+    background:var(--sunset-paper-shadow)!important;
+    box-shadow:inset 3px 0 var(--sunset-rust);
+  }
   :root[data-theme="sunset"] body .mobile-transfers .mobile-transfer-name { font-size: 16px!important; }
   :root[data-theme="sunset"] body .library-mobile-controls .mobile-library-filters {
     background: var(--sunset-night)!important; border-radius: 0!important;
@@ -580,6 +605,11 @@
   }
   :root[data-theme="sunset"] body .library-mobile-controls .mobile-library-filters button[aria-pressed="true"] {
     color: var(--sunset-night)!important; background: #ffcd88!important;
+    box-shadow: inset 0 -2px #a46041;
+  }
+  :root[data-theme="sunset"] body .library-mobile-controls .mobile-library-filters button:focus-visible {
+    outline-color: currentColor;
+    outline-offset: -3px;
   }
 }
 @media (max-width:760px) and (min-height:541px) {
@@ -668,6 +698,62 @@
 }
 :root[data-theme="sunset"] .detail-drawer .detail-item strong { overflow-wrap:anywhere; }
 :root[data-theme="sunset"] .detail-drawer .drawer-footer { border-top: 3px double #926c51; background:#f4dfb6; }
+
+/* The manifest's paper and stamped selection carry through to file handling. */
+:root[data-theme="sunset"] .detail-drawer :is(.torrent-progress-summary,.files-browser) {
+  background: var(--sunset-grain), var(--sunset-paper-light);
+  border-color: var(--line-strong);
+  border-radius: 2px;
+  box-shadow: inset 0 -2px #c9986b;
+}
+:root[data-theme="sunset"] .detail-drawer #drawer-panel-files .file-folder-row {
+  background: var(--sunset-grain), var(--sunset-paper-shadow);
+}
+:root[data-theme="sunset"] .detail-drawer #drawer-panel-files .file-row-selected {
+  background: var(--sunset-paper-shadow);
+  box-shadow: inset 3px 0 var(--sunset-rust);
+}
+:root[data-theme="sunset"] .detail-drawer .file-selection-dock {
+  background: var(--sunset-grain), var(--sunset-paper-shadow);
+}
+
+:root[data-theme="sunset"] .transfer-review {
+  --theme-radius: 2px;
+  --theme-control-radius: 2px;
+  color: var(--text);
+  background: var(--sunset-grain), var(--sunset-paper-light);
+  border-color: var(--sunset-night);
+  border-radius: 2px;
+}
+:root[data-theme="sunset"] .transfer-review .modal-head {
+  background: var(--sunset-grain), var(--sunset-paper-shadow);
+  border-bottom: 3px double var(--line-strong);
+}
+:root[data-theme="sunset"] .transfer-review .modal-head h2 {
+  color: var(--sunset-night);
+  font-family: var(--sunset-print);
+  font-style: italic;
+}
+:root[data-theme="sunset"] .transfer-review :is(.add-tabs,.modal-foot) {
+  background: var(--sunset-grain), var(--sunset-paper-light);
+}
+:root[data-theme="sunset"] .transfer-review .modal-foot { border-top: 1px dashed var(--line-strong); }
+:root[data-theme="sunset"] .transfer-review :is(.add-tabs button,.add-review-views button,.payload-search,.payload-folder-row,.empty-torrent-drop) {
+  border-radius: 2px;
+}
+:root[data-theme="sunset"] .transfer-review :is(.add-tabs,.add-review-views) button[aria-pressed="true"] {
+  color: var(--sunset-night);
+  background: var(--sunset-paper-shadow);
+  box-shadow: inset 0 -2px var(--sunset-rust);
+}
+:root[data-theme="sunset"] .transfer-review :is(.file-picker-icon,.payload-folder-row) {
+  background: var(--sunset-grain), var(--sunset-paper-shadow);
+}
+:root[data-theme="sunset"] .transfer-review .modal-foot .primary-button {
+  color: var(--sunset-paper-light);
+  background: var(--sunset-rust);
+  border-radius: 2px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme="sunset"] .detail-drawer { animation:none!important; transition:none!important; }

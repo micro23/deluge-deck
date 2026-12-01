@@ -1,0 +1,914 @@
+/* Baseball */
+
+/* Bronx scorebook paper, silver rules, and navy stadium steel. */
+:root[data-theme="yankees"] {
+  --club-venue-position: 53% 66%;
+  --club-venue-width: 73%;
+  --club-venue-filter: brightness(.83) saturate(.77);
+  --club-masthead-type: italic 700 clamp(27px, 3.5vw, 54px)/1.02 Georgia, serif;
+  --club-masthead-ink: #f5f8fc;
+  --club-masthead-tracking: -.065em;
+  --club-scoreboard-rule: #b9c9e0;
+  --club-scoreboard-material:
+    repeating-linear-gradient(90deg, #c4d5ef13 0 1px, transparent 1px 13px);
+  --club-library-material:
+    repeating-linear-gradient(90deg, #c4d5ef0c 0 1px, transparent 1px 26px),
+    repeating-linear-gradient(0deg, #8ca7ca0b 0 1px, transparent 1px 36px);
+}
+
+:root[data-theme="yankees"] .yankees-masthead .sports-facts {
+  border-color: #98adc9;
+  border-radius: 2px;
+  box-shadow: inset 0 -2px #9aafcb4d, 0 4px 12px #030c1980;
+}
+
+:root[data-theme="yankees"] .table-shell th[aria-sort]:not([aria-sort="none"]) .sort-button {
+  text-decoration: underline solid #bed2eb 1px;
+  text-underline-offset: .26em;
+}
+
+:root[data-theme="yankees"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), linear-gradient(110deg, #182a46, #0c192d);
+  box-shadow: inset 0 -1px #a9bed780;
+}
+
+:root[data-theme="yankees"] .detail-drawer > .drawer-head h2 {
+  color: var(--club-masthead-ink);
+}
+
+/* Citi Field after dark. Orange scoring lines sit over blue painted steel. */
+:root[data-theme="mets"] {
+  --club-venue-position: 56% 62%;
+  --club-venue-width: 88%;
+  --club-venue-filter: brightness(.72) saturate(1.04);
+  --club-masthead-type: italic 700 clamp(30px, 3.6vw, 56px)/1 Georgia, serif;
+  --club-masthead-ink: #fff4e6;
+  --club-masthead-tracking: -.07em;
+  --club-scoreboard-material: linear-gradient(115deg, #22569134, transparent 58%),
+    repeating-linear-gradient(90deg, #b9d4fb13 0 1px, transparent 1px 14px);
+  --club-library-material: repeating-linear-gradient(0deg, #6182b414 0 1px, transparent 1px 31px);
+  --club-scoreboard-rule: #ff9c54;
+}
+
+:root[data-theme="mets"] .app-shell[data-sport] .mets-masthead .sports-name-lockup > strong {
+  -webkit-text-stroke: 0;
+  text-shadow: 2px 2px #123870, 3px 3px #b54816;
+}
+
+:root[data-theme="mets"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #13345c !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="mets"] .detail-drawer .drawer-head {
+  color: var(--club-masthead-ink);
+  background:
+    repeating-linear-gradient(90deg, #a4c7ff0d 0 1px, transparent 1px 13px),
+    linear-gradient(110deg, #0e315e, #071a33 80%);
+  border-bottom: 1px solid var(--club-scoreboard-rule);
+}
+
+/* Porcelain scorecard ruling with deep blue ink and a single red margin. */
+:root[data-theme="dodgers"] {
+  --club-venue-position: 52% 62%;
+  --club-venue-width: 75%;
+  --club-venue-filter: brightness(.98) saturate(.86);
+  --club-masthead-type: italic 700 clamp(26px, 3.6vw, 54px)/1.02 Georgia, serif;
+  --club-masthead-ink: #003b64;
+  --club-masthead-tracking: -.06em;
+  --club-scoreboard-rule: #75aedb;
+  --club-scoreboard-material:
+    linear-gradient(90deg, transparent 16px, #b3283629 16px 17px, transparent 17px),
+    repeating-linear-gradient(0deg, #245c8d16 0 1px, transparent 1px 19px);
+  --club-library-material:
+    repeating-linear-gradient(0deg, #8cb9e323 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(90deg, #8cb9e313 0 1px, transparent 1px 56px);
+}
+
+:root[data-theme="dodgers"] .table-shell th[aria-sort]:not([aria-sort="none"]) .sort-button {
+  text-decoration: underline solid #e4747c 2px;
+  text-underline-offset: .22em;
+}
+
+:root[data-theme="dodgers"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), linear-gradient(120deg, #ffffff, #e5eff8);
+  border-block-end-color: #75aedb;
+}
+
+:root[data-theme="dodgers"] .detail-drawer .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+:root[data-theme="dodgers"] .detail-drawer .drawer-head .icon-button:is(:hover, :focus-visible) {
+  background: #d3e5f5;
+  outline-color: #005a9c;
+}
+
+:root[data-theme="red-sox"] {
+  --club-venue-position: 62% 32%;
+  --club-venue-width: 82%;
+  --club-masthead-type: 700 clamp(24px, 3.3vw, 51px)/1.04 Georgia, serif;
+  --club-masthead-ink: #fff4e2;
+  --club-masthead-tracking: -.04em;
+  --club-scoreboard-rule: #eba5a9;
+  --club-scoreboard-material:
+    repeating-linear-gradient(90deg, #c7e5c20b 0 1px, transparent 1px 24px),
+    linear-gradient(150deg, #263d32, #16271e 75%);
+  --club-library-material:
+    repeating-linear-gradient(0deg, #d8978717 0 1px, transparent 1px 17px),
+    repeating-linear-gradient(90deg, #d8978709 0 1px, transparent 1px 47px),
+    linear-gradient(150deg, #32201e, #21151a);
+}
+
+:root[data-theme="red-sox"] .app-shell[data-sport] .sports-facts-masthead {
+  background: linear-gradient(100deg, #26362b, #223324 50%, #18291c) !important;
+}
+
+:root[data-theme="red-sox"] body .app-shell[data-sport] .table-shell th:is([aria-sort="ascending"], [aria-sort="descending"]) {
+  background: #36242a !important;
+  box-shadow: inset 0 -2px #f5a8ac;
+}
+
+:root[data-theme="red-sox"] body .detail-drawer .drawer-head {
+  color: var(--club-masthead-ink);
+  background: #1e3127;
+  border-bottom-color: var(--club-scoreboard-rule);
+}
+
+/* Rogers Centre roof ribs over sky-blue glass and an ice-white scorecard. */
+:root[data-theme="blue-jays"] {
+  --club-venue-position: 48% 24%;
+  --club-venue-width: 85%;
+  --club-venue-filter: brightness(.81) saturate(.88);
+  --club-masthead-type: 800 clamp(24px, 3.25vw, 50px)/1.04 Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #e6f5ff;
+  --club-masthead-tracking: -.035em;
+  --club-scoreboard-rule: #92caff;
+  --club-scoreboard-material:
+    repeating-radial-gradient(ellipse at 108% 150%, #134a8e14 0 1px, transparent 2px 15px),
+    linear-gradient(132deg, #ffffffa6, #c8e5f959);
+  --club-library-material:
+    repeating-radial-gradient(ellipse at 88% 115%, #8bbbe810 0 1px, transparent 2px 31px),
+    linear-gradient(160deg, #77b9f21c, transparent 62%);
+}
+
+:root[data-theme="blue-jays"] .sports-facts-masthead .sports-facts {
+  border-color: #92caff99;
+  border-radius: 18px 18px 5px 5px;
+}
+
+:root[data-theme="blue-jays"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #163453 !important;
+  box-shadow: inset 0 -2px #ee6d77;
+}
+
+:root[data-theme="blue-jays"] .detail-drawer > .drawer-head {
+  background:
+    repeating-radial-gradient(ellipse at 94% 170%, #a3d8ff18 0 1px, transparent 2px 14px),
+    linear-gradient(118deg, #163453, #0b1727 78%);
+  border-bottom-color: var(--club-scoreboard-rule);
+}
+
+/* Wrigley seat green, cream score paper, and a marquee-red sort marker. */
+:root[data-theme="cubs"] {
+  --club-venue-position: 50% 40%;
+  --club-venue-width: 76%;
+  --club-venue-filter: brightness(.89) saturate(.92);
+  --club-masthead-type: 700 clamp(27px, 3.45vw, 53px)/1.02 Georgia, serif;
+  --club-masthead-ink: #fff3cf;
+  --club-masthead-tracking: -.04em;
+  --club-scoreboard-rule: #a6c997;
+  --club-scoreboard-material:
+    repeating-linear-gradient(0deg, #2e614824 0 1px, transparent 1px 22px),
+    linear-gradient(120deg, #fcf7e7, #e8f0df);
+  --club-library-material:
+    linear-gradient(180deg, #234c383d, transparent 54%),
+    repeating-linear-gradient(0deg, #a6c99719 0 1px, transparent 1px 30px),
+    repeating-linear-gradient(90deg, #a6c9970d 0 1px, transparent 1px 60px);
+}
+
+:root[data-theme="cubs"] .table-shell th[aria-sort]:not([aria-sort="none"]) .sort-button {
+  text-decoration: underline solid #ff9d91 2px;
+  text-underline-offset: .24em;
+}
+
+:root[data-theme="cubs"] .detail-drawer > .drawer-head {
+  background: linear-gradient(112deg, #163c2e, #10223d 76%);
+  border-block-end-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="cubs"] .detail-drawer .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+:root[data-theme="cubs"] .detail-drawer .drawer-head .icon-button:is(:hover, :focus-visible) {
+  background: #254f3d;
+  outline-color: #a6c997;
+}
+
+/* Basketball */
+
+/* The Garden’s maple court, orange paint, and deep-blue scorecards. */
+:root[data-theme="knicks"] {
+  --club-venue-position: 59% 56%;
+  --club-venue-width: 82%;
+  --club-venue-filter: brightness(.82) saturate(.91);
+  --club-masthead-type: italic 850 clamp(27px, 3.45vw, 54px)/1.02 Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #fff2de;
+  --club-masthead-tracking: -.065em;
+  --club-scoreboard-rule: #ffad68;
+  --club-scoreboard-material:
+    linear-gradient(90deg, #ffa46328 0 2px, transparent 2px),
+    repeating-linear-gradient(0deg, #ffcd9620 0 1px, transparent 1px 13px, #a36c381b 13px 25px);
+  --club-library-material:
+    repeating-linear-gradient(90deg, #8ab4e316 0 1px, transparent 1px 46px),
+    repeating-linear-gradient(0deg, #df946c19 0 1px, transparent 1px 31px);
+}
+
+:root[data-theme="knicks"] .table-shell th[aria-sort]:not([aria-sort="none"]) .sort-button {
+  text-decoration: underline 2px var(--club-scoreboard-rule);
+  text-underline-offset: .24em;
+}
+
+:root[data-theme="knicks"] .detail-drawer > .drawer-head {
+  background:
+    repeating-linear-gradient(0deg, #78452515 0 1px, transparent 1px 14px),
+    linear-gradient(110deg, #fff4dc, #f6d7aa);
+  border-block-end-color: #b75921;
+  box-shadow: inset 0 -2px #b759212e;
+}
+
+:root[data-theme="knicks"] .detail-drawer .drawer-head :is(h2, .icon-button) {
+  color: #102640;
+}
+
+:root[data-theme="knicks"] .detail-drawer .drawer-head .icon-button:is(:hover, :focus-visible) {
+  background: #f0c48a;
+  outline-color: #844519;
+}
+
+/* Purple arena velvet with warm spotlights and a brushed gold score rail. */
+:root[data-theme="lakers"] {
+  --club-venue-position: 54% 56%;
+  --club-venue-width: 82%;
+  --club-venue-filter: brightness(.82) sepia(.22) saturate(.9);
+  --club-masthead-type: italic 800 clamp(28px, 3.7vw, 56px)/1 Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #ffe5ad;
+  --club-masthead-tracking: -.055em;
+  --club-scoreboard-rule: #d9ae58;
+  --club-scoreboard-material:
+    radial-gradient(ellipse at 16% -8%, #9a64cf46, transparent 68%),
+    repeating-linear-gradient(0deg, #ffe0a510 0 1px, transparent 1px 12px);
+  --club-library-material:
+    radial-gradient(ellipse at 72% 0%, #7144a338, transparent 72%),
+    repeating-linear-gradient(0deg, #d9ae5811 0 1px, transparent 1px 28px);
+}
+
+:root[data-theme="lakers"] .sports-facts-masthead .sports-facts {
+  background: #211536;
+  border-color: #d9ae5880;
+  box-shadow: inset 0 -2px #d9ae585e, 0 3px 12px #110b24a6;
+}
+
+:root[data-theme="lakers"] .table-shell th[aria-sort]:not([aria-sort="none"]) .sort-button {
+  text-decoration: underline solid var(--club-scoreboard-rule) 2px;
+  text-underline-offset: .23em;
+}
+
+:root[data-theme="lakers"] .detail-drawer > .drawer-head {
+  background:
+    radial-gradient(ellipse at 24% 0%, #8553ad33, transparent 76%),
+    linear-gradient(108deg, #302049, #171127);
+  border-block-end-color: #d9ae5880;
+}
+
+:root[data-theme="lakers"] .detail-drawer .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+/* Catenary curves and narrow blue piers frame the Chase Center photo. */
+:root[data-theme="warriors"] {
+  --club-venue-position: 55% 58%;
+  --club-venue-width: 82%;
+  --club-venue-filter: brightness(.82) saturate(.9);
+  --club-masthead-type: 850 clamp(24px, 3.3vw, 52px)/1.03 Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #fff2bf;
+  --club-masthead-tracking: -.047em;
+  --club-scoreboard-rule: #e6bd52;
+  --club-scoreboard-material:
+    radial-gradient(ellipse at 54% -28%, transparent 62%, #f3ce6a39 63%, transparent 64%),
+    repeating-linear-gradient(90deg, #8ab6ed12 0 1px, transparent 1px 27px),
+    linear-gradient(125deg, #245aa62e, transparent 72%);
+  --club-library-material:
+    radial-gradient(ellipse at 74% -32%, transparent 54%, #639ce51a 54.4%, transparent 54.8%),
+    repeating-linear-gradient(90deg, #6998d111 0 1px, transparent 1px 39px);
+}
+
+:root[data-theme="warriors"] .sports-facts-masthead .sports-facts {
+  border-color: #82aee285;
+  box-shadow: inset 0 -2px #e6bd5266;
+}
+
+:root[data-theme="warriors"] .table-shell th:is([aria-sort="ascending"], [aria-sort="descending"]) .sort-button {
+  text-decoration: underline solid var(--club-scoreboard-rule) 2px;
+  text-underline-offset: .24em;
+}
+
+:root[data-theme="warriors"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), linear-gradient(118deg, #193963, #0b192e 78%);
+  border-bottom-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="warriors"] .detail-drawer > .drawer-head h2 {
+  color: var(--club-masthead-ink);
+}
+
+/* United Center scoreboard in blackened steel and enamel red. */
+:root[data-theme="bulls"] {
+  --club-venue-position: 48% 45%;
+  --club-venue-width: 82%;
+  --club-venue-filter: brightness(.77) saturate(.8) contrast(1.08);
+  --club-masthead-type: 800 clamp(27px, 3.55vw, 54px)/1.02 Impact, "Arial Narrow", Manrope, sans-serif;
+  --club-masthead-ink: #fff2ee;
+  --club-masthead-tracking: .025em;
+  --club-scoreboard-rule: #f48594;
+  --club-scoreboard-material:
+    linear-gradient(90deg, #c622484d, transparent 36%),
+    repeating-linear-gradient(0deg, #f5c6cf10 0 1px, transparent 1px 6px),
+    linear-gradient(125deg, #322229, #181519 75%);
+  --club-library-material:
+    repeating-linear-gradient(0deg, #f0a9b518 0 1px, transparent 1px 31px),
+    repeating-linear-gradient(90deg, #f0a9b50d 0 1px, transparent 1px 68px),
+    linear-gradient(110deg, #321821, #1a181e 65%);
+}
+
+:root[data-theme="bulls"] .sports-name-lockup > strong {
+  text-transform: uppercase;
+}
+
+:root[data-theme="bulls"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #481b29 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="bulls"] .detail-drawer > .drawer-head {
+  background:
+    linear-gradient(90deg, #86233c42, transparent 43%),
+    repeating-linear-gradient(0deg, #f5c6cf0b 0 1px, transparent 1px 7px),
+    #241b21;
+  border-bottom-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="bulls"] .detail-drawer > .drawer-head h2 {
+  color: var(--club-masthead-ink);
+}
+
+/* Wine enamel with a brushed-gold rim and a wide view of the arena roof. */
+:root[data-theme="cavaliers"] {
+  --club-venue-position: 56% 41%;
+  --club-venue-width: 77%;
+  --club-venue-filter: brightness(.71) sepia(.13) saturate(.92);
+  --club-masthead-type: 700 clamp(24px, 3.2vw, 51px)/1.02 Georgia, serif;
+  --club-masthead-ink: #ffebbf;
+  --club-masthead-tracking: -.045em;
+  --club-scoreboard-rule: #e8b662;
+  --club-scoreboard-material:
+    linear-gradient(112deg, #b96c4224, #8c20492e 32%, transparent 69%),
+    repeating-linear-gradient(135deg, #ffd99112 0 1px, transparent 1px 21px);
+  --club-library-material:
+    linear-gradient(90deg, #741b3e4a, transparent 64%),
+    repeating-linear-gradient(0deg, #f5c67c14 0 1px, transparent 1px 32px);
+}
+
+:root[data-theme="cavaliers"] .sports-facts-masthead .sports-facts {
+  border-color: #cf9e59;
+  background: #310e25;
+  box-shadow: inset 0 0 0 2px #f2c67324, 0 4px 12px #22071d70;
+}
+
+:root[data-theme="cavaliers"] .table-shell th[aria-sort]:not([aria-sort="none"]) .sort-button {
+  text-decoration: underline solid var(--club-scoreboard-rule) 2px;
+  text-underline-offset: .27em;
+}
+
+:root[data-theme="cavaliers"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), linear-gradient(110deg, #4a122d, #251025);
+  border-block-end-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="cavaliers"] .detail-drawer .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+/* Charcoal arena glass with a warm line across the scoreboard. */
+:root[data-theme="heat"] {
+  --club-venue-position: 55% 58%;
+  --club-venue-width: 80%;
+  --club-venue-filter: brightness(.69) sepia(.25) saturate(1.12);
+  --club-masthead-type: italic 900 clamp(28px, 3.6vw, 54px)/1 Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #ffe9d4;
+  --club-masthead-tracking: -.042em;
+  --club-scoreboard-rule: #fb9470;
+  --club-card: linear-gradient(155deg, #322021, #1c171d 78%);
+  --club-scoreboard-material:
+    linear-gradient(154deg, transparent 62%, #f46c482d 62.2% 63%, transparent 63.2%),
+    radial-gradient(ellipse at 105% -18%, #b9273c41, transparent 72%);
+  --club-library-material:
+    linear-gradient(154deg, transparent 62%, #f46c4818 62.1% 62.45%, transparent 62.55%),
+    radial-gradient(ellipse at 100% 103%, #9b243d32, transparent 61%);
+}
+
+:root[data-theme="heat"] .sports-facts-masthead .sports-facts {
+  background: #24151b;
+  border-color: #c95146;
+  box-shadow: inset 0 -2px #fb94706e, 0 4px 12px #11070c9e;
+}
+
+:root[data-theme="heat"] .table-shell th:is([aria-sort="ascending"], [aria-sort="descending"]) .sort-button {
+  text-decoration: underline 2px solid var(--club-scoreboard-rule);
+  text-underline-offset: .24em;
+}
+
+:root[data-theme="heat"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), linear-gradient(118deg, #341922, #191419);
+  border-block-end-color: #c95146;
+}
+
+:root[data-theme="heat"] .detail-drawer .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+/* Football */
+
+/* MetLife's painted end zone and sideline chalk on Big Blue. */
+:root[data-theme="giants"] {
+  --club-venue-position: 58% 29%;
+  --club-venue-width: 79%;
+  --club-venue-filter: brightness(.75) saturate(.88);
+  --club-masthead-type: 800 clamp(28px, 3.5vw, 54px)/1 "Arial Black", Impact, Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #eef6ff;
+  --club-masthead-tracking: .035em;
+  --club-scoreboard-rule: #9bc3ff;
+  --club-scoreboard-material:
+    linear-gradient(90deg, #cfdeff24 0 2px, transparent 2px),
+    repeating-linear-gradient(90deg, transparent 0 20px, #c6dcff14 20px 21px);
+  --club-library-material:
+    repeating-linear-gradient(90deg, transparent 0 63px, #a8c5f516 63px 64px),
+    repeating-linear-gradient(0deg, transparent 0 31px, #a8c5f50b 31px 32px);
+}
+
+:root[data-theme="giants"] .sports-masthead-title .sports-name-lockup > strong {
+  text-transform: uppercase;
+  text-shadow: 0 2px #081a3e;
+}
+
+:root[data-theme="giants"] .app-shell[data-sport] .table-shell thead th[aria-sort]:not([aria-sort="none"]) {
+  background: #102b55 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="giants"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), linear-gradient(105deg, #102b55, #091a3d 74%);
+  border-bottom-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="giants"] .detail-drawer > .drawer-head h2 {
+  color: var(--club-masthead-ink);
+}
+
+/* Silver roof trusses and navy scoreboard lettering. */
+:root[data-theme="cowboys"] {
+  --club-venue-position: 46% 51%;
+  --club-venue-width: 77%;
+  --club-venue-filter: brightness(.86) saturate(.72);
+  --club-masthead-type: 800 clamp(26px, 3.3vw, 52px)/1.02 "Arial Black", Manrope, sans-serif;
+  --club-masthead-ink: #102745;
+  --club-masthead-tracking: -.035em;
+  --club-scoreboard-rule: #b2c8df;
+  --club-scoreboard-material:
+    linear-gradient(126deg, transparent 68%, #36547317 68% 68.5%, transparent 68.5%),
+    linear-gradient(52deg, transparent 74%, #3654731f 74% 74.5%, transparent 74.5%),
+    repeating-linear-gradient(0deg, #32557508 0 1px, transparent 1px 4px);
+  --club-library-material:
+    repeating-linear-gradient(0deg, transparent 0 35px, #a8c0dc16 35px 36px),
+    repeating-linear-gradient(126deg, transparent 0 49px, #b2c8df12 49px 50px);
+}
+
+:root[data-theme="cowboys"] .sports-facts-masthead .sports-facts {
+  border-color: #b2c8df;
+  box-shadow: inset 0 -2px #9cb5d447;
+}
+
+:root[data-theme="cowboys"] .app-shell[data-sport] .table-shell thead th[aria-sort]:not([aria-sort="none"]) {
+  background: #183454 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="cowboys"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), linear-gradient(115deg, #f7fafc, #c9d8e8);
+  border-bottom-color: #8da8c4;
+}
+
+:root[data-theme="cowboys"] .detail-drawer .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+:root[data-theme="cowboys"] .detail-drawer .drawer-head .icon-button:is(:hover, :focus-visible) {
+  background: #d8e5f0;
+  outline-color: #174674;
+}
+
+/* Midnight green scoreboard enamel and brushed silver wing lines. */
+:root[data-theme="eagles"] {
+  --club-venue-position: 50% 56%;
+  --club-venue-width: 81%;
+  --club-venue-filter: brightness(.77) saturate(.83);
+  --club-masthead-type: 800 clamp(25px, 3.3vw, 52px)/1.02 Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #e8f6f3;
+  --club-masthead-tracking: -.035em;
+  --club-scoreboard-rule: #a9ced0;
+  --club-scoreboard-material:
+    linear-gradient(151deg, transparent 0 72%, #a9ced02e 72% 73%, transparent 73% 77%, #a9ced017 77% 78%, transparent 78%),
+    linear-gradient(110deg, #16495166, transparent 70%);
+  --club-library-material:
+    repeating-linear-gradient(151deg, transparent 0 36px, #9bc6cb0d 36px 37px, transparent 37px 68px),
+    linear-gradient(172deg, #1b56603d, transparent 62%);
+}
+
+:root[data-theme="eagles"] .sports-facts-masthead .sports-facts {
+  border-color: #9dc7ca66;
+  box-shadow: inset 0 -2px #9dc7ca50, 0 3px 12px #030f1a82;
+}
+
+:root[data-theme="eagles"] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #183841 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="eagles"] .table-shell th[aria-sort]:not([aria-sort="none"]) .sort-button {
+  color: var(--club-masthead-ink);
+}
+
+:root[data-theme="eagles"] .detail-drawer > .drawer-head {
+  color: var(--club-masthead-ink);
+  background: var(--club-scoreboard-material), linear-gradient(105deg, #122e38, #071622 82%);
+  border-block-end-color: var(--club-scoreboard-rule);
+}
+
+/* Navy pennant lettering with brushed silver press rules. */
+:root[data-theme="patriots"] {
+  --club-venue-position: 56% 52%;
+  --club-venue-width: 76%;
+  --club-venue-filter: brightness(.8) saturate(.74);
+  --club-masthead-type: italic 700 clamp(26px, 3.45vw, 52px)/1.04 Georgia, serif;
+  --club-masthead-ink: #edf3fa;
+  --club-masthead-tracking: -.042em;
+  --club-scoreboard-rule: #aebfd5;
+  --club-scoreboard-material:
+    linear-gradient(154deg, #adbed81b, transparent 48%),
+    repeating-linear-gradient(0deg, #b8cbe010 0 1px, transparent 1px 4px);
+  --club-library-material:
+    repeating-linear-gradient(0deg, #b8cbe013 0 1px, transparent 1px 32px),
+    linear-gradient(155deg, #23426340, transparent 68%);
+}
+
+:root[data-theme="patriots"] .sports-facts-masthead .sports-facts {
+  border-color: #8e9fb7;
+  border-radius: 2px 12px 2px 2px;
+  box-shadow: inset 0 -1px #bc3954;
+}
+
+:root[data-theme="patriots"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #172d48 !important;
+  box-shadow: inset 0 -2px #f27e91;
+}
+
+:root[data-theme="patriots"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), linear-gradient(125deg, #18324f, #0a1729 76%);
+  border-bottom-color: #8e9fb7;
+}
+
+:root[data-theme="patriots"] .detail-drawer > .drawer-head h2 {
+  color: var(--club-masthead-ink);
+}
+
+/* Arrowhead's red seating bowl and the gold markings of a field scoreboard. */
+:root[data-theme="chiefs"] {
+  --club-venue-position: 54% 53%;
+  --club-venue-width: 80%;
+  --club-venue-filter: brightness(.83) saturate(1.16);
+  --club-masthead-type: italic 900 clamp(25px, 3.6vw, 55px)/1 Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #fff2d4;
+  --club-masthead-tracking: -.05em;
+  --club-scoreboard-rule: #ffc96e;
+  --club-scoreboard-material:
+    repeating-linear-gradient(66deg, transparent 0 35px, #ffda8e16 35px 37px, transparent 37px 72px),
+    linear-gradient(113deg, #761e31, #371221 67%, #23111c);
+  --club-library-material:
+    repeating-linear-gradient(90deg, #ffda8e13 0 1px, transparent 1px 49px),
+    linear-gradient(115deg, #69162c42, transparent 67%);
+}
+
+:root[data-theme="chiefs"] .sports-facts-masthead .sports-facts {
+  border-color: #e1ae62a6;
+  box-shadow: inset 0 -2px #ffc96e66;
+}
+
+:root[data-theme="chiefs"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #621b30 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="chiefs"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material);
+  border-block-end-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="chiefs"] .detail-drawer > .drawer-head h2 {
+  color: var(--club-masthead-ink);
+}
+
+/* Brushed Pittsburgh steel and the stadium's yellow seating rows. */
+:root[data-theme="steelers"] {
+  --club-venue-position: 54% 61%;
+  --club-venue-width: 84%;
+  --club-venue-filter: brightness(.77) saturate(.82) contrast(1.05);
+  --club-masthead-type: 800 clamp(23px, 3.55vw, 54px)/1.02 Impact, "Arial Narrow", Manrope, sans-serif;
+  --club-masthead-ink: #fff1c2;
+  --club-masthead-tracking: .025em;
+  --club-scoreboard-rule: #ffcd49;
+  --club-scoreboard-material:
+    linear-gradient(90deg, #ffcd492b, transparent 25%),
+    repeating-linear-gradient(0deg, #c3cfde17 0 1px, transparent 1px 5px),
+    linear-gradient(116deg, #252b33, #111820 74%);
+  --club-library-material:
+    repeating-linear-gradient(90deg, #b9c6cf16 0 1px, transparent 1px 70px),
+    repeating-linear-gradient(0deg, #b9c6cf15 0 1px, transparent 1px 27px);
+}
+
+:root[data-theme="steelers"] .sports-name-lockup > strong {
+  text-transform: uppercase;
+}
+
+:root[data-theme="steelers"] .sports-facts-masthead .sports-facts {
+  border-bottom-color: var(--club-scoreboard-rule);
+  border-radius: 2px;
+}
+
+:root[data-theme="steelers"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #373121 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="steelers"] .detail-drawer > .drawer-head {
+  background:
+    repeating-linear-gradient(0deg, #c3cfde12 0 1px, transparent 1px 5px),
+    linear-gradient(115deg, #2b323b, #141c25 78%);
+  border-bottom-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="steelers"] .detail-drawer > .drawer-head h2 {
+  color: var(--club-masthead-ink);
+}
+
+/* Hockey */
+
+/* Broadway shield stripes over clean Garden ice. */
+:root[data-theme="rangers"] {
+  --club-venue-position: 52% 48%;
+  --club-venue-width: 79%;
+  --club-venue-filter: brightness(.76) saturate(.82);
+  --club-masthead-type: italic 900 clamp(26px, 3.5vw, 53px)/1.02 Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #f3f8ff;
+  --club-masthead-tracking: -.044em;
+  --club-scoreboard-rule: #a7c8ff;
+  --club-scoreboard-material:
+    linear-gradient(135deg, transparent 70%, #1d4f9b18 70% 72%, transparent 72% 75%, #b8203b19 75% 76%, transparent 76%),
+    linear-gradient(175deg, #ffffffb0, #dceaff60);
+  --club-library-material:
+    repeating-linear-gradient(135deg, #729cda13 0 1px, transparent 1px 31px),
+    linear-gradient(135deg, #2b509220, transparent 65%);
+}
+
+:root[data-theme="rangers"] .sports-facts-masthead .sports-facts {
+  border-color: #a7c8ff9c;
+  border-radius: 4px 4px 12px 12px;
+  box-shadow: inset 0 -2px #d5445e;
+}
+
+:root[data-theme="rangers"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #17386c !important;
+  box-shadow: inset 0 -2px #ef7486;
+}
+
+:root[data-theme="rangers"] .detail-drawer > .drawer-head {
+  background:
+    linear-gradient(135deg, transparent 80%, #78a7ef38 80% 82%, transparent 82% 84%, #e0556c50 84% 85%, transparent 85%),
+    linear-gradient(105deg, #17386c, #101f3b 78%);
+  border-block-end-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="rangers"] .detail-drawer > .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+/* Scarlet rink bands and the United Center concourse. */
+:root[data-theme="blackhawks"] {
+  --club-venue-position: 67% 27%;
+  --club-venue-width: 80%;
+  --club-venue-filter: brightness(.78) saturate(.93);
+  --club-masthead-type: 900 clamp(24px, 3.4vw, 50px)/1.02 Manrope, system-ui, sans-serif;
+  --club-masthead-ink: #fff3e2;
+  --club-masthead-tracking: -.042em;
+  --club-scoreboard-rule: #f18999;
+  --club-scoreboard-material:
+    linear-gradient(to top, #f06e852b 2px, transparent 2px 5px, #f06e8520 5px 6px, transparent 6px),
+    repeating-linear-gradient(100deg, #f1c1c80a 0 1px, transparent 1px 13px);
+  --club-library-material:
+    repeating-linear-gradient(0deg, #f6b8ba0d 0 1px, transparent 1px 28px),
+    linear-gradient(110deg, #7a1b3029, transparent 68%);
+}
+
+:root[data-theme="blackhawks"] .sports-facts-masthead .sports-facts {
+  border-block-end: 3px double var(--club-scoreboard-rule);
+}
+
+:root[data-theme="blackhawks"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #45202c !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="blackhawks"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), linear-gradient(110deg, #3c1824, #21131b 78%);
+  border-block-end-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="blackhawks"] .detail-drawer > .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+/* Carbon panels and frozen-gold chevrons over the PPG Paints Arena rink. */
+:root[data-theme="penguins"] {
+  --club-venue-position: 52% 64%;
+  --club-venue-width: 83%;
+  --club-venue-filter: brightness(.76) saturate(.74) contrast(1.08);
+  --club-masthead-type: italic 800 clamp(24px, 3.4vw, 52px)/1 "Arial Narrow", Impact, Manrope, sans-serif;
+  --club-masthead-ink: #fff0bf;
+  --club-masthead-tracking: -.035em;
+  --club-scoreboard-rule: #f3c94f;
+  --club-scoreboard-material:
+    linear-gradient(142deg, transparent 43%, #ffe39917 44% 46%, transparent 47%) right top / 66px 50% no-repeat,
+    linear-gradient(38deg, transparent 43%, #ffe39917 44% 46%, transparent 47%) right bottom / 66px 50% no-repeat,
+    repeating-linear-gradient(132deg, #a5c4de0a 0 1px, transparent 1px 7px),
+    linear-gradient(118deg, #1b2838, #0c121c 72%);
+  --club-library-material:
+    repeating-linear-gradient(0deg, #a2c7e113 0 1px, transparent 1px 27px),
+    radial-gradient(ellipse at 100% 104%, #80adca16, transparent 60%);
+}
+
+:root[data-theme="penguins"] .sports-facts-masthead .sports-facts {
+  border-color: #c4d4e277;
+  border-bottom-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="penguins"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #263245 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="penguins"] .detail-drawer > .drawer-head {
+  background:
+    repeating-linear-gradient(132deg, #a5c4de0c 0 1px, transparent 1px 7px),
+    linear-gradient(110deg, #223045, #101722 82%);
+  border-bottom-color: var(--club-scoreboard-rule);
+}
+
+:root[data-theme="penguins"] .detail-drawer > .drawer-head h2 {
+  color: var(--club-masthead-ink);
+}
+
+/* Bronze spoked wheels and frosted stock frame TD Garden's facade. */
+:root[data-theme="bruins"] {
+  --club-venue-position: 58% 56%;
+  --club-venue-width: 76%;
+  --club-venue-filter: brightness(.87) contrast(1.07) saturate(.75);
+  --club-masthead-type: 800 clamp(25px, 3.55vw, 54px)/1.02 Georgia, serif;
+  --club-masthead-ink: #251a08;
+  --club-masthead-tracking: -.055em;
+  --club-scoreboard-rule: #fac960;
+  --club-scoreboard-material:
+    repeating-conic-gradient(at 94% 118%, #68461013 0deg 1deg, transparent 1deg 30deg),
+    repeating-radial-gradient(circle at 94% 118%, #49311215 0 1px, transparent 1px 24px),
+    linear-gradient(125deg, #fffefb, #edf4fa);
+  --club-library-material:
+    repeating-radial-gradient(circle at 94% 74%, #dceeff10 0 1px, transparent 1px 42px),
+    linear-gradient(155deg, #bf9b4a13, transparent 68%);
+}
+
+:root[data-theme="bruins"] .sports-facts-masthead .sports-facts {
+  border-color: #fac96099;
+  box-shadow: inset 0 -1px #fac96080;
+}
+
+:root[data-theme="bruins"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #262018 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="bruins"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material);
+  border-bottom-color: #aa7421;
+}
+
+:root[data-theme="bruins"] .detail-drawer > .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+:root[data-theme="bruins"] .detail-drawer > .drawer-head .icon-button:is(:hover, :focus-visible) {
+  background: #f2e4c3;
+  outline-color: #815411;
+}
+
+/* Winter engraving and nickel rules around Scotiabank Arena’s center ice. */
+:root[data-theme="maple-leafs"] {
+  --club-venue-position: 52% 81%;
+  --club-venue-width: 83%;
+  --club-venue-filter: brightness(.96) saturate(.73);
+  --club-masthead-type: 700 clamp(24px, 3.45vw, 53px)/1.03 Georgia, serif;
+  --club-masthead-ink: #0a2852;
+  --club-masthead-tracking: -.045em;
+  --club-scoreboard-rule: #e0eeff;
+  --club-scoreboard-material:
+    repeating-linear-gradient(148deg, #30578219 0 1px, transparent 1px 9px),
+    linear-gradient(117deg, #ffffffba, #c8daee4f 64%, #faffffac);
+  --club-library-material:
+    repeating-linear-gradient(148deg, #adc9ed10 0 1px, transparent 1px 19px),
+    linear-gradient(134deg, #23456937, transparent 68%);
+}
+
+:root[data-theme="maple-leafs"] .sports-facts-masthead .sports-facts {
+  border-color: #b0c6e0;
+  box-shadow: inset 0 -1px #daeaff6b, 0 3px 14px #08152a36;
+}
+
+:root[data-theme="maple-leafs"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #254872 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="maple-leafs"] .detail-drawer > .drawer-head {
+  background:
+    repeating-linear-gradient(148deg, #30578213 0 1px, transparent 1px 9px),
+    linear-gradient(117deg, #f5faff, #d3e4f7);
+  border-block-end-color: #91abc8;
+}
+
+:root[data-theme="maple-leafs"] .detail-drawer > .drawer-head :is(h2, .icon-button) {
+  color: var(--club-masthead-ink);
+}
+
+:root[data-theme="maple-leafs"] .detail-drawer > .drawer-head .icon-button:is(:hover, :focus-visible) {
+  background: #bed4ee;
+  outline-color: var(--club-masthead-ink);
+}
+
+/* Bell Centre ice and ruled red-and-blue scorebook stock. */
+:root[data-theme="canadiens"] {
+  --club-venue-position: 46% 66%;
+  --club-venue-width: 83%;
+  --club-venue-filter: brightness(.72) saturate(.9);
+  --club-masthead-type: 700 clamp(24px, 3.4vw, 50px)/1.02 Georgia, serif;
+  --club-masthead-ink: #fff0da;
+  --club-masthead-tracking: -.045em;
+  --club-scoreboard-rule: #ffabb4;
+  --club-scoreboard-material:
+    linear-gradient(90deg, transparent 6px, #af1e2d36 6px 8px, #19216824 8px 10px, transparent 10px),
+    repeating-linear-gradient(0deg, #19216813 0 1px, transparent 1px 19px),
+    linear-gradient(112deg, #fff0d9dc, #fff9ed91);
+  --club-library-material:
+    repeating-linear-gradient(0deg, #a3b8ed19 0 1px, transparent 1px 27px),
+    linear-gradient(115deg, #af1e2d25, transparent 58%, #19216845);
+}
+
+:root[data-theme="canadiens"] .sports-facts-masthead .sports-facts {
+  border-block-end: 3px double var(--club-scoreboard-rule);
+}
+
+:root[data-theme="canadiens"] .app-shell[data-sport] .table-shell th[aria-sort]:not([aria-sort="none"]) {
+  background: #252c58 !important;
+  box-shadow: inset 0 -2px var(--club-scoreboard-rule);
+}
+
+:root[data-theme="canadiens"] .detail-drawer > .drawer-head {
+  background: var(--club-scoreboard-material), #fff6e4;
+  border-block-end-color: #971f35;
+}
+
+:root[data-theme="canadiens"] .detail-drawer > .drawer-head :is(h2, .icon-button) {
+  color: #192168;
+}
+
+:root[data-theme="canadiens"] .detail-drawer > .drawer-head .icon-button:is(:hover, :focus-visible) {
+  background: #efced0;
+  outline-color: #971f35;
+}

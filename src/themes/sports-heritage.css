@@ -1,4 +1,111 @@
 /* Factual club heritage; team-specific palettes, venue art and motifs stay local. */
+.app-shell[data-sport] .sports-facts-masthead {
+  overflow: hidden;
+}
+.app-shell[data-sport] .sports-facts-masthead > .sports-venue-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: var(--club-venue-width, 78%);
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, transparent, #000 60%);
+}
+.sports-venue-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--club-venue-position, 50% 48%);
+  filter: var(--club-venue-filter, brightness(.72) saturate(.85));
+}
+.app-shell[data-sport] .sports-masthead-title {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+.app-shell[data-sport] .sports-masthead-title .sports-name-lockup > strong {
+  max-width: 100%;
+  color: var(--club-masthead-ink, var(--club-card-ink));
+  font: var(--club-masthead-type, 800 clamp(24px, 3.25vw, 52px)/1.02 Manrope, system-ui, sans-serif);
+  letter-spacing: var(--club-masthead-tracking, -.055em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-shell[data-sport] .sports-name-lockup > span {
+  margin-bottom: 2px;
+}
+.app-shell[data-sport] .sports-facts-masthead > :is(.sports-motif,.mets-skyline,.yankees-masthead-art) {
+  pointer-events: none;
+  opacity: .19;
+}
+.app-shell[data-sport] .workspace .table-shell {
+  background: var(--club-library-material, var(--club-pattern)), var(--surface) !important;
+}
+.app-shell[data-sport] .workspace .table-shell thead th {
+  border-bottom-color: var(--club-scoreboard-rule, var(--club-edge)) !important;
+}
+.app-shell[data-sport] .table-shell .state-badge {
+  letter-spacing: 0;
+}
+.app-shell[data-sport] .sidebar .nav-item.active {
+  border-bottom: 1px solid var(--club-scoreboard-rule, var(--club-edge));
+}
+.app-shell[data-sport] .workspace .stats-grid .stat-card {
+  background: var(--club-scoreboard-material, var(--club-pattern)), var(--club-card) !important;
+}
+.app-shell[data-sport] .mobile-transfer {
+  border-inline-start: 2px solid var(--club-scoreboard-rule, var(--club-edge));
+}
+@media (min-width: 1050px) and (min-height: 761px) {
+  .app-shell[data-sport] .workspace > .sports-facts-masthead {
+    min-height: 126px !important;
+    padding-inline: clamp(18px, 2.5vw, 36px) !important;
+  }
+  :root[data-theme] body .app-shell[data-sport] .workspace > .stats-grid .stat-card:nth-child(n) {
+    display: flex !important;
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    min-height: 98px !important;
+    height: auto !important;
+    gap: clamp(8px, 1.1vw, 17px) !important;
+    padding: 13px 14px 23px !important;
+  }
+  :root[data-theme] body .app-shell[data-sport] .workspace > .stats-grid .stat-card > :nth-child(2) {
+    position: static !important;
+    align-items: flex-start !important;
+    min-width: 0;
+    width: auto !important;
+    text-align: start !important;
+  }
+  :root[data-theme] body .app-shell[data-sport] .workspace > .stats-grid .stat-card > .stat-spark {
+    position: absolute !important;
+    inset: auto 12px 7px !important;
+    width: calc(100% - 24px) !important;
+    height: 11px !important;
+    margin: 0 !important;
+  }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .app-shell[data-sport] .sports-facts-masthead .sports-masthead-title {
+    flex: 1 1 125px !important;
+  }
+  .app-shell[data-sport] .sports-facts-masthead .sports-facts {
+    flex: 0 0 auto;
+  }
+}
+@media (max-width: 760px) {
+  .app-shell[data-sport] .sports-facts-masthead > .sports-venue-art {
+    width: 100%;
+    mask-image: none;
+  }
+  .app-shell[data-sport] .sports-facts-masthead .sports-facts {
+    margin: 0;
+    background: #071326ed;
+  }
+}
+
 .sports-facts-masthead .sports-facts strong { -webkit-text-stroke:0!important; padding-right:0!important; }
 :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-facts-masthead {
   display:flex; align-items:center; justify-content:space-between!important; flex:none;
@@ -10,20 +117,8 @@
   border:1px solid #ffffff20; border-radius:2px;
 }
 :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-facts-masthead .sports-masthead-title { display:flex!important; align-items:center!important; gap:14px!important; flex:none; justify-content:flex-start; }
-:root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-stadium-frame {
-  position:relative; width:92px; height:52px; flex:none;
-  border-radius:4px; overflow:hidden;
-  border:1px solid #ffffff40;
-  box-shadow:0 3px 10px #00000080, inset 0 0 0 1px #ffffff20;
-  background:#071326;
-}
-:root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-stadium-thumb {
-  width:100%!important; height:100%!important; object-fit:cover!important; display:block!important;
-  filter:none!important;
-}
 :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-name-lockup { display:flex!important; flex-direction:column; align-items:flex-start!important; gap:4px!important; }
-:root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-name-lockup :is(span,small),
-:root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .yankees-masthead-lockup span {
+:root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-name-lockup :is(span,small) {
   color:#e1eaf6!important; background:#071326; padding:3px 6px;
   font:700 10px/1.5 'DM Mono',monospace!important; letter-spacing:.08em!important;
   text-transform:uppercase; border:1px solid #ffffff25; border-radius:3px;
@@ -42,9 +137,7 @@
 :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-title-banner { display:flex; align-items:center; gap:9px; flex:none; padding-left:14px; border-left:1px solid #a9bad0; }
 :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-title-banner strong { color:#fff!important; font:700 32px/1 Georgia,serif!important; letter-spacing:-.045em!important; text-shadow:none!important; }
 :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-title-banner small { color:#e1eaf6!important; font:700 9px/1.5 'DM Mono',monospace!important; letter-spacing:.025em!important; }
-:root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-title-caption { color:#e1eaf6; font:700 9px/1.5 'DM Mono',monospace; letter-spacing:.045em; margin-top:8px; padding:5px 7px; background:#071326; border:1px solid #a9bad055; border-top:2px solid var(--club-edge); border-radius:2px; }
 :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) :is(.sports-club-sport,.mets-identity-caption,.yankees-kicker) { color:#e1eaf6; background:#071326; padding:2px 5px; font:700 9px/1.5 'DM Mono',monospace; letter-spacing:.05em; text-transform:uppercase; }
-:root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sidebar.collapsed .sports-title-caption { display:none; }
 :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) body .workspace .stats-grid .stat-card>.stat-icon {
   position:relative; isolation:isolate; display:grid; place-items:center;
   width:40px!important; height:40px!important; flex:none; overflow:visible; border-radius:9px!important;
@@ -70,7 +163,7 @@
 }
 @media(max-width:760px) {
   :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-facts-masthead { display:flex!important; min-height:64px!important; padding:8px!important; margin-bottom:12px; }
-  :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-facts-masthead>:is(.sports-masthead-title,.sports-name-lockup,.yankees-masthead-lockup,.yankees-masthead-art,.sports-motif,.mets-skyline) { display:none!important; }
+  :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-facts-masthead>:is(.sports-masthead-title,.sports-name-lockup,.yankees-masthead-art,.sports-motif,.mets-skyline) { display:none!important; }
   :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-facts { width:100%; justify-content:space-between; gap:10px!important; padding:5px 7px; }
   :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-venue { align-items:flex-start; }
   :root:is([data-theme="yankees"],[data-theme="giants"],[data-theme="knicks"],[data-theme="dodgers"],[data-theme="red-sox"],[data-theme="blue-jays"],[data-theme="cubs"],[data-theme="lakers"],[data-theme="warriors"],[data-theme="bulls"],[data-theme="cavaliers"],[data-theme="heat"],[data-theme="cowboys"],[data-theme="eagles"],[data-theme="patriots"],[data-theme="chiefs"],[data-theme="steelers"],[data-theme="rangers"],[data-theme="blackhawks"],[data-theme="penguins"],[data-theme="bruins"],[data-theme="maple-leafs"],[data-theme="canadiens"],[data-theme="mets"]) .sports-venue strong { font-size:11px!important; }

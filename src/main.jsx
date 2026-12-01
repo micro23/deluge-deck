@@ -71,6 +71,7 @@ import { saveDaemonConfig, assertRemovalResult, torrentOptionConfig, assertTorre
 import { storage as localStorage } from './app/storage.js';
 import { APP_VERSION } from './app/version.js';
 import { REFRESH_OPTIONS, THEMES, THEME_CATEGORIES, THEME_ORDER } from './app/themes.js';
+import { SPORTS_CLUBS } from './app/sports-clubs.js';
 import { SportsIdentity, SportsMasthead } from './app/SportsIdentity.jsx';
 import { PaperRuling } from './app/PaperMasthead.jsx';
 import { SportsStatIcon } from './app/SportsStatIcon.jsx';
@@ -124,6 +125,8 @@ import './fit-columns.css';
 import './transfer-forms.css';
 import './themes/dashboard-density.css';
 import './torrent-details.css';
+import './themes/st-patricks.css';
+import './themes/club-surfaces.css';
 import { createPoller } from '../server/polling.mjs';
 
 const VERSION = APP_VERSION;
@@ -5747,6 +5750,7 @@ function App() {
   return (
     <div
       className={`app-shell ${theme === 'darkhand' ? `dh-dashboard dh-stats-${darkhandLayout.stats} dh-details-${darkhandLayout.details} ${darkhandLayout.collapsed ? 'dh-details-collapsed' : ''}` : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      data-sport={SPORTS_CLUBS[theme]?.sport}
       style={theme === 'darkhand' ? { '--dh-details-width': `${darkhandLayout.width || 400}px`, '--dh-details-height': darkhandLayout.height ? `${darkhandLayout.height}px` : '30vh' } : undefined}
       onClickCapture={event => {
         // Safari leaves a pointer-activated button unfocused. Give a dialog

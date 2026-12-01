@@ -1,3 +1,10 @@
+## 1.0.111 — a refresh for all 38 themes
+
+- Refine the eight regular themes, from Darkhand’s instrumentation and Ocean’s sonar to Paper’s notebook and Sunset’s railway manifest.
+- Restyle the six holiday themes with clearer telemetry, search focus, selection, and transfer actions.
+- Give all 24 sports themes full-width venue mastheads, club-specific typography and scorecards, and matching Details panels.
+- Refresh every theme gallery preview and carry the new styling through Add Torrent and Files on phones and short windows.
+
 ## 1.0.110 — folder selection and safer file edits
 
 - Expand or collapse folders in Add Torrent. Select an entire folder or just the files that match your search.

@@ -1,23 +1,23 @@
 /* A complete Halloween skin. Keep every treatment behind the Halloween theme
    attribute so seasonal art and control treatments do not affect other themes. */
-:root[data-theme="halloween"] {
+:root[data-theme="halloween"]:not(#dream-loop-skip) {
   color-scheme:dark;
-  --bg:#090806;
-  --surface:#12100d;
-  --surface-2:#1e1913;
-  --surface-3:#2b2118;
-  --line:#5f5141;
-  --line-strong:#aa8050;
-  --text:#eee7dc;
-  --muted:#c6b9a7;
-  --muted-2:#a99a85;
-  --cyan:#e9983b;
-  --cyan-soft:#d980302b;
-  --accent-fg:#130d06;
-  --violet:#bb7a35;
-  --amber:#f2a94b;
-  --green:#79d390;
-  --danger:#d47738;
+  --bg:#090705;
+  --surface:#15100c;
+  --surface-2:#21160f;
+  --surface-3:#2e2016;
+  --line:#65452d;
+  --line-strong:#b68049;
+  --text:#fff3e3;
+  --muted:#efd5b6;
+  --muted-2:#deb996;
+  --cyan:#ffb96d;
+  --cyan-soft:#ffab5025;
+  --accent-fg:#1a1008;
+  --violet:#ffce9b;
+  --amber:#ffd487;
+  --green:#ffd0a6;
+  --danger:#ffb49b;
   --theme-edge:#8d6940;
   --theme-rule:#745535;
   --theme-radius:9px;
@@ -29,6 +29,8 @@
   --theme-glow-a:#c4772526;
   --theme-glow-b:#e0a04a25;
   --theme-texture:none;
+  --lantern-iron:linear-gradient(160deg,#2e2016,#15100c 65%);
+  --lantern-edge:#c1864b;
   font-family:"DM Mono",ui-monospace,monospace;
 }
 
@@ -40,8 +42,8 @@
 :root[data-theme="halloween"] .app-shell {
   position:relative;
   background:
-    linear-gradient(90deg,#070705e8 0%,#0a0907c4 16%,#0d0b095c 53%,#080705a6 100%),
-    radial-gradient(ellipse at 18% 72%,#c8752020,transparent 34%),
+    linear-gradient(90deg,#090705e8 0%,#100a06bd 18%,#120b0660 61%,#09070598 100%),
+    radial-gradient(ellipse at 28% 68%,#c8752038,transparent 43%),
     url('../assets/halloween-graveyard-midnight-optimized.webp') center 54%/cover fixed!important;
   color:#e9e8df;
 }
@@ -61,9 +63,9 @@
   flex:0 0 162px;
   overflow:hidden;
   padding:8px 8px 12px;
-  border-right:1px solid #9a7347!important;
+  border-right:1px solid var(--lantern-edge)!important;
   background:
-    linear-gradient(180deg,#080705ec 0%,#0b0907d2 54%,#090805e8),
+    linear-gradient(180deg,#191109 0%,#100b07c9 44%,#090705f2),
     url('../assets/halloween-graveyard-midnight-optimized.webp') left bottom/auto 100% no-repeat!important;
   box-shadow:inset -1px 0 #dce4df15,5px 0 17px #02060996;
 }
@@ -81,14 +83,14 @@
   padding:0 8px;
   border:1px solid #a87c49!important;
   border-radius:6px!important;
-  color:#f2d6ad!important;
-  background:linear-gradient(180deg,#392717,#21170e 55%,#100d09)!important;
-  box-shadow:inset 0 1px #f5c57b25,0 2px 0 #050403,0 4px 9px #0009!important;
+  color:var(--accent-fg)!important;
+  background:linear-gradient(180deg,#ffd59b,#efa14f)!important;
+  box-shadow:inset 0 1px #fff0ca,0 3px 0 #75451d,0 5px 15px #171008!important;
   font-size:11px;
   font-weight:500;
   letter-spacing:.02em;
 }
-:root[data-theme="halloween"] .sidebar .add-button svg { width:13px; height:13px; color:#efa747; }
+:root[data-theme="halloween"] .sidebar .add-button svg { width:13px; height:13px; color:var(--accent-fg); }
 :root[data-theme="halloween"] .sidebar .add-button::before,
 :root[data-theme="halloween"] .sidebar .add-button::after { content:none!important; }
 
@@ -210,6 +212,10 @@
 :root[data-theme="halloween"] .search-wrap input::placeholder { color:#aab5b2; opacity:1; }
 :root[data-theme="halloween"] .search-shortcut { min-width:17px; border:1px solid #89643b; border-radius:3px; color:#f5b85d; background:#21160c; text-align:center; font-size:9px; }
 :root[data-theme="halloween"] .workspace>.search-wrap::before { content:none!important; }
+:root[data-theme="halloween"] body .search-wrap:focus-within {
+  border-color:#f8b661!important;
+  box-shadow:0 0 0 2px #ffb96d63,0 4px 12px #0008!important;
+}
 :root[data-theme="halloween"] .workspace>.search-wrap::after {
   content:"";
   position:absolute;
@@ -232,6 +238,7 @@
   margin:0 0 8px;
 }
 :root[data-theme="halloween"] .stats-grid .stat-card {
+  --lantern-channel:#ffbd77;
   position:relative;
   display:flex!important;
   min-width:0;
@@ -246,8 +253,8 @@
   border:2px solid #947149!important;
   border-radius:8px!important;
   background:
-    linear-gradient(180deg,#080705a8,#0b0806c4),
-    radial-gradient(ellipse at 50% 15%,#b16b2b30,transparent 72%),
+    linear-gradient(100deg,#100a07ed,#1c1008b5 66%,#180d0696),
+    radial-gradient(ellipse at 72% 10%,#b16b2b4e,transparent 65%),
     url('../assets/halloween-midnight-conservatory-optimized.webp') center 33%/cover!important;
   box-shadow:inset 0 0 0 1px #e4b87342,inset 0 0 0 3px #090704a0,inset 0 0 0 4px #a77b4f70,inset 0 0 18px #0008,0 5px 13px #0009!important;
   text-align:center;
@@ -263,7 +270,7 @@
   background-repeat:no-repeat;
   background-position:top left,top right,bottom left,bottom right;
   background-size:clamp(25px,3.4vw,40px) clamp(25px,3.4vw,40px);
-  opacity:.46;
+  opacity:.26;
 }
 :root[data-theme="halloween"] .stats-grid .stat-card::after {
   content:"";
@@ -274,9 +281,12 @@
 }
 :root[data-theme="halloween"] .stats-grid .stat-card:nth-child(3) {
   background:
-    linear-gradient(180deg,#08070565,#0907049c),
+    linear-gradient(95deg,#100a07ed,#1a10099c),
     url('../assets/halloween-graveyard-midnight-optimized.webp') center 68%/cover!important;
 }
+:root[data-theme="halloween"] .stats-grid .stat-card:nth-child(2) { --lantern-channel:#ffe1ae; }
+:root[data-theme="halloween"] .stats-grid .stat-card:nth-child(3) { --lantern-channel:#ffd48e; }
+:root[data-theme="halloween"] .stats-grid .stat-card:nth-child(4) { --lantern-channel:#ffd1ac; }
 :root[data-theme="halloween"] .stats-grid .stat-icon {
   display:grid;
   width:30px;
@@ -327,13 +337,50 @@
 }
 :root[data-theme="halloween"] .stats-grid .stat-spark polyline {
   fill:none;
-  stroke:#ffac49;
+  stroke:var(--lantern-channel);
   stroke-width:2.5;
   stroke-linecap:round;
   stroke-linejoin:round;
   filter:drop-shadow(0 0 3px #f3913288);
 }
-:root[data-theme="halloween"] .stats-grid .stat-spark polygon { fill:#f08b2c40; stroke:none; }
+:root[data-theme="halloween"] .stats-grid .stat-spark polygon {
+  fill:color-mix(in srgb,var(--lantern-channel) 25%,transparent);
+  stroke:none;
+}
+
+@media (min-width:1101px) and (min-height:761px) {
+  :root[data-theme="halloween"][data-theme] body .workspace .stats-grid .stat-card {
+    display:flex!important;
+    flex-direction:row!important;
+    align-items:center!important;
+    justify-content:flex-start!important;
+    gap:clamp(8px,1vw,16px)!important;
+    padding:12px 17px 25px!important;
+    border-top-color:var(--lantern-channel)!important;
+    text-align:left!important;
+  }
+  :root[data-theme="halloween"][data-theme] body .workspace .stats-grid .stat-card>.stat-icon {
+    flex:none;
+    width:36px!important;
+    height:36px!important;
+    color:var(--lantern-channel)!important;
+  }
+  :root[data-theme="halloween"][data-theme] body .workspace .stats-grid .stat-card>div:nth-child(2) {
+    align-items:flex-start!important;
+    flex:1 1 0!important;
+    width:auto!important;
+    min-width:0;
+    max-width:none!important;
+    text-align:left!important;
+  }
+  :root[data-theme="halloween"][data-theme] body .workspace .stats-grid .stat-card>.stat-spark {
+    position:absolute!important;
+    inset:auto 12px 7px!important;
+    width:calc(100% - 24px)!important;
+    height:20px!important;
+  }
+  :root[data-theme="halloween"][data-theme] body .workspace .stats-grid .stat-card strong { color:var(--lantern-channel)!important; }
+}
 
 :root[data-theme="halloween"] .table-shell {
   position:relative;
@@ -342,7 +389,7 @@
   overflow:hidden;
   border:1px solid #947049!important;
   border-radius:8px!important;
-  background:linear-gradient(180deg,#090805c0,#0a0806a8 65%,#080705c9)!important;
+  background:radial-gradient(ellipse at 55% 94%,#5b311858,transparent 48%),linear-gradient(180deg,#100b08e6,#110c08ca 65%,#090705b8)!important;
   box-shadow:inset 0 0 0 1px #e4b87324,inset 0 0 30px #0009,0 7px 17px #000b!important;
   backdrop-filter:blur(3px);
 }
@@ -358,14 +405,12 @@
   background-repeat:no-repeat;
   background-position:top left,top right,bottom left,bottom right;
   background-size:clamp(58px,9vw,132px) clamp(58px,9vw,132px);
-  opacity:.35;
+  opacity:.22;
   pointer-events:none;
 }
 :root[data-theme="halloween"] .table-shell>table { position:relative; z-index:1; }
-:root[data-theme="halloween"] .table-shell tbody tr td { background:#080b0be8!important; }
-:root[data-theme="halloween"] .table-shell tbody tr:nth-child(even) td { background:#10100df5!important; }
-:root[data-theme="halloween"] .table-shell tbody tr:hover td { background:#251608f0!important; }
-:root[data-theme="halloween"] .table-shell tbody tr.selected td { background:#35200ef0!important; }
+:root[data-theme="halloween"] .table-shell tbody tr td { background:#100c09f5!important; }
+:root[data-theme="halloween"] .table-shell tbody tr:nth-child(even) td { background:#19120cf5!important; }
 :root[data-theme="halloween"] .table-tools {
   min-height:29px;
   border:0!important;
@@ -387,7 +432,7 @@
   border-right:1px solid #a6794352;
   border-bottom:1px solid #bd8750!important;
   color:#f2dfc4!important;
-  background:linear-gradient(180deg,#55351a,#2b1c0f)!important;
+  background:linear-gradient(180deg,#332314,#24170d)!important;
   font:8px/1.15 "DM Mono",monospace;
   letter-spacing:0;
   text-transform:none;
@@ -403,8 +448,13 @@
   font-variant-numeric:tabular-nums;
 }
 :root[data-theme="halloween"] .table-shell .torrent-name strong { color:#e2e2db; font:500 8px/1.25 "DM Mono",monospace; }
-:root[data-theme="halloween"] .table-shell tbody tr:hover td { background:#e8902614!important; }
-:root[data-theme="halloween"] .table-shell tbody tr.selected td { background:#b963253b!important; box-shadow:inset 0 1px #ffb84c20,inset 0 -1px #ffb84c20; }
+:root[data-theme="halloween"] .table-shell tbody tr:is(:hover,:focus-within) td { background:#291a10!important; }
+:root[data-theme="halloween"] .table-shell tbody tr.selected td {
+  background:#432716!important;
+  box-shadow:inset 0 -1px #f3a4597a;
+}
+:root[data-theme="halloween"] .table-shell tbody tr.selected td:first-child { box-shadow:inset 3px 0 var(--cyan),inset 0 -1px #f3a4597a; }
+:root[data-theme="halloween"] .table-shell th[aria-sort]:not([aria-sort="none"]) { box-shadow:inset 0 -2px #ffb96d; }
 :root[data-theme="halloween"] .name-content { gap:6px; }
 :root[data-theme="halloween"] .tracker-favicon-small { width:13px; height:13px; border-radius:3px; }
 :root[data-theme="halloween"] .table-shell input[type="checkbox"] { accent-color:#e28a32; }
@@ -485,6 +535,37 @@
 }
 :root[data-theme="halloween"] :is(button,input,select,textarea):focus-visible { outline:2px solid #f2a443; outline-offset:2px; }
 :root[data-theme="halloween"] ::selection { color:#fff0d8; background:#774014; }
+
+:root[data-theme="halloween"] body .detail-drawer > :is(.drawer-head,.drawer-tabs,.drawer-footer),
+:root[data-theme="halloween"] body .transfer-review > :is(.modal-head,.modal-foot) {
+  background:var(--lantern-iron);
+  border-color:var(--line-strong);
+}
+:root[data-theme="halloween"] body .detail-drawer .drawer-tabs [aria-selected="true"],
+:root[data-theme="halloween"] body .transfer-review :is(.add-tabs,.add-review-views) [aria-pressed="true"] {
+  color:var(--cyan);
+  box-shadow:inset 0 -2px var(--cyan);
+}
+:root[data-theme="halloween"] body :is(.torrent-progress-summary,.files-browser,.payload-folder-row,.review-pane-heading) {
+  background:var(--lantern-iron);
+  border-color:var(--line);
+}
+:root[data-theme="halloween"] body :is(.files-browser,.payload-browser-controls) :is(.files-search,.payload-search):focus-within {
+  outline:2px solid var(--cyan);
+  outline-offset:1px;
+}
+:root[data-theme="halloween"] body :is(.file-row-selected,.payload-file-row:has(input:checked)) {
+  background:#432716;
+  border-color:#a86b3c;
+}
+:root[data-theme="halloween"] body .mobile-transfers .mobile-transfer {
+  background:linear-gradient(102deg,#1e140d,#120d09 62%)!important;
+  border-color:#77502e!important;
+}
+:root[data-theme="halloween"] body .mobile-transfers .mobile-transfer.selected {
+  background:#432716!important;
+  border-inline-start-color:var(--cyan)!important;
+}
 
 @media (min-width:1101px) {
   :root[data-theme="halloween"] .app-shell { min-height:100vh; }
