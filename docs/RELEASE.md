@@ -28,9 +28,12 @@ For a plugin release, build the single source-only egg with Python 3.14:
 PYTHON=python3 npm run build:plugin
 ```
 
-The build verifies the required entry points, versioned resources, package
-metadata, egg contents, and Python source syntax under the build interpreter.
-The output is written to `plugin/dist/`.
+The build stages the new package, checks all five entry points, and compares the
+archived Python, scripts, artwork, and compressed resources with the build
+inputs. A successful build replaces the egg and checksum in `plugin/dist/`.
+A packaging or validation failure leaves the previous build available.
+`npm run verify:release` checks the generated filenames, archive contents, and
+SHA-256 sidecar against the current checkout.
 Install the pinned packaging tools first with
 `python3 -m pip install -r plugin/build-requirements.txt` in a virtual environment.
 Use that same environment's interpreter for `PYTHON`.

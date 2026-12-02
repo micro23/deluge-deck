@@ -81,7 +81,7 @@ test('compiled app waits for hosted bootstrap when script completion order is re
   assert.match(ui, /const resolveMountRoot = \(\) =>/);
   assert.match(ui, /window\.addEventListener\('deluge-deck-bootstrap-ready', mount, \{\s*once: true,?\s*\}\)/);
   assert.match(ui, /if \(!root\) \{[\s\S]*deluge-deck-bootstrap-ready[\s\S]*return;/);
-  assert.match(ui, /if \(root\.dataset\.delugeDeckMounted\) return;\s*root\.dataset\.delugeDeckMounted = 'true';[\s\S]*await prepareTheme\(theme\)/);
+  assert.match(ui, /if \(root\.dataset\.delugeDeckMounted\) return;\s*root\.dataset\.delugeDeckMounted = 'true';[\s\S]*prepareTheme\(theme\)/);
   assert.match(bridge, /window\.__DELUGE_DECK_BOOTSTRAP_READY__ = true/);
   assert.match(bridge, /window\.dispatchEvent\(new Event\('deluge-deck-bootstrap-ready'\)\)/);
   assert.match(webui, /resource\(f'deluge-deck-\{__version__\}-style\.js'\),[\s\S]*resource\(f'deluge-deck-\{__version__\}-plugin\.js'\),[\s\S]*resource\(f'deluge-deck-\{__version__\}\.js'\)/);
@@ -103,7 +103,7 @@ test('hosted first paint is gated before the stock Deluge shell can render', asy
   assert.match(bridge, /deck-boot-splash/);
   assert.match(bridge, /#deluge-deck-root \{ position:fixed !important; inset:0 !important/);
   assert.match(bridge, /node\.dataset\.delugeDeckLegacy = 'true'/);
-  const appStart = ui.indexOf('function App()');
+  const appStart = ui.indexOf('function App(');
   const mountStart = ui.indexOf('const mount =');
   const appBlock = ui.slice(appStart, mountStart);
   const mountBlock = ui.slice(mountStart);
@@ -132,7 +132,7 @@ test('hosted requests are base-aware and a dashboard drop only opens a review mo
   assert.doesNotMatch(dropBlock, /api\.upload|web\.add_torrents|core\.add_torrent/);
   assert.match(source, /onClick=\{submit\} disabled=\{busy \|\| !canSubmit\}/);
   assert.match(source, /preferences\.show\(\)/);
-  assert.match(source, /authenticateAndConnectHosted\(rpc, password\)/);
+  assert.match(source, /authenticateAndConnectHosted\(rpc, password, preferredDaemon\(\)\)/);
 });
 
 test('a hosted login discovers and connects an available Deluge host before dashboard entry', async () => {

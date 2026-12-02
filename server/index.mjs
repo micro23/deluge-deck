@@ -1,7 +1,9 @@
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { serveStatic } from './static.mjs';
+import { acceptedEncodings, serveStatic } from './static.mjs';
+import { gzip, constants as zlib } from 'node:zlib';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CookieJar } from 'tough-cookie';
@@ -27,14 +29,42 @@ const ALLOWED_METHODS = new Set([
   'core.pause_session', 'core.resume_session', 'core.get_session_status', 'core.get_config',
   'core.set_config', 'core.get_config_values', 'core.get_free_space', 'core.get_libtorrent_version', 'system.listMethods', 'web.get_hosts', 'web.get_host_status', 'web.add_host', 'web.remove_host', 'web.get_plugins',
 ]);
+const readOnlyRpc = method => /^(?:core|web|label)\.get_/.test(method) ||
+  ['web.update_ui', 'web.connected', 'auth.check_session', 'system.listMethods', 'delugedeck.get_speed_history'].includes(method);
 
 const json = (value) => JSON.stringify(value);
+const gzipFeed = promisify(gzip);
 function send(res, status, body, headers = {}) {
   const payload = typeof body === 'string' ? body : json(body);
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
   res.end(payload);
 }
-function error(res, status, message, detail) { send(res, status, { error: message, ...(detail ? { detail } : {}) }); }
+function error(res, status, message, { sessionExpired = false } = {}) {
+  send(res, status, { error: message, ...(sessionExpired && { sessionExpired: true }) });
+}
+function cancelReadOnClose(res) {
+  const controller = new AbortController();
+  if (res.destroyed) controller.abort();
+  else res.once('close', () => controller.abort());
+  return controller.signal;
+}
+async function sendTorrentFeed(req, res, result) {
+  const payload = json({ ...result, fetchedAt: Date.now() });
+  const size = Buffer.byteLength(payload);
+  const accepted = acceptedEncodings(req.headers['accept-encoding']);
+  const encoding = accepted.find(name => name === 'identity' ||
+    (name === 'gzip' && (size >= 4096 || !accepted.includes('identity'))));
+  res.setHeader('vary', 'Accept-Encoding');
+  if (!encoding) return error(res, 406, 'No acceptable content encoding.');
+  if (encoding === 'identity') return send(res, 200, payload, { 'content-length': size });
+  const body = await gzipFeed(payload, { level: zlib.Z_BEST_SPEED });
+  if (res.destroyed) return;
+  res.writeHead(200, {
+    'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
+    'content-encoding': 'gzip', 'content-length': body.length,
+  });
+  res.end(body);
+}
 async function bodyBuffer(req, limit = MAX_UPLOAD_BODY) {
   const chunks = []; let size = 0;
   for await (const chunk of req) { size += chunk.length; if (size > limit) throw new Error('Request is too large.'); chunks.push(chunk); }
@@ -83,25 +113,36 @@ class DelugeClient {
   requestId = 1;
   knownHosts = [];
   restoring = null;
+  pendingFeed = null;
   get cookie() {
     return this.cookies.getCookieStringSync(delugeEndpoint(this.baseUrl, 'json'));
   }
-  async post(resource, contentType, body) {
+  async post(resource, contentType, body, signal) {
     const url = delugeEndpoint(this.baseUrl, resource);
     const cookie = this.cookies.getCookieStringSync(url);
+    const deadline = AbortSignal.timeout(30000);
     const response = await fetch(url, {
       method: 'POST', headers: { 'content-type': contentType, ...(cookie && { cookie }) },
-      body, signal: AbortSignal.timeout(30000), redirect: 'error',
+      body, signal: signal ? AbortSignal.any([signal, deadline]) : deadline, redirect: 'error',
     });
     for (const value of response.headers.getSetCookie()) {
       this.cookies.setCookieSync(value, url, { ignoreError: true });
     }
     return response;
   }
-  async rpc(method, params = []) {
+  async rpc(method, params = [], signal) {
     if (!ALLOWED_METHODS.has(method) && !method.startsWith('label.')) throw new Error(`RPC method is not enabled: ${method}`);
-    const response = await this.post('json', 'application/json', json({ method, params, id: this.requestId++ }));
-    const result = await readRpcResponse(response);
+    const writing = !readOnlyRpc(method);
+    if (writing) this.pendingFeed = null;
+    let result;
+    try {
+      const response = await this.post('json', 'application/json', json({ method, params, id: this.requestId++ }), signal);
+      result = await readRpcResponse(response);
+    } finally {
+      // A refresh after an action must not reuse a snapshot started before
+      // that action, including reads started while the write was in flight.
+      if (writing) this.pendingFeed = null;
+    }
     if (method === 'web.get_hosts' && Array.isArray(result)) {
       this.knownHosts = result;
     } else if (method === 'web.connect' && (Array.isArray(result) || result === true)) {
@@ -110,9 +151,36 @@ class DelugeClient {
     }
     return result;
   }
+  async torrentFeed(signal) {
+    signal.throwIfAborted();
+    if (!this.pendingFeed) {
+      const read = { controller: new AbortController(), subscribers: 0 };
+      read.promise = this.rpc('web.update_ui', [UI_KEYS, {}], read.controller.signal).finally(() => {
+        if (this.pendingFeed === read) this.pendingFeed = null;
+      });
+      this.pendingFeed = read;
+    }
+    const read = this.pendingFeed;
+    read.subscribers++;
+    let abort;
+    const cancelled = new Promise((_, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+    });
+    try {
+      return await Promise.race([read.promise, cancelled]);
+    } finally {
+      signal.removeEventListener('abort', abort);
+      if (--read.subscribers === 0) {
+        if (this.pendingFeed === read) this.pendingFeed = null;
+        read.controller.abort();
+      }
+    }
+  }
   async login(password, hostId) {
     if (!password || typeof password !== 'string') throw Object.assign(new Error('Enter your Deluge Web password.'), { status: 400 });
     const ok = await this.rpc('auth.login', [password]).catch((e) => { throw new Error(`Could not reach Deluge Web: ${e.message}`); });
+    if (typeof ok !== 'boolean') throw new Error('Deluge Web returned an invalid login response.');
     if (!ok) throw Object.assign(new Error('Deluge rejected that password.'), { status: 401 });
     if (!this.cookie) throw new Error('Deluge did not create a Web session.');
     if (hostId) {
@@ -132,10 +200,12 @@ class DelugeClient {
   }
   async authenticated() {
     if (!this.cookie) return false;
-    return this.rpc('auth.check_session', []).catch((error) => {
+    const authenticated = await this.rpc('auth.check_session', []).catch((error) => {
       if (error.sessionExpired) return false;
       throw error;
     });
+    if (typeof authenticated !== 'boolean') throw new Error('Deluge Web returned an invalid session check.');
+    return authenticated;
   }
   session() {
     // Multiple tabs can restore the same browser session at once. Share the
@@ -304,8 +374,12 @@ function demoRpc(method, params) {
   }
   if (method === 'core.force_reannounce') { ids.forEach((id) => { if (demoTorrents.has(id)) demoTorrents.get(id).tracker_status = 'Announcing'; }); return true; }
   if (method === 'core.get_torrent_status') {
+    const torrent = demoTorrents.get(params[0]);
+    if (!torrent) return {};
+    const status = { ...torrent, download_location: torrent.save_path };
+    if (params[1]?.length && !params[1].some(key => ['files', 'file_priorities', 'file_progress', 'deck_padding_indices'].includes(key))) return status;
     const files = demoFiles(params[0]);
-    return { files, file_priorities: files.map(file => file.priority), file_progress: files.map(file => file.progress) };
+    return { ...status, files, file_priorities: files.map(file => file.priority), file_progress: files.map(file => file.progress) };
   }
   if (method === 'web.get_torrent_status' || method === 'core.get_magnet_uri') {
     const torrent = demoTorrents.get(params[0]);
@@ -453,16 +527,22 @@ async function route(req, res) {
       return send(res, 200, { ok: true });
     }
     if (req.method === 'GET' && pathname === '/api/torrents') {
-      if (DEMO) return send(res, 200, demoUpdate());
-      if (!client?.cookie) return error(res, 401, 'Sign in to Deluge to view torrents.');
-      const result = await client.rpc('web.update_ui', [UI_KEYS, {}]); return send(res, 200, { ...result, fetchedAt: Date.now() });
+      if (DEMO) return await sendTorrentFeed(req, res, demoUpdate());
+      if (!client?.cookie) return error(res, 401, 'Sign in to Deluge to view torrents.', { sessionExpired: true });
+      // Dashboard refreshes can supersede one another. Drop the upstream
+      // read when that browser has left, without interrupting mutation RPCs.
+      const result = await client.torrentFeed(cancelReadOnClose(res));
+      if (!res.destroyed) return await sendTorrentFeed(req, res, result);
+      return;
     }
     if (req.method === 'POST' && pathname === '/api/rpc') {
       const input = await bodyJson(req); if (!input || typeof input.method !== 'string' || !input.method || !Array.isArray(input.params)) return error(res, 400, 'RPC method and params are required.');
       if (!ALLOWED_METHODS.has(input.method) && !input.method.startsWith('label.')) return error(res, 400, `RPC method is not enabled: ${input.method}`);
       if (DEMO) return send(res, 200, { result: demoRpc(input.method, input.params) });
-      if (!client?.cookie) return error(res, 401, 'Sign in to Deluge to use torrent controls.');
-      return send(res, 200, { result: await client.rpc(input.method, input.params) });
+      if (!client?.cookie) return error(res, 401, 'Sign in to Deluge to use torrent controls.', { sessionExpired: true });
+      const result = await client.rpc(input.method, input.params, readOnlyRpc(input.method) ? cancelReadOnClose(res) : undefined);
+      if (!res.destroyed) return send(res, 200, { result });
+      return;
     }
     if (req.method === 'POST' && pathname === '/api/upload') {
       if (DEMO) {
@@ -472,7 +552,7 @@ async function route(req, res) {
         const files = form.getAll('file').filter(file => typeof file.name === 'string');
         return send(res, 200, { success: files.length > 0, files: files.map((file, index) => `/demo/${index}-${file.name}`) });
       }
-      if (!client || !await client.authenticated()) return error(res, 401, 'Your Deluge session expired. Sign in again.');
+      if (!client || !await client.authenticated()) return error(res, 401, 'Your Deluge session expired. Sign in again.', { sessionExpired: true });
       return send(res, 200, await client.upload(req));
     }
     if (pathname.startsWith('/api/')) return error(res, 404, 'API route not found.');
@@ -480,7 +560,7 @@ async function route(req, res) {
     return await serveStatic(path.join(ROOT, 'dist'), pathname, req, res, error);
   } catch (e) {
     if (res.headersSent || res.destroyed) return;
-    return error(res, e.status || (e.message?.includes('too large') ? 413 : 500), e.message || 'Unexpected server error.');
+    return error(res, e.status || (e.message?.includes('too large') ? 413 : 500), e.message || 'Unexpected server error.', e);
   }
 }
 

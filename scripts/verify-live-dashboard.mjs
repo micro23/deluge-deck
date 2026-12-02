@@ -166,9 +166,81 @@ try {
     }
     await page.locator('.app-shell').waitFor();
     if (native) {
-      const manifest = await page.request.get(hosted + '/deluge-deck-resources/manifest.json');
-      assert.equal(manifest.ok(), true);
-      assert.equal(Object.keys((await manifest.json()).themes).length, 38);
+      const assets = hosted + '/deluge-deck-resources/';
+      for (const doc of ['manifest.json', 'deck-base.css']) {
+        const identity = await page.request.get(assets + doc, { headers: { 'accept-encoding': 'gzip;q=0' } });
+        const zipped = await page.request.get(assets + doc, { headers: { 'accept-encoding': 'gzip' } });
+        assert.equal(zipped.status(), 200);
+        assert.equal(zipped.headers()['content-encoding'], 'gzip');
+        assert.equal(identity.headers()['content-encoding'], undefined);
+        assert.deepEqual(await zipped.body(), await identity.body());
+        assert.equal(zipped.headers().vary, 'Accept-Encoding');
+        assert.equal(zipped.headers()['cache-control'], 'no-cache');
+        const bytes = Number(zipped.headers()['content-length']);
+        assert.ok(bytes < (await identity.body()).length / 3);
+        const head = await page.request.head(assets + doc, { headers: { 'accept-encoding': 'gzip' } });
+        assert.equal(Number(head.headers()['content-length']), bytes);
+        assert.equal((await head.body()).length, 0);
+        const fresh = await page.request.get(assets + doc, { headers: { 'accept-encoding': 'gzip', 'if-none-match': zipped.headers().etag } });
+        assert.equal(fresh.status(), 304);
+        const stale = await page.request.get(assets + doc, { headers: {
+          'accept-encoding': 'identity', 'if-none-match': '"previous-release"', 'if-modified-since': 'Wed, 01 Jan 2098 00:00:00 GMT',
+        } });
+        assert.equal(stale.status(), 200, 'A newer extraction date cannot hide a package rollback');
+        if (doc === 'manifest.json') {
+          const { themes } = await zipped.json();
+          assert.equal(Object.keys(themes).length, 38);
+          const forest = await page.request.head(assets + themes.forest, { headers: { 'accept-encoding': 'gzip' } });
+          assert.equal(forest.headers()['content-encoding'], 'gzip');
+          assert.match(forest.headers()['cache-control'], /immutable/);
+        }
+        console.log(`Packaged ${doc}: ${(await identity.body()).length} bytes → ${bytes} bytes over gzip`);
+      }
+
+      // Exercise the installed egg's bridge and the actual ExtJS ListView.
+      // Selecting pages and dismissing Preferences leaves daemon settings alone.
+      const desktopViewport = page.viewportSize();
+      await page.getByRole('button', { name: 'Open Deluge Preferences', exact: true }).click();
+      const deckPreferences = page.getByRole('dialog', { name: 'Deluge Preferences', exact: true });
+      const pathField = deckPreferences.getByRole('textbox', { name:'Download location', exact:true });
+      await pathField.fill('/deck-unsaved-fixture');
+      const openNative = deckPreferences.getByRole('button', { name:'Open native Deluge Preferences', exact:true });
+      await openNative.click();
+      const discard = page.getByRole('alertdialog', { name:'Discard unsaved changes?' });
+      await discard.getByRole('button', { name:'Keep editing' }).click();
+      assert.equal(await pathField.inputValue(), '/deck-unsaved-fixture');
+      await openNative.click();
+      await discard.getByRole('button', { name:'Discard changes' }).click();
+      const nativePreferences = page.locator('.deck-preferences-window[role="dialog"]');
+      const categories = nativePreferences.getByRole('listbox', { name: 'Settings categories', exact: true });
+      await categories.focus();
+      await categories.press('Home');
+      const names = (await categories.getByRole('option').allInnerTexts()).map(name => name.trim());
+      assert.ok(names.length >= 2, 'Native Preferences exposes the real category list');
+      await categories.getByRole('option', { name: names[0], exact: true, selected: true }).waitFor();
+      await categories.press('ArrowDown');
+      await categories.getByRole('option', { name: names[1], exact: true, selected: true }).waitFor();
+      await page.waitForFunction(name => window.deluge.preferences.currentPage === name, names[1]);
+      const originalTheme = await page.locator('html').getAttribute('data-theme');
+      await categories.press('t');
+      await categories.press('Control+k');
+      assert.equal(await page.locator('html').getAttribute('data-theme'), originalTheme, 'Native Preferences retains its keyboard input');
+      assert.equal(await page.locator('.command-palette').count(), 0);
+
+      await page.setViewportSize({ width: 390, height: 690 });
+      const picker = nativePreferences.getByRole('combobox', { name: 'Settings category', exact: true });
+      await picker.waitFor();
+      assert.equal(await picker.inputValue(), names[1], 'The phone picker retains the desktop selection');
+      await picker.selectOption('Downloads');
+      await nativePreferences.locator('input[name="download_location"]').waitFor();
+      await picker.press('Escape');
+      await nativePreferences.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => ['Preferences','Open Deluge Preferences'].includes(document.activeElement.getAttribute('aria-label')));
+      await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
+      await page.getByRole('dialog', { name: 'Review torrent', exact: true })
+        .getByRole('button', { name: 'Close add torrent', exact: true }).click();
+      await page.setViewportSize(desktopViewport);
+      console.log('Verified the packaged native Preferences round trip on desktop and phone.');
 
       // Deluge may leave a connected TCP socket after rejecting this login.
       // Verify that Deck recovers the original authenticated daemon.
@@ -305,6 +377,10 @@ try {
       const filesStatus = () => rpc('core.get_torrent_status', [nestedHash, ['files', 'file_priorities']]);
       await until(async () => (await filesStatus()).file_priorities?.join(',') === '0,0,4,0', 'compact Add folder and file selection');
       await page.getByRole('button', { name: `Open details for ${folder}`, exact: true }).click();
+      await page.getByRole('checkbox', { name: /Sequential download/ }).uncheck();
+      await page.getByRole('button', { name: 'Save options', exact: true }).click();
+      await page.getByText('Options saved.', { exact: true }).waitFor();
+      assert.equal((await rpc('core.get_torrent_status', [nestedHash, ['sequential_download']])).sequential_download, false);
       await page.getByRole('tab', { name: 'files', exact: true }).click();
       await page.getByRole('checkbox', { name: `Select ${folder}/Files/a.txt`, exact: true }).check();
       await rpc('core.set_torrent_options', [[nestedHash], { file_priorities: [0, 0, 7, 0] }]);
@@ -333,6 +409,29 @@ try {
       assert.deepEqual((await filesStatus()).files.map(file => file.path),
         ['Docs/a.txt', 'Docs/c.txt', 'Files2/bonus.txt', 'root.txt'].map(file => `${folder}/${file}`));
       await page.getByRole('button', { name: 'Close details', exact: true }).click();
+      const fixturePath = docker ? (...parts) => path.posix.join('/fixture', ...parts) : (...parts) => path.join(root, ...parts);
+      const originalFolder = (await rpc('core.get_torrent_status', [nestedHash, ['download_location']])).download_location;
+      await page.getByRole('button', { name: `Actions for ${folder}`, exact: true }).click();
+      await page.getByRole('button', { name: 'Move storage…', exact: true }).click();
+      const move = page.getByRole('dialog', { name: 'Move downloaded files', exact: true });
+      // core.conf is an existing regular file. Native Deluge logs ENOTDIR and
+      // returns a successful null RPC response even though it kept the old path.
+      await move.getByRole('textbox').fill(fixturePath('core.conf', 'unavailable'));
+      await move.getByRole('button', { name: 'Move files', exact: true }).click();
+      await move.getByRole('alert').getByText(/Deluge has not confirmed the move/).waitFor();
+      assert.equal((await rpc('core.get_torrent_status', [nestedHash, ['download_location']])).download_location, originalFolder);
+      const destination = fixturePath('moved', folder);
+      await move.getByRole('textbox').fill(destination);
+      await move.getByRole('button', { name: 'Move files', exact: true }).click();
+      await until(async () => (await rpc('core.get_torrent_status', [nestedHash, ['download_location']])).download_location === destination, 'the native move reached the destination');
+      // A queued move can finish after Deck's initial confirmation window.
+      // Exercise the read-only status action once Deluge reports its new path.
+      if (await move.isVisible()) {
+        const checkStatus = move.getByRole('button', { name:'Check status' });
+        await Promise.race([move.waitFor({ state:'hidden' }), checkStatus.waitFor()]);
+        if (await checkStatus.isVisible()) await checkStatus.click();
+      }
+      await move.waitFor({ state:'hidden' });
       await page.getByRole('button', { name: `Actions for ${folder}`, exact: true }).click();
       await page.getByRole('button', { name: 'Rename…', exact: true }).click();
       const rename = page.getByRole('dialog', { name: 'Rename folder', exact: true });
@@ -354,17 +453,79 @@ try {
       }
       assert.ok((await filesStatus()).files.every(file => file.path.startsWith(desired + '/')));
       assert.deepEqual(await rpc('core.remove_torrents', [[nestedHash], false]), []);
+      // Two distinct acquisitions often have the same generic local filename.
+      // These metainfo files have equal byte lengths and native padding slots.
+      const makeIntake = name => {
+        const info = Buffer.concat([Buffer.from(`d5:filesld6:lengthi1e4:pathl1:aeed6:lengthi1e4:pathl19:_____padding_file_0eed6:lengthi1e4:pathl1:beee4:name${name.length}:${name}12:piece lengthi16384e6:pieces20:`),
+          Buffer.alloc(20, 97), Buffer.from('e')]);
+        return { hash: createHash('sha1').update(info).digest('hex'),
+          upload: { name: 'download.torrent', mimeType: 'application/x-bittorrent', buffer: Buffer.concat([Buffer.from('d4:info'), info, Buffer.from('e')]) } };
+      };
+      const a = makeIntake('deck-intake-a');
+      const b = makeIntake('deck-intake-b');
+      await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
+      const intake = page.getByRole('dialog', { name: 'Review torrent', exact: true });
+      await intake.locator('input[type=file]').setInputFiles([a.upload, b.upload, a.upload]);
+      await intake.getByText('Skipped 1 identical torrent file.', { exact: true }).waitFor();
+      await intake.getByText('2 of 2 selected · 2 B', { exact: true }).waitFor();
+      await intake.getByRole('checkbox', { name: 'Download a', exact: true }).uncheck();
+      await intake.getByRole('button', { name: 'Queue 2', exact: true }).click();
+      await intake.getByRole('combobox', { name: 'Priority for download.torrent (2)', exact: true }).selectOption('7');
+      await intake.getByRole('button', { name: 'Add to Deluge', exact: true }).click();
+      await intake.waitFor({ state: 'hidden' });
+      for (const [fixture, priorities] of [[a, [0, 0, 4]], [b, [7, 0, 7]]]) {
+        await until(async () => {
+          const status = await rpc('core.get_torrent_status', [fixture.hash, ['file_priorities']]);
+          return status.file_priorities?.join(',') === priorities.join(',');
+        }, 'distinct same-name torrent received its own payload selection');
+      }
+      assert.deepEqual(await rpc('core.remove_torrents', [[a.hash, b.hash], false]), []);
+      console.log(`${native ? 'Hosted' : 'Companion'} retained two same-name torrents, excluded their identical copy, and confirmed native priorities [0,0,4] and [7,0,7].`);
     }
     assert.deepEqual(errors, []);
     pages.push(page);
   }
-  for (const page of pages) await page.close();
   const { torrents } = await rpc('web.update_ui', [['name', 'state'], {}]);
   const entries = Object.entries(torrents);
   assert.equal(entries.length, 1);
   assert.deepEqual(entries[0][1], { name: 'deck-fixture.txt', state: 'Paused' });
   assert.deepEqual(await rpc('core.remove_torrents', [[entries[0][0]], false]), []);
-  console.log(`Deluge Deck ${version} passed real Deluge dashboard, add, file priority, file and folder rename, and remove checks on ${docker ? 'Linux Docker' : process.platform}.`);
+  const native = pages[0];
+  await native.setViewportSize({ width:1440, height:900 });
+  const switchBack = native.getByRole('button', { name:'Open standard WebUI' });
+  const openSettings = native.getByRole('button', { name:'Open Deluge Preferences', exact:true });
+  await openSettings.click();
+  const draft = native.getByRole('dialog', { name:'Deluge Preferences', exact:true })
+    .getByRole('textbox', { name:'Download location', exact:true });
+  await draft.fill('/fixture-pending-value');
+  await rpc('core.disable_plugin', ['DelugeDeck']);
+  await native.waitForFunction(() => window.__DELUGE_DECK_DISABLED__ === true);
+  assert.equal(await draft.inputValue(), '/fixture-pending-value', 'A remote disable preserves the open draft');
+  await native.keyboard.press('Escape');
+  await native.getByRole('alertdialog', { name:'Discard unsaved changes?' })
+    .getByRole('button', { name:'Discard changes' }).click();
+  await switchBack.waitFor();
+  await rpc('core.enable_plugin', ['DelugeDeck']);
+  await switchBack.waitFor({ state:'hidden' });
+  await openSettings.click();
+  await native.getByRole('button', { name:'Open native Deluge Preferences', exact:true }).click();
+  const settings = native.locator('.deck-preferences-window[role="dialog"]');
+  const categoryPicker = settings.getByRole('combobox', { name:'Settings category', exact:true });
+  const categoryList = settings.getByRole('listbox', { name:'Settings categories', exact:true });
+  await Promise.race([categoryPicker.waitFor(), categoryList.waitFor()]);
+  if (await categoryPicker.isVisible()) await categoryPicker.selectOption('Plugins');
+  else await categoryList.getByRole('option', { name:'Plugins', exact:true }).click();
+  await settings.getByRole('checkbox', { name:'DelugeDeck', exact:true }).press('Space');
+  await native.locator('#mainPanel').waitFor({ state:'visible' });
+  assert.equal(await native.locator('.app-shell').count(), 0, 'Disabling in this tab restores stock Deluge');
+  assert.equal((await rpc('web.get_plugins')).enabled_plugins.includes('DelugeDeck'), false);
+  await rpc('core.enable_plugin', ['DelugeDeck']);
+  await until(async () => (await rpc('web.get_plugins')).enabled_plugins.includes('DelugeDeck'), 'plugin re-enable');
+  await native.reload();
+  await native.locator('.app-shell').waitFor();
+  console.log('Verified remote disable preserves the tab, local disable restores stock Deluge, and re-enabling loads Deck.');
+  for (const page of pages) await page.close();
+  console.log(`Deluge Deck ${version} passed real Deluge dashboard, add, transfer options, file priority, storage move, file and folder rename, and remove checks on ${docker ? 'Linux Docker' : process.platform}.`);
 } catch (error) {
   if (containerId) {
     const logs = await run('docker', ['logs', '--tail', '20', containerId]).catch(() => ({}));

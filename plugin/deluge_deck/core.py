@@ -46,7 +46,7 @@ class Core(CorePluginBase):
     def _sample(self):
         try:
             status = component.get('Core').get_session_status(['payload_download_rate', 'payload_upload_rate'])
-            self.history.add(int(time.time() * 1000), status.get('payload_download_rate', 0), status.get('payload_upload_rate', 0))
+            self.history.add(int(time.time() * 1000), status.get('payload_download_rate'), status.get('payload_upload_rate'))
         except Exception:
             log.debug('Deluge Deck: speed sample unavailable', exc_info=True)
 

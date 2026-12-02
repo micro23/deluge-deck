@@ -290,3 +290,79 @@
 }
 .remove-body > div { min-width: 0; }
 .remove-targets { margin: .6em 0 0; padding-inline-start: 1.3em; color: var(--text); overflow-wrap: anywhere; }
+.remove-target-search { width:100%; min-height:36px; margin-top:8px; padding:6px 10px; border:1px solid var(--line-strong); border-radius:6px; background:var(--surface); color:var(--text); font:inherit; }
+.remove-pages { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; }
+.remove-pages > span { font-variant-numeric:tabular-nums; }
+
+.transfer-action-backdrop .move-storage-body .form-error {
+  flex-wrap:wrap;
+  overflow-wrap:anywhere;
+}
+.transfer-action-backdrop .move-storage-body .form-error > span { flex:1; min-width:0; }
+.transfer-action-backdrop .move-storage-modal { width:min(540px,100%); }
+.transfer-backdrop .modal-message-body { overflow:auto; min-height:0; }
+.transfer-backdrop .modal-message-body p { min-width:0; overflow-wrap:anywhere; }
+.transfer-backdrop .modal-message > :is(.modal-head,.modal-foot) { flex:none; }
+
+@media (max-width:760px), (max-height:540px) {
+  body .transfer-action-backdrop :is(.move-storage-modal,.remove-modal,.magnet-copy) {
+    max-height:var(--transfer-sheet-height)!important;
+    overflow:auto!important;
+  }
+  body .transfer-action-backdrop .move-storage-modal {
+    display:flex;
+    flex-direction:column;
+    overflow:hidden!important;
+  }
+  .transfer-action-backdrop .move-storage-modal .modal-head {
+    flex:none;
+    padding:8px 12px;
+    align-items:center;
+  }
+  .transfer-action-backdrop .move-storage-modal form {
+    display:flex;
+    flex-direction:column;
+    min-height:0;
+  }
+  .transfer-action-backdrop .move-storage-body {
+    min-height:0;
+    overflow:auto;
+    padding:8px 12px;
+    grid-template-columns:32px minmax(0,1fr);
+    gap:6px 9px;
+  }
+  .transfer-action-backdrop .move-storage-icon { width:32px; height:32px; }
+  .transfer-action-backdrop .move-storage-body .move-path-input input { font-size:16px; }
+  .transfer-action-backdrop .move-storage-modal .modal-foot {
+    flex:none;
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);
+    gap:8px;
+    padding:8px 12px;
+  }
+  .transfer-action-backdrop .move-storage-modal .modal-foot button { min-height:44px; width:100%; }
+  .transfer-action-backdrop .remove-targets { max-height:min(31dvh, 180px); overflow:auto; }
+}
+.add-failures { min-width:0; margin:0; padding:0; list-style:none; overflow-wrap:anywhere; }
+.add-failures li + li { margin-top:8px; padding-top:8px; border-top:1px solid var(--line); }
+.add-failures strong, .add-failures span { display:block; }
+.add-failures strong { color:var(--text); }
+
+/* Keep the password, feedback and submit action together on short landscape screens. */
+@media (min-width: 500px) and (max-height: 480px) {
+  :root[data-theme] body .login-shell { padding: 10px; }
+  :root[data-theme] body .login-card {
+    width: min(720px, 100%);
+    display: grid;
+    grid-template-columns: minmax(125px, .8fr) minmax(0, 1.2fr);
+    grid-template-rows: auto 1fr auto;
+    gap: 12px 22px;
+    padding: 16px;
+  }
+  .login-card > .brand { grid-area: 1 / 1; margin: 0; }
+  .login-card > .login-intro { grid-area: 2 / 1; margin: 0; }
+  .login-card > .login-intro h1 { font-size: 22px; margin: 0 0 6px; }
+  .login-card > .login-intro p { font-size: 12px; }
+  .login-card > .login-form { grid-area: 1 / 2 / 4; align-self: center; min-width: 0; }
+  .login-card > .login-foot { grid-area: 3 / 1; flex-wrap: wrap; gap: 4px; margin: 0; padding-top: 8px; }
+}

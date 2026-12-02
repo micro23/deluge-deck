@@ -94,4 +94,52 @@ try {
     await page.close();
     console.log(`PASS ${theme}: saved width extremes and keyboard column order`);
   }
+  if (!requested || requested.includes('forest')) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 850 } });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      if (localStorage.getItem('fixture-column-settings')) return;
+      localStorage.setItem('fixture-column-settings', 'yes');
+      localStorage.setItem('deck-theme', 'forest');
+      localStorage.setItem('deck-table-layout-version', '2026-09-content-aware-columns');
+      localStorage.setItem('deck-column-defaults-version', '2026-10-requested-default-columns');
+      localStorage.setItem('deck-column-order', '["size","old","state","size"]');
+      localStorage.setItem('deck-column-visibility', '{"progress":false,"ratio":"false","tracker":"true","old":true}');
+      localStorage.setItem('deck-column-widths', '{"name":1e308,"ratio":null,"progress":false,"size":"85.5"}');
+    });
+    const setting = (target, key) => target.evaluate(key => JSON.parse(localStorage.getItem('deck-column-' + key)), key);
+    const chooser = target => target.getByRole('dialog', { name: 'Choose columns' });
+    await page.goto(preview);
+    await page.locator('tbody [data-virtual-index]').first().waitFor();
+    const headings = await page.locator('thead th[data-column]').evaluateAll(cells => cells.map(cell => cell.dataset.column));
+    assert.deepEqual(headings.slice(0, 3), ['name', 'size', 'state']);
+    assert.ok(headings.includes('tracker') && !headings.includes('ratio') && !headings.includes('progress'));
+    assert.deepEqual(await setting(page, 'widths'), { size: 85.5 });
+    const saved = await Promise.all(['order', 'widths', 'visibility'].map(key => setting(page, key)));
+    await page.getByRole('button', { name: 'Choose visible columns' }).click();
+    await chooser(page).getByRole('button', { name: 'Reset layout' }).click();
+    assert.equal(await chooser(page).getByRole('checkbox', { name: 'Tracker', exact: true }).isChecked(), false);
+    assert.deepEqual(await setting(page, 'widths'), {});
+    await chooser(page).getByRole('button', { name: 'Undo reset' }).click();
+    assert.deepEqual(await Promise.all(['order', 'widths', 'visibility'].map(key => setting(page, key))), saved);
+    await chooser(page).getByRole('button', { name: 'Done' }).click();
+    const sibling = await context.newPage();
+    await sibling.goto(preview);
+    await sibling.getByRole('button', { name: 'Choose visible columns' }).click();
+    await chooser(sibling).getByRole('checkbox', { name: 'Added', exact: true }).check();
+    await page.locator('thead th[data-column=added]').waitFor();
+    await chooser(sibling).getByRole('button', { name: 'Done' }).click();
+    await page.reload();
+    await page.locator('thead th[data-column=added]').waitFor();
+    await page.getByRole('button', { name: 'Choose visible columns' }).click();
+    await chooser(page).getByRole('button', { name: 'Reset layout' }).click();
+    await chooser(page).getByRole('button', { name: 'Done' }).click();
+    await page.reload();
+    await page.locator('tbody [data-virtual-index]').first().waitFor();
+    assert.deepEqual(await setting(page, 'widths'), {});
+    assert.deepEqual((await setting(page, 'order')).slice(0, 3), ['name', 'state', 'size']);
+    assert.equal((await setting(page, 'visibility')).added, false);
+    await context.close();
+    console.log('PASS saved layout repair, reset, undo, reload and shared-tab changes');
+  }
 } finally { await browser.close(); }

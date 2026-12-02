@@ -1,0 +1,28 @@
+export function savedColumnOrder(saved, defaults) {
+  if (!Array.isArray(saved)) return defaults;
+  // The name opens the transfer and cannot be moved in the column editor.
+  return [...new Set(['name', ...saved.filter(key => defaults.includes(key)), ...defaults])];
+}
+
+export function savedColumnVisibility(saved, defaults) {
+  const result = { ...defaults };
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return result;
+  for (const key of Object.keys(defaults)) {
+    const value = saved[key];
+    if (value === true || value === 'true' || value === 1) result[key] = true;
+    if (value === false || value === 'false' || value === 0) result[key] = false;
+  }
+  return result;
+}
+
+export function savedColumnWidths(saved, columns) {
+  const result = {};
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return result;
+  for (const key of columns) {
+    const value = saved[key];
+    if (typeof value !== 'number' && typeof value !== 'string') continue;
+    const width = Number(value);
+    if (width >= 1 && Number.isSafeInteger(Math.round(width))) result[key] = width;
+  }
+  return result;
+}

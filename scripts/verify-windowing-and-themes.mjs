@@ -54,7 +54,12 @@ try {
     librarySize = 5000;
     const page = await browser.newPage({ viewport: { width: 1456, height: 900 }, reducedMotion: 'reduce' });
     const errors = [], requests = [];
-    page.on('pageerror', error => errors.push(error.message)); page.on('request', request => requests.push(request.url()));
+    const themeRequests = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      requests.push(request.url());
+      if (/(?:deck-themes\.json|manifest\.json|deck-base\.css)$/.test(request.url())) themeRequests.push({ url:request.url(), time:performance.now() });
+    });
     const expectFocusedRow = (index, selector) => page.waitForFunction(({ index, selector }) => {
       const control = document.activeElement;
       if (!control?.matches(selector) || Number(control.closest('[data-virtual-index]')?.dataset.virtualIndex) !== index) return false;
@@ -68,6 +73,9 @@ try {
     assert.ok(visible > 0 && visible < 80, `${mode}: bounded desktop rows: ${visible}`);
     assert.equal(requests.filter(url => /\/themes\/(?!forest-)[\w-]+\.json/.test(url)).length, 0, `${mode}: only the selected theme loads initially`);
     assert.equal(requests.filter(url => /theme-previews|\/gallery-/.test(url)).length, 0);
+    const fallbackRequest = themeRequests.find(entry => entry.url.endsWith('/deck-base.css'));
+    if (fallbackRequest) assert.ok(fallbackRequest.time - themeRequests[0].time >= 800, 'The fallback is only requested after a slow startup');
+    assert.equal(await page.locator('link[data-deck-fallback]').count(), 0, 'The saved theme owns the finished page');
     await page.getByRole('checkbox', { name: `Select ${names[0]}`, exact: true }).check();
     await page.locator('.table-shell').evaluate(element => { element.scrollTop = element.scrollHeight; });
     const finalCheckbox = page.getByRole('checkbox', { name: `Select ${names[4999]}`, exact: true });
@@ -100,7 +108,12 @@ try {
     assert.ok(Number(await page.evaluate(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex)) > 0);
     await page.keyboard.press('End');
     await expectFocusedRow(4999, '.torrent-open');
-    await page.locator('.search-wrap input').first().fill('hash-3');
+    await page.getByRole('button', { name: 'Find torrents and commands' }).click();
+    const finder = page.getByRole('dialog', { name: 'Command palette' });
+    await finder.getByRole('textbox', { name: 'Command search' }).fill('hash-3');
+    const suggestions = finder.getByRole('group', { name: 'Matching torrents' });
+    assert.equal(await suggestions.getByRole('button').count(), 9, 'Eight previews and one full-results action');
+    await suggestions.getByRole('button', { name: 'Show all 1111 matching torrents' }).click();
     await page.waitForFunction(() => {
       const table = document.querySelector('table.auto-sized-table');
       return table?.getAttribute('aria-rowcount') === '1112' && table.closest('.table-shell').scrollTop === 0 &&
@@ -136,6 +149,15 @@ try {
     await choose('Ocean'); await page.waitForFunction(() => document.documentElement.dataset.theme === 'ocean');
     assert.equal(requests.filter(url => /\/themes\/ocean-/.test(url)).length, oceanRequests, 'Warm switches reuse cached theme rules');
 
+    // An already loaded preview gallery should leave the active CSS text node in place.
+    const activeRules = await page.locator('style[data-deluge-deck="true"]').evaluateHandle(style => style.firstChild);
+    await page.locator('.theme-trigger').click();
+    await page.getByRole('dialog', { name: 'Dashboard themes' }).waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await activeRules.evaluate(node => node.isConnected), `${mode}: reopening the gallery preserves the installed stylesheet`);
+    await activeRules.dispose();
+    await page.keyboard.press('Escape');
+
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('.mobile-transfer').first().waitFor();
     assert.ok(await page.locator('.mobile-transfer').count() < 80);
@@ -164,9 +186,92 @@ try {
     assert.equal(await page.locator('.mobile-transfer').last().getAttribute('aria-setsize'), '5000');
     assert.match(await page.locator('.bulk-count').textContent(), /5000 selected/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.keyboard.press('Home');
+    await expectFocusedRow(0, 'input[type=checkbox]');
+    // Another client removes the first displayed transfer from the daemon.
+    librarySize = 4999;
+    await page.waitForFunction(() => !document.querySelector('[data-virtual-hash="hash-4999"]'));
+    await expectFocusedRow(0, 'input[type=checkbox]');
+    assert.equal(await page.evaluate(() => document.activeElement.closest('[data-virtual-hash]').dataset.virtualHash), 'hash-4998');
+    librarySize = 5000;
     assert.deepEqual(errors, []);
     output.push({ mode, torrents: 5000, desktopRows: visible, mobileRows: await page.locator('.mobile-transfer').count() });
     await page.close();
+    const recovery = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await recovery.addInitScript(() => localStorage.setItem('deck-theme', 'ocean'));
+    const manifestRoute = mode === 'hosted' ? '**/deluge-deck-resources/manifest.json' : '**/deck-themes.json';
+    const slowStart = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await slowStart.addInitScript(() => localStorage.setItem('deck-theme', 'ocean'));
+    let releasePack;
+    const held = new Promise(resolve => { releasePack = resolve; });
+    await slowStart.route('**/themes/ocean-*.json', async route => {
+      await held;
+      await route.continue();
+    });
+    await slowStart.goto(origin + pathname, { waitUntil:'domcontentloaded' });
+    await slowStart.locator('.mobile-transfer').first().waitFor({ timeout:6500 });
+    assert.equal(await slowStart.locator('html').getAttribute('data-theme'), 'forest');
+    assert.equal(await slowStart.evaluate(() => localStorage.getItem('deck-theme')), 'ocean');
+    await slowStart.getByRole('button', { name:/Choose color theme/ }).click();
+    await slowStart.getByRole('button', { name:'Paper', exact:true }).click();
+    await slowStart.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    const restored = slowStart.waitForResponse(response => /\/themes\/ocean-/.test(response.url()));
+    releasePack();
+    await (await restored).finished();
+    await slowStart.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await slowStart.locator('html').getAttribute('data-theme'), 'light', 'A late startup pack preserves a manual theme change');
+    await slowStart.close();
+    const recovering = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await recovering.addInitScript(() => localStorage.setItem('deck-theme', 'ocean'));
+    let releaseManifest;
+    const pendingManifest = new Promise(resolve => { releaseManifest = resolve; });
+    await recovering.route(manifestRoute, async route => { await pendingManifest; await route.continue(); });
+    await recovering.goto(origin + pathname, { waitUntil:'domcontentloaded' });
+    const search = recovering.locator('.search-wrap input:visible');
+    await search.fill('Fixture 01973', { timeout:6500 });
+    releaseManifest();
+    await recovering.waitForFunction(() => document.documentElement.dataset.theme === 'ocean');
+    assert.equal(await search.inputValue(), 'Fixture 01973', 'The saved theme restores without remounting the dashboard');
+    await recovering.close();
+    await recovery.route(manifestRoute, route => route.fulfill({ status: 503, body: '' }));
+    const fallback = recovery.waitForResponse(response => response.url().endsWith('/deck-base.css'));
+    await recovery.goto(origin + pathname);
+    assert.equal((await fallback).status(), 200);
+    await recovery.locator('.mobile-transfer').first().waitFor();
+    assert.equal(await recovery.evaluate(() => localStorage.getItem('deck-theme')), 'ocean');
+    assert.equal(await recovery.evaluate(() => document.documentElement.dataset.theme), 'forest');
+    assert.ok(await recovery.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--forest-brass').trim()));
+    await recovery.unroute(manifestRoute);
+    let manifestReads = 0;
+    await recovery.route(manifestRoute, async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      if (++manifestReads === 1) {
+        data.shared.push([100000, ':root{--obsolete-shared:yes}']);
+        data.gallery += '?previous=gallery';
+        data.themes.forest += '?previous=forest';
+        data.themes.ocean = 'themes/ocean-removed.json';
+      }
+      await route.fulfill({ response, json: data });
+    });
+    await recovery.route('**/themes/*?previous=*', async route => {
+      const response = await route.fetch();
+      const rows = await response.json();
+      const key = new URL(route.request().url()).searchParams.get('previous');
+      await route.fulfill({ response, json: [...rows, [100001, `:root{--obsolete-${key}:yes}`]] });
+    });
+    await recovery.getByRole('button', { name: /Choose color theme/ }).click();
+    await recovery.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--obsolete-gallery').trim() === 'yes');
+    await recovery.getByRole('button', { name: 'Ocean', exact: true }).click();
+    await recovery.waitForFunction(() => document.querySelector('style[data-deluge-deck]')?.dataset.theme === 'ocean'
+      && !document.querySelector('link[data-deck-fallback]'));
+    assert.equal(manifestReads, 2, 'A removed pack triggers one manifest revalidation');
+    await recovery.getByRole('button', { name: /Choose color theme/ }).click();
+    await recovery.getByRole('button', { name: 'Forest', exact: true }).click();
+    await recovery.waitForFunction(() => document.documentElement.dataset.theme === 'forest');
+    assert.ok(await recovery.evaluate(() => ['shared', 'forest', 'gallery'].every(key =>
+      !getComputedStyle(document.documentElement).getPropertyValue(`--obsolete-${key}`))));
+    await recovery.close();
   }
   if (baseline) {
     librarySize = 4;

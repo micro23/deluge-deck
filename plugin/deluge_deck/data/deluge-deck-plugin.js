@@ -153,10 +153,149 @@ const suppressStockConnectionWindow = (node) => {
   });
   disableStockConnectionManager();
 };
+// Deluge's stock UI emits the same events for changes from other clients.
+// Only a deliberate disable in this tab should navigate away from open work.
+let localDisableTime = 0;
+const watchedEvents = new WeakSet();
+const watchPluginState = () => {
+  const events = window.deluge?.events;
+  if (!events?.on || watchedEvents.has(events)) return;
+  watchedEvents.add(events);
+  const update = (name, enabled) => {
+    if (name !== 'DelugeDeck') return;
+    window.__DELUGE_DECK_DISABLED__ = !enabled;
+    if (!enabled && Date.now() - localDisableTime < 10000) {
+      window.location.reload();
+    } else {
+      window.dispatchEvent(new Event('deluge-deck-plugin-state'));
+    }
+    localDisableTime = 0;
+  };
+  events.on('PluginDisabledEvent', name => update(name, false));
+  events.on('PluginEnabledEvent', name => update(name, true));
+};
+// Use Ext's existing selection and click handlers for keyboard operations.
+const preparePluginList = page => {
+  const list = page.list;
+  const body = list.el?.dom.querySelector('.x-list-body-inner');
+  if (!body || body.dataset.deckPlugins) return;
+  body.dataset.deckPlugins = 'true';
+  body.setAttribute('role', 'list');
+  body.setAttribute('aria-label', page.title);
+  const sync = () => {
+    for (const row of list.getNodes()) {
+      const check = row.querySelector('[rel="chkbox"]');
+      if (!check) continue;
+      const record = list.getRecord(row);
+      row.setAttribute('role', 'listitem');
+      row.querySelectorAll('dt').forEach(cell => cell.setAttribute('role', 'presentation'));
+      check.tabIndex = 0;
+      check.setAttribute('role', 'checkbox');
+      check.setAttribute('aria-label', record.get('plugin'));
+      check.setAttribute('aria-checked', String(Boolean(record.get('enabled'))));
+      check.setAttribute('aria-disabled', String(record.get('plugin') === 'WebUi'));
+    }
+  };
+  body.addEventListener('focusin', event => {
+    const row = event.target.closest('dl');
+    if (row && !list.isSelected(row)) list.select(row);
+  });
+  body.addEventListener('click', event => {
+    const check = event.target.closest('[rel="chkbox"]');
+    if (check?.getAttribute('aria-label') === 'DelugeDeck')
+      localDisableTime = check.getAttribute('aria-checked') === 'true' ? Date.now() : 0;
+  }, true);
+  body.addEventListener('keydown', event => {
+    const check = event.target.closest('[rel="chkbox"]');
+    if (!check || event.key !== ' ' || event.repeat) return;
+    event.preventDefault();
+    if (check.getAttribute('aria-disabled') === 'true') return;
+    const record = list.getRecord(check.closest('dl'));
+    check.click();
+    // Ext replaces the row when the checkbox commits its new value.
+    sync();
+    list.getNode(record)?.querySelector('[rel="chkbox"]')?.focus();
+  });
+  const observer = new MutationObserver(sync);
+  observer.observe(body, { childList:true, subtree:true });
+  list.on('destroy', () => observer.disconnect());
+  sync();
+  const details = page.pluginInfo.body?.dom;
+  if (details) {
+    details.tabIndex = 0;
+    details.setAttribute('role', 'region');
+    details.setAttribute('aria-label', window._?.('Details') || 'Details');
+  }
+};
+const prepareNativePage = page => {
+  const root = page?.el?.dom;
+  if (!root) return;
+  root.querySelectorAll('img.x-form-spinner-trigger:not([alt])').forEach(img => { img.alt = ''; });
+  for (const input of root.querySelectorAll('input:not([aria-label]):not([aria-labelledby]):not([type="hidden"])')) {
+    if (Array.from(input.labels || []).some(label => label.textContent.trim())) continue;
+    const fieldset = input.closest('fieldset');
+    const label = input.closest('.x-toggle-field')?.closest('.x-form-item')?.querySelector('.x-form-item-label')
+      || (input.name === 'stop_seed_ratio' && fieldset?.querySelector('[name="stop_seed_at_ratio"]')?.labels[0])
+      || (['listen_interface', 'listen_port', 'outgoing_interface', 'language', 'theme'].includes(input.name) && fieldset?.querySelector('legend'));
+    if (label && label.textContent.trim()) {
+      label.id ||= input.id + '-deck-label';
+      input.setAttribute('aria-labelledby', label.id);
+    }
+  }
+  if (page.pluginInfo && page.list) preparePluginList(page);
+};
+const prepareCategoryNavigation = preferences => {
+  const nav = preferences.items?.get?.(0)?.body?.dom;
+  const list = preferences.list;
+  if (!nav || !list?.getNodes || nav.querySelector('.deck-native-category')) return;
+  const picker = document.createElement('select');
+  picker.className = 'deck-native-category';
+  picker.setAttribute('aria-label', 'Settings category');
+  nav.appendChild(picker);
+  picker.addEventListener('change', () => list.select(picker.selectedIndex));
+  const sync = () => {
+    const body = nav.querySelector('.x-list-body-inner');
+    if (!body) return;
+    const rows = Array.from(list.getNodes());
+    const names = rows.map(row => list.getRecord(row).get('name'));
+    if (names.length !== picker.length || names.some((name, i) => picker.options[i].value !== name)) {
+      picker.replaceChildren(...names.map(name => new Option(name, name)));
+    }
+    picker.value = preferences.currentPage || '';
+    body.setAttribute('role', 'listbox');
+    body.setAttribute('aria-label', 'Settings categories');
+    body.tabIndex = 0;
+    body.removeAttribute('aria-activedescendant');
+    rows.forEach((row, index) => {
+      row.id ||= list.id + '-category-' + index;
+      const selected = names[index] === picker.value;
+      row.setAttribute('role', 'option');
+      row.querySelector('dt')?.setAttribute('role', 'presentation');
+      row.setAttribute('aria-selected', String(selected));
+      if (selected) body.setAttribute('aria-activedescendant', row.id);
+    });
+    prepareNativePage(preferences.pages?.[preferences.currentPage]);
+  };
+  nav.addEventListener('keydown', event => {
+    if (event.target.getAttribute('role') !== 'listbox' || event.altKey || event.ctrlKey || event.metaKey) return;
+    const index = picker.selectedIndex;
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: picker.length - 1 }[event.key];
+    if (next === undefined || !picker.length) return;
+    event.preventDefault();
+    const position = Math.max(0, Math.min(picker.length - 1, next));
+    list.select(position);
+    list.getNode(position)?.scrollIntoView({ block: 'nearest' });
+  });
+  list.on('selectionchange', sync);
+  list.getStore().on('datachanged', () => requestAnimationFrame(sync));
+  sync();
+};
+
 const layoutNativePreferences = (preferences) => {
   const element = preferences.getEl?.()?.dom;
   const navigation = preferences.items?.get?.(0);
   const width = preferences.getWidth?.() || window.innerWidth;
+  prepareCategoryNavigation(preferences);
   if (width < 600 && preferences.body && navigation && preferences.configPanel) {
     element?.classList.add('deck-preferences-compact');
     const bodyWidth = preferences.body.getWidth(true);
@@ -173,15 +312,44 @@ const layoutNativePreferences = (preferences) => {
   }
 };
 const fittedPreferences = new WeakSet();
+let nativeOpener;
+let inertDeckRoots = [];
 const showNativePreferences = () => {
   const preferences = window.deluge?.preferences;
   if (typeof preferences?.show !== 'function') return false;
   if (!fittedPreferences.has(preferences)) {
+    // Ext's default focus anchor lives outside the document viewport. Focusing
+    // it on first open can scroll the page thousands of pixels on phones.
+    if (preferences.defaultButton == null) {
+      preferences.defaultButton = {
+        getEl: () => preferences.getEl(),
+        focus: () => {
+          const element = preferences.getEl()?.dom;
+          if (!element || !preferences.isVisible()) return;
+          const selector = element.classList.contains('deck-preferences-compact')
+            ? '.deck-native-category' : '.deck-preferences-nav [role="listbox"]';
+          element.querySelector(selector)?.focus({ preventScroll:true });
+        },
+      };
+    }
     preferences.on?.('afterlayout', () => layoutNativePreferences(preferences));
     // CardLayout can reuse a page measured at a previous window width. Force
     // the newly active page's nested forms to measure their current container.
     preferences.configPanel?.on?.('afterlayout', () => {
-      preferences.configPanel.getLayout?.().activeItem?.doLayout?.(false, true);
+      const page = preferences.configPanel.getLayout?.().activeItem;
+      page?.doLayout?.(false, true);
+      prepareNativePage(page);
+    });
+    preferences.on?.('hide', () => {
+      inertDeckRoots.forEach(root => { root.inert = false; });
+      inertDeckRoots = [];
+      // The desktop opener can disappear when a phone rotates while editing.
+      const opener = nativeOpener && nativeOpener !== document.body && nativeOpener.getClientRects().length
+        ? nativeOpener
+        : [...document.querySelectorAll('#deluge-deck-root button[aria-label="Preferences"],#deluge-deck-root button[aria-label="Open Deluge Preferences"]')]
+          .find(button => button.getClientRects().length);
+      opener?.focus({ preventScroll: true });
+      nativeOpener = null;
     });
     fittedPreferences.add(preferences);
   }
@@ -191,14 +359,23 @@ const showNativePreferences = () => {
       element.dataset.delugeDeckNativeWindow = 'true';
       element.hidden = false;
       element.classList.add('deck-preferences-window');
+      element.setAttribute('role', 'dialog');
+      element.setAttribute('aria-modal', 'true');
+      const title = element.querySelector('.x-window-header-text');
+      if (title) {
+        title.id ||= element.id + '-deck-title';
+        element.setAttribute('aria-labelledby', title.id);
+      }
+      const focusAnchor = preferences.focusEl?.dom;
+      focusAnchor?.removeAttribute('href');
       delete element.dataset.delugeDeckLegacy;
       delete element.dataset.delugeDeckStockLogin;
       element.style.removeProperty('display');
       element.style.removeProperty('visibility');
-
     }
-    const width = Math.min(800, Math.max(240, window.innerWidth - 24));
-    const height = Math.min(720, Math.max(200, window.innerHeight - 24));
+    const viewport = window.visualViewport;
+    const width = Math.min(800, (viewport?.width || window.innerWidth) - 24);
+    const height = Math.min(720, (viewport?.height || window.innerHeight) - 24);
     // Let Ext measure the same dimensions CSS paints, including nested plugin layouts.
     const navigation = preferences.items?.get?.(0);
     navigation?.setWidth?.(width < 600 ? 112 : 156);
@@ -210,32 +387,45 @@ const showNativePreferences = () => {
       else if (!page.cls?.split(' ').includes('deck-preferences-page')) page.addClass?.('deck-preferences-page');
     });
     preferences.setSize?.(width, height);
-    preferences.center?.();
+    if (viewport) {
+      preferences.setPosition?.(viewport.pageLeft + (viewport.width - width) / 2, viewport.pageTop + (viewport.height - height) / 2);
+    } else preferences.center?.();
     preferences.doLayout?.(false, true);
     layoutNativePreferences(preferences);
   };
   if (!preferences.rendered && typeof preferences.on === 'function') {
     preferences.on('afterrender', fitAndReveal, null, { single: true });
   }
-  preferences.show();
+  if (!preferences.rendered || !preferences.isVisible?.()) {
+    nativeOpener = document.activeElement;
+    inertDeckRoots = [window.__DELUGE_DECK_ROOT_ID__, window.__DELUGE_DECK_OVERLAY_ROOT_ID__]
+      .map(id => document.getElementById(id)).filter(root => root && !root.inert);
+    inertDeckRoots.forEach(root => { root.inert = true; });
+    preferences.show();
+  }
   fitAndReveal();
-  requestAnimationFrame(fitAndReveal);
+  requestAnimationFrame(() => {
+    if (preferences.isVisible?.()) fitAndReveal();
+  });
   return true;
 };
 window.__DELUGE_DECK_SHOW_NATIVE_PREFERENCES__ = showNativePreferences;
 let nativeResizeFrame;
-window.addEventListener('resize', () => {
+const resizeNativePreferences = () => {
   cancelAnimationFrame(nativeResizeFrame);
   nativeResizeFrame = requestAnimationFrame(() => {
     if (window.deluge?.preferences?.isVisible?.()) showNativePreferences();
   });
-});
+};
+window.addEventListener('resize', resizeNativePreferences);
+window.visualViewport?.addEventListener('resize', resizeNativePreferences);
+window.visualViewport?.addEventListener('scroll', resizeNativePreferences);
 // ExtJS's native Preferences window does not consistently wire dismissal on
 // touch layouts. Keep both Escape and clicks outside the panel reliable.
 const closeNativePreferences = (event) => {
   const preferences = window.deluge?.preferences;
   const element = preferences?.getEl?.()?.dom;
-  if (!element || element.hidden || element.style.display === 'none' || element.dataset.delugeDeckNativeWindow !== 'true') return;
+  if (!preferences?.isVisible?.() || !element || element.dataset.delugeDeckNativeWindow !== 'true') return;
   // Let Ext dismiss the active dropdown or child dialog before its parent.
   if (event.type === 'keydown' && [...document.querySelectorAll('.x-combo-list,.x-menu,.x-window')]
     .some(node => {
@@ -285,9 +475,11 @@ const ensureRoot = () => {
   // for the page lifetime so every new instance is patched before (or quickly
   // after) an automatic checkConnected()/disconnect(true) tries to show it.
   disableStockConnectionManager();
+  watchPluginState();
   // The observer handles added DOM. Only check for a replaced Ext object here.
   // Session restoration and daemon selection are owned by the React app.
   window.setInterval(() => {
+    watchPluginState();
     const manager = window.deluge?.connectionManager;
     if (manager && !patchedStockConnectionManagers.has(manager)) disableStockConnectionManager();
   }, 1000);

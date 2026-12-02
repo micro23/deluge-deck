@@ -26,9 +26,29 @@ try {
   for (const id of [...THEME_ORDER.slice(1), THEME_ORDER[0]]) await press('t', id);
   for (const id of [...THEME_ORDER.slice(1).reverse(), THEME_ORDER[0]]) await press('Shift+T', id);
   await page.keyboard.press('Escape');
-  await page.locator('.torrent-open').first().focus();
+  const checks = page.locator('tbody tr[data-virtual-index] input[type=checkbox]');
+  await checks.first().check();
+  const selectedHash = await checks.first().evaluate(input => input.closest('tr').dataset.virtualHash);
   await press('t', 'terminal');
+  await page.waitForFunction(hash => document.activeElement.matches('input[type=checkbox]') &&
+    document.activeElement.closest('[data-virtual-hash]')?.dataset.virtualHash === hash, selectedHash);
+  const last = Math.min(3, (await checks.count()) - 1);
+  if (last > 0) {
+    await checks.nth(last).click({ modifiers: ['Shift'] });
+    assert.equal(await page.locator('tbody input:checked').count(), last + 1, 'A theme switch retains the range anchor');
+  }
+  await page.keyboard.press('Escape');
+  await page.locator('.torrent-open').first().focus();
+  if (last > 0) await page.keyboard.press('Shift+ArrowDown');
+  const focusedHash = await page.evaluate(() => document.activeElement.closest('[data-virtual-hash]').dataset.virtualHash);
   await press('d', 'darkhand');
+  await page.waitForFunction(hash => document.activeElement.matches('.torrent-open') &&
+    document.activeElement.closest('[data-virtual-hash]')?.dataset.virtualHash === hash, focusedHash);
+  if (last > 0) {
+    await page.keyboard.press('Shift+ArrowUp');
+    assert.equal(await page.locator('tbody input:checked').count(), 1, 'An active keyboard range still contracts after switching themes');
+    await page.keyboard.press('Escape');
+  }
   await page.locator('tbody tr[data-virtual-index]').first().dblclick();
   await page.locator('.dh-inline-details,.dh-details-scroll .drawer').first().waitFor();
   await page.locator('.dh-details-card button').first().focus();

@@ -33,6 +33,7 @@ try {
       assert.ok(await page.locator('.table-shell').evaluate(el => el.scrollWidth <= el.clientWidth + 1), `${size} all enabled columns fit`);
       const search = await visible('.search-wrap input').boundingBox();
       assert.ok(search && search.width > 80, `${size} usable search field`);
+      await page.getByRole('button', { name: 'Find torrents and commands' }).click({ trial: true, timeout: 3000 });
       const fits = await page.locator('.workspace .stat-card').evaluateAll(cards => cards.filter(card =>
         card.getBoundingClientRect().height).every(card => {
         const value = card.querySelector('strong');

@@ -1,3 +1,37 @@
+## 1.0.116 — torrent intake, library continuity, and speed history
+
+- Add different torrents that share a filename together. In a 64-file batch, identifying duplicates read 16 MiB, down from 756 MiB. Deck excludes legacy BitComet padding from file selection and disk estimates and explains invalid v2 metadata before upload.
+- Keep your place, keyboard focus, and selection range when changing themes. Saved column layouts recover from malformed settings, respect changes made in another tab, and can be reset and undone.
+- Keep partially recorded minutes from skewing the speed history. The chart shows isolated samples and labels the hours across a day. It also detects when the daemon recorder becomes available.
+- Tabs sharing a companion login now share overlapping library reads. Opening the theme gallery again reuses its installed stylesheet, and the hosted plugin delivers compressed dashboard styles and theme packs.
+- Turning Deck off in its native plugin settings returns the tab to standard Deluge. Other open Deck clients can switch back when ready. Failed plugin builds preserve the previous installable package and checksum.
+
+## 1.0.115 — large libraries, trustworthy transfer status, and session recovery
+
+- Keep large name-sorted libraries responsive during live speed updates. Search finds equivalent Unicode spellings, and keyboard focus follows the list when a torrent disappears.
+- Check the daemon's actual storage path, file priorities, and transfer options after a change. When a move is still unconfirmed, recheck its status without resubmitting it. Review every target before a bulk removal.
+- Preserve the Web session during temporary upstream failures and keep the last recorded chart visible as it retries. A new session discards pending actions from the old one.
+- Open the dashboard in Forest when a saved theme is slow to download. The saved theme can finish in the background while you search or use the app.
+- Preferences takes you to the field that needs correction. A proxy conflict can reload just the server's proxy settings while other edits stay in place.
+- Browse native plugin information and toggle plugins with the keyboard. Native folder, network, interface, and ratio controls use their visible Deluge labels for screen readers.
+
+## 1.0.114 — keyboard navigation, phone layouts, and recovery
+
+- Use arrow keys to browse the theme gallery in its displayed rows and columns. Find queue and removal actions in short landscape windows.
+- Keep sign-in, host editing, transfer actions, and Preferences usable when the on-screen keyboard opens. Preferences asks before discarding unsaved daemon settings.
+- Reach every native Deluge settings category by keyboard on desktop or through a category picker on phones. Closing native settings restores the dashboard controls.
+- Retry a rejected storage move with its destination intact. Retry an interrupted rename inspection in place, and return to the review after a long list of failed additions.
+- Show the daemon's actual connection state in Account and report a refused global pause or resume. Restore keyboard focus after a host removal.
+
+## 1.0.113 — finding transfers, inspecting peers, and recovering interrupted work
+
+- Open a torrent directly from the command palette, even when the current filter hides it. Search by state or download folder and select all filtered results from the keyboard.
+- Search and page through peers and trackers in every theme. On narrow screens, each peer’s address, client, progress, and speeds have their own labels.
+- Retry the remaining files after a partially successful Add. Transfers Deluge already accepted leave the review queue.
+- Jump directly to a Preferences section and save several sections together. If a save fails, Deck keeps the remaining edits and shows which section needs attention.
+- Recover the current Web session after a temporary outage. The companion compresses large library updates and cancels an upstream read when the requesting browser leaves.
+- Load the shared dashboard styles once at startup. A failed theme download uses a complete Forest fallback and preserves the saved theme choice.
+
 ## 1.0.112 — adding torrents, managing files, and navigating large queues
 
 - Preview v2 and hybrid torrents, including large file lists. Add Torrent keeps the interface responsive during inspection, remembers file selections across pages, and respects the daemon’s add defaults.

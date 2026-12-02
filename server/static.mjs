@@ -9,7 +9,7 @@ const types = {
   '.webp': 'image/webp', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
 };
 
-function encodings(header) {
+export function acceptedEncodings(header) {
   const weights = new Map();
   for (const token of (header || '').toLowerCase().split(',')) {
     const match = /^\s*(br|gzip|identity|\*)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/.exec(token);
@@ -63,7 +63,7 @@ export async function serveStatic(directory, pathname, req, res, error) {
   if (compressible) headers.vary = 'Accept-Encoding';
   let size;
   let chosen;
-  for (const encoding of encodings(req.headers['accept-encoding'])) {
+  for (const encoding of acceptedEncodings(req.headers['accept-encoding'])) {
     if (encoding === 'identity') {
       chosen = file;
       size = source.size;

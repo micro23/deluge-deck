@@ -7,6 +7,7 @@ export async function decodeTorrentMetadata(buffer, getLibtorrentVersion) {
   const keys = new TextDecoder('latin1');
   const filenames = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let offset = 0;
+  let unorderedInfo = false;
   const invalid = () => { throw new Error('This torrent contains invalid or truncated metadata.'); };
   // Length prefixes are present on every key, filename, and byte string.
   // Read their ASCII digits in place without making a string for each field.
@@ -24,7 +25,14 @@ export async function decodeTorrentMetadata(buffer, getLibtorrentVersion) {
     offset++;
     return value;
   };
-  const read = (depth = 0, fileTree = false) => {
+  const follows = (previous, next) => {
+    const common = Math.min(previous.length, next.length);
+    for (let i = 0; i < common; i++) {
+      if (next[i] !== previous[i]) return next[i] > previous[i];
+    }
+    return next.length > previous.length;
+  };
+  const read = (depth = 0, fileTree = false, inInfo = false) => {
     if (depth > 64 || offset >= bytes.length) return invalid();
     const marker = bytes[offset];
     if (marker === 105) {
@@ -38,22 +46,25 @@ export async function decodeTorrentMetadata(buffer, getLibtorrentVersion) {
     if (marker === 108 || marker === 100) {
       offset += 1;
       const value = marker === 108 ? [] : fileTree ? new Map() : Object.create(null);
+      let previousKey;
       while (bytes[offset] !== 101) {
-        if (marker === 108) value.push(read(depth + 1));
+        if (marker === 108) value.push(read(depth + 1, false, inInfo));
         else {
           // Dictionary keys are byte strings, never collections or numbers.
           if (bytes[offset] < 48 || bytes[offset] > 57) return invalid();
           const rawKey = read(depth + 1);
+          if (inInfo && previousKey && !unorderedInfo && !follows(previousKey, rawKey)) unorderedInfo = true;
+          previousKey = rawKey;
           if (fileTree) {
             // Maps retain wire order even for directory entries named "2" and "10".
             let name;
             try { name = filenames.decode(rawKey); } catch { return invalid(); }
             if (value.has(name)) return invalid();
-            value.set(name, read(depth + 1, name !== ''));
+            value.set(name, read(depth + 1, name !== '', inInfo));
           } else {
             const key = keys.decode(rawKey);
             if (Object.hasOwn(value, key)) return invalid();
-            value[key] = read(depth + 1, depth === 1 && key === 'file tree');
+            value[key] = read(depth + 1, depth === 1 && key === 'file tree', inInfo || (depth === 0 && key === 'info'));
           }
         }
       }
@@ -80,6 +91,11 @@ export async function decodeTorrentMetadata(buffer, getLibtorrentVersion) {
   // A BEP 47 symlink consumes a file index but has no payload bytes. Some
   // creators omit its length entirely; libtorrent treats it as zero.
   const fileSize = entry => entry?.attr instanceof Uint8Array && entry.attr.includes(0x6c) ? 0 : size(entry?.length);
+  const rawName = info['name.utf-8'] || info.name;
+  const rootName = rawName instanceof Uint8Array ? text.decode(rawName) : '';
+  // v1 readers also mark legacy BitComet alignment by a marker anywhere in
+  // its native path. Pure v2 files use their explicit alignment layout below.
+  const legacyPadding = path => path.includes('_____padding_file_');
   if (Array.isArray(info.files)) {
     if (!info.files.length) return invalid();
     return info.files.map((entry, index) => {
@@ -88,10 +104,13 @@ export async function decodeTorrentMetadata(buffer, getLibtorrentVersion) {
         return { index, size: size(entry.length), padding: true };
       const parts = entry?.['path.utf-8'] || entry?.path;
       if (!Array.isArray(parts) || !parts.length || parts.some(part => !(part instanceof Uint8Array) || !part.length)) return invalid();
-      return { index, path: parts.map(part => text.decode(part)).join('/'), size: fileSize(entry) };
+      const path = parts.map(part => text.decode(part)).join('/');
+      if (legacyPadding(rootName) || legacyPadding(path)) return { index, size: size(entry.length), padding: true };
+      return { index, path, size: fileSize(entry) };
     });
   }
   if (info['meta version'] === 2 && !(info.pieces instanceof Uint8Array && Object.hasOwn(info, 'length'))) {
+    if (unorderedInfo) throw new Error('This BitTorrent v2 file has out-of-order metadata keys. Deluge cannot add it.');
     const pieceLength = info['piece length'];
     if (!Number.isSafeInteger(pieceLength) || pieceLength < 16384 || !Number.isInteger(Math.log2(pieceLength))) return invalid();
     const files = [];
@@ -131,7 +150,7 @@ export async function decodeTorrentMetadata(buffer, getLibtorrentVersion) {
     }
     return indexed;
   }
-  const name = info['name.utf-8'] || info.name;
-  if (!(name instanceof Uint8Array) || !name.length) return invalid();
-  return [{ index: 0, path: text.decode(name), size: size(info.length) }];
+  if (!rootName) return invalid();
+  if (legacyPadding(rootName)) return [{ index: 0, size: size(info.length), padding: true }];
+  return [{ index: 0, path: rootName, size: size(info.length) }];
 }

@@ -1,12 +1,29 @@
 from pathlib import Path
+import gzip
 import json
 import os
 from setuptools import find_packages, setup
+from setuptools.command.build_py import build_py
 
 
 ROOT = Path(__file__).parent
 os.chdir(ROOT)
 VERSION = json.loads((ROOT.parent / 'package.json').read_text())['version']
+
+
+class BuildResources(build_py):
+    def run(self):
+        super().run()
+        resources = Path(self.build_lib) / 'deluge_deck' / 'data' / 'resources'
+        for file in resources.rglob('*'):
+            if file.suffix not in {'.json', '.css', '.svg', '.js'} or file.stat().st_size < 1024:
+                continue
+            source = file.read_bytes()
+            payload = gzip.compress(source, compresslevel=6, mtime=0)
+            if len(payload) < len(source):
+                file.with_suffix(file.suffix + '.gz').write_bytes(payload)
+
+
 setup(
     # Keep this name unhyphenated: Deluge uses the project name as the
     # component namespace shared by the core, GTK, and WebUI managers.
@@ -17,7 +34,8 @@ setup(
     url='https://github.com/micro23/deluge-deck',
     license='GPL-3.0-or-later',
     packages=find_packages(),
-    package_data={'deluge_deck': ['data/*.js', 'data/*.css', 'data/*.txt', 'data/resources/*.json', 'data/resources/themes/*.json', 'data/resources/assets/*']},
+    cmdclass={'build_py': BuildResources},
+    package_data={'deluge_deck': ['data/*.js', 'data/*.css', 'data/*.txt', 'data/resources/*.json', 'data/resources/*.css', 'data/resources/themes/*.json', 'data/resources/assets/*']},
     include_package_data=True,
     entry_points={
         # Entry-point names must match the egg project name Deluge reports.

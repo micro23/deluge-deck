@@ -1,12 +1,15 @@
 // Browser regressions run only against this isolated Deluge fixture.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox, webkit } from 'playwright';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = process.env.DECK_TEST_DIST || path.join(root, 'dist');
+const captures = process.env.DECK_TEST_SCREENSHOTS;
+if (captures) await mkdir(captures, { recursive: true });
 let writes = [];
 let heldUpload;
 let releaseUpload;
@@ -15,6 +18,9 @@ let addResult = [[true, 'fixture-hash']];
 let freeBytes = 1024;
 let linkResult = null;
 let rejectLogout = false;
+let interruptSessionCheck = false;
+let refuseSessionAction = false;
+let failHostList = false;
 let daemon = 'host-id';
 let holdFeed;
 let releaseFeed;
@@ -51,7 +57,13 @@ const readFeed = async () => {
 };
 const server = http.createServer(async (req, res) => {
   try {
-    if (req.url === '/api/session') return json(res, { authenticated: true, connected: true, mode: 'live' });
+    if (req.url === '/api/session') {
+      if (interruptSessionCheck) {
+        res.statusCode = 503;
+        return json(res, { error: 'Temporary fixture outage' });
+      }
+      return json(res, { authenticated: true, connected: true, mode: 'live' });
+    }
     if (req.url === '/api/session/disconnect') {
       if (rejectLogout) res.statusCode = 503;
       return json(res, rejectLogout ? { error: 'Fixture session service unavailable.' } : { ok: true });
@@ -64,7 +76,19 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST') {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
-      const { method, params } = JSON.parse(Buffer.concat(chunks));
+      const { method, params, password } = JSON.parse(Buffer.concat(chunks));
+      if (req.url === '/api/session/connect') {
+        if (password === 'review-fixture') return json(res, { authenticated: true, connected: true, mode: 'live' });
+        res.statusCode = 401;
+        return json(res, { error: 'Deluge rejected that password.' });
+      }
+      if (method === 'auth.login') return json(res, { result: params[0] === 'review-fixture' });
+      if (method === 'web.get_hosts' && failHostList) return json(res, { error: { code: 4, message: 'Fixture hosts unavailable.' } });
+      if (method === 'core.pause_session' && refuseSessionAction) return json(res, { result: false });
+      if (method === 'auth.check_session' && interruptSessionCheck) {
+        res.statusCode = 503;
+        return json(res, { error: 'Temporary fixture outage' });
+      }
       let result = true;
       if (method === 'auth.delete_session' && rejectLogout)
         return json(res, { error: { code: 4, message: 'Fixture session service unavailable.' } });
@@ -133,12 +157,41 @@ const server = http.createServer(async (req, res) => {
     }
     const themePath = req.url.replace(/^\/deluge\/deluge-deck-resources\//, '/').replace('/manifest.json', '/deck-themes.json');
     const assetPath = /^(?:\/assets\/|\/themes\/|\/deck-themes\.json$)/.test(themePath) ? themePath.slice(1) : 'index.html';
-    let content = await readFile(path.join(root, 'dist', assetPath));
+    let content = await readFile(path.join(dist, assetPath));
     if (req.url === '/deluge/') content = content.toString().replace('<head>', '<head><script>window.__DELUGE_DECK_PLUGIN__=true;</script>');
     res.setHeader('content-type', assetPath.endsWith('.js') ? 'text/javascript' : assetPath.endsWith('.css') ? 'text/css' : 'text/html');
     res.end(content);
   } catch { res.writeHead(500); res.end(); }
 });
+async function verifyOptionalHistoryPolling(browser, url, hosted) {
+  const page = await browser.newPage();
+  try {
+    await page.clock.install();
+    await page.addInitScript(() => localStorage.setItem('deck-theme', 'darkhand'));
+    let historyCalls = 0;
+    let installed = false;
+    await page.route(hosted ? '**/deluge/json' : '**/api/rpc', async route => {
+      if (route.request().postDataJSON().method !== 'delugedeck.get_speed_history') return route.continue();
+      historyCalls++;
+      if (installed) return route.fulfill({ json: { result: { now: Date.now(), interval: 2000, samples: [] } } });
+      return route.fulfill(hosted ? { json: { error: { code: 2, message: 'Unknown method' } } }
+        : { status: 500, json: { error: 'Unknown method' } });
+    });
+    const missing = page.waitForResponse(response => response.request().method() === 'POST' &&
+      response.request().postDataJSON()?.method === 'delugedeck.get_speed_history');
+    await page.goto(url);
+    await (await missing).finished();
+    await page.getByText(/Browser history · recorded in this tab/).waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    await page.clock.fastForward(65000);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    assert.equal(historyCalls, 1, 'an unavailable optional recorder is not requested every five seconds');
+    installed = true;
+    await page.clock.fastForward(300000);
+    await page.getByText(/Daemon history · recorded while your browser is closed/).waitFor();
+    assert.equal(historyCalls, 2, 'the recorder is discovered automatically after enabling the plugin');
+  } finally { await page.close(); }
+}
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
@@ -157,10 +210,36 @@ try {
     freeBytes = 1024;
     config = initialConfig;
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const capture = async label => {
+      if (captures) await page.screenshot({ animations: 'disabled', path: path.join(captures, (pathname === '/' ? 'companion-' : 'hosted-') + label + '.png') });
+    };
+    const keyboardViewport = async (panel, visibleHeight) => {
+      await page.evaluate(height => {
+        const viewport = window.visualViewport;
+        if (height) {
+          Object.defineProperty(viewport, 'height', { configurable: true, value: height });
+          Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: 12 });
+        } else {
+          delete viewport.height;
+          delete viewport.offsetTop;
+        }
+        viewport.dispatchEvent(new Event('resize'));
+      }, visibleHeight);
+      if (visibleHeight) assert.ok(await panel.evaluate((node, height) => {
+        const rect = node.getBoundingClientRect();
+        return rect.height > 0 && rect.top >= 12 && rect.bottom <= height + 13;
+      }, visibleHeight), 'The complete panel fits above the keyboard');
+    };
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    interruptSessionCheck = true;
     await page.goto(`http://127.0.0.1:${server.address().port}${pathname}`);
+    await page.getByRole('heading', { name: 'Session check interrupted' }).waitFor();
+    await capture('session-recovery-desktop');
+    assert.equal(await page.getByLabel('Web password', { exact: true }).count(), 0);
+    interruptSessionCheck = false;
+    await page.getByRole('button', { name: 'Retry connection', exact: true }).click();
     await page.getByRole('checkbox', { name: 'Select Fixture torrent', exact: true }).waitFor();
 
     const preferences = page.getByRole('button', { name: 'Open Deluge Preferences', exact: true });
@@ -202,6 +281,24 @@ try {
     const proxyUsername = page.getByLabel('Proxy username', { exact: true });
     const saveProxy = page.getByRole('button', { name: 'Save proxy', exact: true });
     assert.equal(await proxyPassword.inputValue(), '', 'existing credentials stay out of the password input');
+    await proxyPassword.focus();
+    await keyboardViewport(page.getByRole('dialog', { name:'Deluge Preferences' }), 290);
+    await page.waitForFunction(() => {
+      const field = document.activeElement;
+      if (field?.getAttribute('aria-label') !== 'Proxy password') return false;
+      const rect = field.getBoundingClientRect();
+      const bounds = field.closest('.preferences-content').getBoundingClientRect();
+      return rect.top >= Math.max(bounds.top, visualViewport.offsetTop) - 1
+        && rect.bottom <= Math.min(bounds.bottom, visualViewport.offsetTop + visualViewport.height) + 1
+        && field === document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    });
+    const saveFooter = page.locator('.preferences-footer button').last();
+    assert.ok(await saveFooter.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }), 'Preferences actions remain reachable with the on-screen keyboard open');
+    await capture('preferences-keyboard');
+    await keyboardViewport(page.getByRole('dialog', { name:'Deluge Preferences' }), 0);
     assert.ok(await proxyPassword.evaluate(input => {
       const { left, right } = input.getBoundingClientRect();
       return left >= 0 && right <= innerWidth + 1;
@@ -224,6 +321,16 @@ try {
     await saveProxy.click();
     await page.getByText(/The proxy connection changed in Deluge/).waitFor();
     assert.equal(writes.length, beforeCredentials, 'credentials for the original endpoint stay local');
+    const downloadDraft = page.getByLabel('Download location', { exact:true });
+    await downloadDraft.fill('/unrelated-pending-path');
+    await page.getByRole('button', { name:'Reload proxy settings' }).click();
+    await page.getByText('Current proxy settings loaded.').waitFor();
+    assert.equal(await page.getByLabel('Proxy host', { exact:true }).inputValue(), 'other-client.test');
+    assert.equal(await proxyPassword.inputValue(), '');
+    assert.equal(await downloadDraft.inputValue(), '/unrelated-pending-path');
+    assert.equal(writes.length, beforeCredentials);
+    await downloadDraft.fill('/new-downloads');
+    await proxyPassword.fill('new-unsaved-credential');
     await page.setViewportSize({ width: 1440, height: 900 });
     const listen = page.getByLabel('Listen port', { exact: true });
     assert.equal(await listen.inputValue(), '58000-58010');
@@ -250,7 +357,39 @@ try {
     assert.deepEqual(writes.at(-1).params[0], { cache_size: 1024 });
     assert.equal(await page.getByLabel('Cache expiry in seconds', { exact: true }).inputValue(), '180');
     await closePreferences.click();
+    const discard = page.getByRole('alertdialog', { name:'Discard unsaved changes?' });
+    assert.ok(await isFocused(discard.getByRole('button', { name:'Keep editing' })));
+    await page.keyboard.press('Escape');
+    assert.equal(await proxyPassword.inputValue(), 'new-unsaved-credential');
+    await closePreferences.click();
+    await discard.getByRole('button', { name:'Discard changes' }).click();
     assert.ok(await isFocused(preferences), 'Closing Preferences restores the opener');
+
+    await preferences.click();
+    const jump = page.getByLabel('Jump to setting');
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Download location"]')?.disabled
+      && document.querySelector('[aria-label="Download location"]')?.value === '/new-downloads');
+    await jump.selectOption('paths');
+    assert.ok(await isFocused(page.getByRole('region', { name: 'Download locations', exact: true })));
+    await page.keyboard.press('Tab');
+    assert.ok(await isFocused(page.getByLabel('Download location', { exact: true })));
+    await page.getByLabel('Download location', { exact: true }).fill('/batch-downloads');
+    await jump.selectOption('cache');
+    await cacheSize.fill('');
+    const saveAndClose = page.getByRole('button', { name: 'Save and close' });
+    await saveAndClose.click();
+    await page.getByText('Enter whole numbers of -1 or greater for the disk cache.', { exact: true }).waitFor();
+    assert.equal(config.download_location, '/batch-downloads');
+    await page.waitForFunction(() => document.activeElement.name === 'cacheSize'
+      && document.activeElement.getAttribute('aria-invalid') === 'true');
+    assert.equal(await cacheSize.getAttribute('aria-describedby'), 'preference-feedback-cache');
+    await page.getByText('Unsaved changes in Disk cache.', { exact: true }).waitFor();
+    const writesBeforeRetry = writes.length;
+    await cacheSize.fill('2048');
+    await saveAndClose.click();
+    await closePreferences.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes.slice(writesBeforeRetry).map(call => call.params[0]), [{ cache_size: 2048 }]);
+    assert.ok(await isFocused(preferences));
 
     const details = page.getByRole('table', { name: 'Torrents' }).getByRole('row')
       .getByRole('button', { name: 'Open details for Fixture torrent', exact: true });
@@ -283,8 +422,26 @@ try {
     await saveLimits.click();
     await page.getByText(/Use -1 for unlimited or enter a nonnegative value/).waitFor();
     assert.equal(config.max_download_speed, 250.25);
+    await capture('limit-validation-desktop');
     await page.keyboard.press('Escape');
     assert.ok(await isFocused(globalControls));
+    await page.setViewportSize({ width: 390, height: 448 });
+    await globalControls.click();
+    const sessionPanel = page.getByRole('dialog', { name: 'Global session controls', exact: true });
+    await keyboardViewport(sessionPanel, 250);
+    await sessionPanel.getByRole('button', { name: 'Close session panel' }).focus();
+    await capture('global-controls-keyboard');
+    await keyboardViewport(sessionPanel, 0);
+    refuseSessionAction = true;
+    await sessionPanel.getByRole('button', { name: 'Pause all' }).click();
+    await sessionPanel.getByRole('alert').getByText('Deluge declined the session action.').waitFor();
+    refuseSessionAction = false;
+    await sessionPanel.getByRole('button', { name: 'Resume all' }).click();
+    await sessionPanel.getByRole('status').getByText('Entire session resumed.').waitFor();
+    await sessionPanel.locator('.manager-links button').focus();
+    await page.keyboard.press('Tab');
+    await sessionPanel.waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     const account = page.getByRole('button', { name: 'Open account menu', exact: true });
     await account.press('Enter');
@@ -296,7 +453,7 @@ try {
     const commandSearch = page.getByRole('textbox', { name: 'Command search', exact: true });
     assert.ok(await isFocused(commandSearch));
     await commandSearch.fill('no matching command');
-    await page.getByText('No matching commands.', { exact: true }).waitFor();
+    await page.getByText('No matching torrents or commands.', { exact: true }).waitFor();
     await commandSearch.fill('focus search');
     await commandSearch.press('Enter');
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search torrents');
@@ -330,6 +487,17 @@ try {
     await page.locator('.payload-error').waitFor();
     assert.match(await page.locator('.payload-error').textContent(), /invalid or truncated/);
     await page.getByRole('button', { name: 'Close add torrent', exact: true }).click();
+    const v2Leaf = 'd0:d6:lengthi1e11:pieces root32:' + 'x'.repeat(32) + 'ee';
+    for (const [filename, bytes, error] of [
+      ['unordered.torrent', 'd4:infod9:file treed1:z' + v2Leaf + '1:a' + v2Leaf + 'e12:meta versioni2e4:name4:root12:piece lengthi16384eee', /out-of-order metadata keys/],
+      ['padding.torrent', 'd4:infod6:lengthi1e4:name19:_____padding_file_0ee', /only padding files/],
+    ]) {
+      await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
+      await page.locator('input[type="file"]').setInputFiles({ name: filename, mimeType: 'application/x-bittorrent', buffer: Buffer.from(bytes) });
+      await page.locator('.payload-error').getByText(error).waitFor();
+      assert.ok(await page.getByRole('button', { name: 'Add to Deluge' }).isDisabled());
+      await page.getByRole('button', { name: 'Close add torrent', exact: true }).click();
+    }
     assert.equal(writes.some(call => call.method === 'web.add_torrents'), false);
 
     config = { ...config, add_paused: true, sequential_download: true, pre_allocate_storage: true };
@@ -372,6 +540,7 @@ try {
     await openAdd();
     const padded = 'd4:infod5:filesld6:lengthi3e4:pathl1:aee' +
       'd4:attr1:p6:lengthi16381e4:pathl4:.pad5:16381ee' +
+      'd6:lengthi8192e4:pathl19:_____padding_file_0ee' +
       'd6:lengthi2e4:pathl1:beeeee';
     await page.locator('input[type="file"]').setInputFiles({ name: 'padded.torrent',
       mimeType: 'application/x-bittorrent', buffer: Buffer.from(padded) });
@@ -379,7 +548,7 @@ try {
     await page.getByRole('checkbox', { name: 'Download a', exact: true }).uncheck();
     await submitAdd();
     await page.getByRole('dialog', { name: 'Review torrent', exact: true }).waitFor({ state: 'hidden' });
-    assert.deepEqual(writes.at(-1).params[0][0].options.file_priorities, [0, 0, 4]);
+    assert.deepEqual(writes.at(-1).params[0][0].options.file_priorities, [0, 0, 0, 4]);
 
     await openAdd();
     await page.getByRole('button', { name: 'Magnet link', exact: true }).click();
@@ -423,11 +592,12 @@ try {
     uploadPaths = ['/tmp/first.torrent', '/tmp/second.torrent'];
     addResult = [[true, 'first-id'], [true, null]];
     await submitAdd();
-    await addError.waitFor();
-    assert.match(await addError.textContent(), /1 torrent\(s\) added/);
-    assert.match(await addError.textContent(), /second.torrent/);
+    const partial = page.getByRole('dialog', { name: '1 of 2 torrents added', exact: true });
+    await partial.waitFor();
+    assert.match(await partial.getByRole('listitem').textContent(), /second.torrent/);
     await returnToReview();
-    assert.equal(await page.getByLabel('Select first.torrent for adding', { exact: true }).isChecked(), false);
+    assert.equal(await page.getByLabel('Select first.torrent for adding', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'All', exact: true }).click();
     assert.equal(await page.getByLabel('Select second.torrent for adding', { exact: true }).isChecked(), true);
     uploadPaths = ['/tmp/second.torrent'];
     addResult = [[true, 'second-id']];
@@ -469,15 +639,28 @@ try {
 
     await page.locator('.app-shell').evaluate(shell => {
       const transfer = new DataTransfer();
-      for (const name of ['drop.torrent', 'other.txt', 'drop.torrent'])
-        transfer.items.add(new File(['d4:infod6:lengthi1e4:name1:aee'], name));
+      for (const [name, payload] of [['drop.torrent', 'a'], ['other.txt', 'x'], ['drop.torrent', 'b'], ['drop.torrent', 'a']])
+        transfer.items.add(new File([`d4:infod6:lengthi1e4:name1:${payload}ee`], name, { lastModified: 42 }));
       shell.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
     });
     const mixedDrop = page.getByRole('dialog', { name: 'Review torrent', exact: true });
-    await mixedDrop.getByText('Skipped 1 file without the .torrent extension. Skipped 1 duplicate filename.', { exact: true }).waitFor();
+    await mixedDrop.getByText('Skipped 1 file without the .torrent extension. Skipped 1 identical torrent file.', { exact: true }).waitFor();
     await mixedDrop.getByRole('checkbox', { name: 'Download a', exact: true }).waitFor();
-    assert.equal(await mixedDrop.getByRole('button', { name: 'Queue 1', exact: true }).count(), 1);
-    await mixedDrop.getByRole('button', { name: 'Close add torrent', exact: true }).click();
+    await mixedDrop.getByRole('button', { name: 'Queue 2', exact: true }).click();
+    await mixedDrop.getByRole('combobox', { name: 'Priority for drop.torrent (2)', exact: true }).selectOption('7');
+    uploadPaths = ['/tmp/a.torrent', '/tmp/b.torrent'];
+    addResult = [[true, 'one-id'], [false, 'Unconfirmed fixture']];
+    await submitAdd();
+    const sameNameError = page.getByRole('dialog', { name: '1 of 2 torrents added' });
+    await sameNameError.getByText('drop.torrent (2)', { exact: true }).waitFor();
+    assert.deepEqual(writes.at(-1).params[0].map(entry => entry.options.file_priorities), [[4], [7]]);
+    await returnToReview();
+    await mixedDrop.getByRole('checkbox', { name: 'Download b', exact: true }).waitFor();
+    uploadPaths = ['/tmp/b.torrent'];
+    addResult = [[true, 'two-id']];
+    await submitAdd();
+    await mixedDrop.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes.at(-1).params[0].map(entry => entry.options.file_priorities), [[7]]);
 
     await page.setViewportSize({ width: 320, height: 568 });
     await openAdd();
@@ -583,8 +766,17 @@ try {
       await page.getByRole('button', { name: /Connection manager/ }).click();
       return page.getByRole('dialog', { name: 'Connection manager', exact: true });
     };
-    const slowHostStarted = new Promise(resolve => { holdHostStatus = resolve; });
+    failHostList = true;
     let manager = await openConnections();
+    await manager.getByRole('alert').getByText('Fixture hosts unavailable.').waitFor();
+    assert.equal(await manager.getByText('No daemon hosts are configured in Deluge Web.').count(), 0);
+    failHostList = false;
+    await manager.getByRole('button', { name: 'Refresh hosts' }).click();
+    await manager.getByRole('button', { name: /^other\.test.*Online/ }).waitFor();
+    await manager.getByRole('button', { name: 'Close connection manager' }).click();
+    assert.ok(await isFocused(globalControls));
+    const slowHostStarted = new Promise(resolve => { holdHostStatus = resolve; });
+    manager = await openConnections();
     await slowHostStarted;
     await manager.getByRole('button', { name: /^other\.test.*Online/ }).waitFor();
     assert.ok(await manager.getByRole('button', { name: 'Close connection manager' }).isEnabled());
@@ -595,6 +787,16 @@ try {
     const addHost = manager.getByRole('button', { name: 'Add host', exact: true });
     await addHost.click();
     const form = manager.locator('.host-add-form');
+    await page.setViewportSize({ width: 390, height: 680 });
+    await form.getByLabel('Host', { exact: true }).focus();
+    await keyboardViewport(manager, 285);
+    await page.waitForFunction(() => {
+      const field = document.activeElement;
+      const rect = field?.getBoundingClientRect();
+      return field?.matches('.host-add-form input') && rect.top >= 12 && rect.bottom <= 297;
+    });
+    await capture('add-host-keyboard');
+    await keyboardViewport(manager, 0);
     await form.getByLabel('Host', { exact: true }).fill('before-cancel.test');
     await form.getByLabel('Password', { exact: true }).fill('discarded-fixture');
     await form.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -614,6 +816,11 @@ try {
     releaseAddedStatus();
     const removeAdded = manager.getByRole('button', { name: 'Remove host second-account@[::1]:58846', exact: true });
     await removeAdded.click();
+    assert.ok(await isFocused(manager.getByRole('button', { name: 'Cancel', exact: true })));
+    await capture('host-removal-phone');
+    await manager.getByRole('button', { name: 'Cancel', exact: true }).press('Enter');
+    await page.waitForFunction(() => document.activeElement?.matches('.host-remove-button'));
+    await removeAdded.press('Enter');
     daemon = 'added-id';
     await manager.getByRole('button', { name: 'Remove', exact: true }).click();
     await manager.getByText('Switch to another daemon before removing the connected host.', { exact: true }).waitFor();
@@ -665,6 +872,8 @@ try {
     const logout = page.getByRole('menuitem', { name: /Log out/ });
     rejectLogout = true;
     await account.click();
+    await page.getByRole('menu', { name: 'Account' }).getByText('Disconnected', { exact: true }).waitFor();
+    await capture('disconnected-account-desktop');
     await logout.click();
     await page.getByText(/Sign-out could not be confirmed.*Fixture session service unavailable/).waitFor();
     assert.equal(await account.isVisible(), true);
@@ -672,8 +881,109 @@ try {
     await account.click();
     await logout.click();
     await page.locator('input[type="password"]').waitFor();
+    await page.setViewportSize({ width: 568, height: 320 });
+    const password = page.getByLabel('Web password', { exact: true });
+    const login = page.getByRole('button', { name: 'Connect to Deluge', exact: true });
+    await login.click();
+    assert.ok(await password.evaluate(input => input.validity.valueMissing));
+    await password.fill('incorrect-fixture');
+    await page.getByRole('button', { name: 'Show password' }).click();
+    assert.equal(await password.getAttribute('type'), 'text');
+    await page.getByRole('button', { name: 'Hide password' }).click();
+    await login.click();
+    await page.getByRole('alert').getByText('Deluge rejected that password.').waitFor();
+    assert.equal(await password.getAttribute('aria-describedby'), 'login-message');
+    await capture('login-validation-landscape');
+    daemon = 'host-id';
+    await password.fill('review-fixture');
+    await password.press('Enter');
+    await page.getByRole('button', { name: 'Open account menu' }).waitFor();
+
+    // A proxy challenge and a failed chart read do not revoke the Web
+    // session. Only Deluge's confirmed expiry should take the user to login.
+    let outage = '';
+    let holdResume;
+    const resumeStarted = new Promise(resolve => { holdResume = resolve; });
+    let resumedTorrents = 0;
+    let savedSettings = 0;
+    const hosted = pathname === '/deluge/';
+    const interceptFeed = async route => {
+      if (outage === 'proxy') return route.fulfill({ status: 401, json: { error: 'Proxy authentication required.' } });
+      if (outage === 'expired') return route.fulfill(hosted
+        ? { json: { error: { code: 1, message: 'Not authenticated' } } }
+        : { status: 401, json: { error: 'Not authenticated', sessionExpired: true } });
+      return route.continue();
+    };
+    if (!hosted) await page.route('**/api/torrents', interceptFeed);
+    await page.route(hosted ? '**/deluge/json' : '**/api/rpc', async route => {
+      const { method } = route.request().postDataJSON();
+      if (method === 'web.update_ui') return interceptFeed(route);
+      if (method === 'core.resume_session') return holdResume(route);
+      if (method === 'core.resume_torrents') resumedTorrents++;
+      if (method === 'core.set_config') savedSettings++;
+      if (method !== 'delugedeck.get_speed_history') return route.continue();
+      if (outage) return route.fulfill({ status: 503, json: { error: 'History temporarily unavailable.' } });
+      const now = Date.now();
+      return route.fulfill({ json: { result: { now, interval: 2000, samples: [[now - 14000, 8000, 4000], [now - 12000, 6000, 2000], [now, 4000, 1000]] } } });
+    });
+    await page.getByRole('button', { name: /Choose color theme/ }).click();
+    await page.getByRole('button', { name: 'Darkhand', exact: true }).click();
+    const recorded = page.getByText('Daemon history · recorded while your browser is closed', { exact: true });
+    await recorded.waitFor();
+    await page.getByLabel('Speed chart range', { exact: true }).selectOption('1440');
+    await recorded.waitFor();
+    await page.locator('.dh-plot svg circle[fill="#3ecf8e"]').waitFor();
+    assert.equal(await page.locator('.dh-plot svg circle[fill="#5b9dff"]').count(), 1, 'an isolated upload sample remains visible after daemon downtime');
+    assert.equal(new Set(await page.locator('.dh-axis span').allTextContents()).size, 3, 'a 24-hour chart distinguishes all three axis times');
+    const chartLine = page.locator('.dh-plot path[stroke="#3ecf8e"]');
+    const lastLine = await chartLine.getAttribute('d');
+    const wake = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    outage = 'proxy';
+    await wake();
+    await page.getByText('Proxy authentication required.', { exact: false }).first().waitFor();
+    await page.getByText(/Daemon history · update interrupted, retrying/).waitFor();
+    assert.equal(await chartLine.getAttribute('d'), lastLine, 'a temporary outage keeps the recorded samples');
+    assert.equal(await page.locator('#web-password').count(), 0);
+    outage = '';
+    await wake();
+    await recorded.waitFor();
+    await page.setViewportSize({ width: 820, height: 620 });
+    await page.getByRole('button', { name: 'Open global session controls', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Global session controls' }).getByRole('button', { name: 'Resume all' }).click();
+    const delayedResume = await resumeStarted;
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Open Deluge Preferences', exact: true }).click();
+    const originalDownloadPath = page.getByLabel('Download location', { exact: true });
+    await originalDownloadPath.fill('/only-for-original-daemon');
+    const settingsReadStarted = new Promise(resolve => { holdSettings = resolve; });
+    const configRequest = page.waitForRequest(req => req.method() === 'POST' && req.postDataJSON()?.method === 'core.get_config');
+    await page.getByRole('button', { name: 'Save paths', exact: true }).click();
+    await settingsReadStarted;
+    const originalRead = await configRequest;
+    const readFinished = Promise.race(['requestfailed', 'requestfinished'].map(event =>
+      page.waitForEvent(event, request => request === originalRead)));
+    outage = 'expired';
+    await wake();
+    await page.getByText('Your session expired. Sign in again to continue.', { exact: true }).waitFor();
+    await page.locator('#web-password').waitFor();
+    outage = '';
+    daemon = 'other-id';
+    config = { ...initialConfig, download_location: '/replacement-daemon' };
+    await page.locator('#web-password').fill('review-fixture');
+    await page.locator('#web-password').press('Enter');
+    await page.getByRole('checkbox', { name: 'Select Other daemon torrent', exact: true }).waitFor();
+    const resumeResponse = page.waitForResponse(response => response.request() === delayedResume.request());
+    releaseSettings();
+    await delayedResume.fulfill({ json: { result: true } });
+    await readFinished;
+    await (await resumeResponse).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(resumedTorrents, 0, 'a delayed Resume all must never send old hashes to a new session');
+    assert.equal(savedSettings, 0, 'a delayed Preferences read must never submit an old draft to a new session');
+    assert.equal(config.download_location, '/replacement-daemon');
     assert.deepEqual(errors, []);
     await page.close();
+    await verifyOptionalHistoryPolling(browser, `http://127.0.0.1:${server.address().port}${pathname}`, hosted);
     console.log(`Verified ${pathname === '/' ? 'companion' : 'hosted'} reliability, including mobile payload review, priority vectors and stale daemon isolation.`);
   }
 } finally {

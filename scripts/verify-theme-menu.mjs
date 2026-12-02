@@ -45,6 +45,17 @@ try {
     await gallery.getByRole('button', {name:'Clear filters'}).click();
     assert.equal(await cards.count(), THEMES.length);
     await cards.first().focus();
+    const galleryPosition = () => page.locator(':focus').evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return { x: rect.x, y: rect.y + button.closest('.theme-gallery-scroll').scrollTop };
+    });
+    const firstPosition = await galleryPosition();
+    await page.keyboard.press('ArrowDown');
+    const nextRow = await galleryPosition();
+    assert.ok(nextRow.y > firstPosition.y && Math.abs(nextRow.x - firstPosition.x) < 2,
+      `${width}px ArrowDown stays in the same gallery column`);
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await cards.first().evaluate(card => document.activeElement === card), true);
     await page.keyboard.press('End');
     assert.equal(await page.locator(':focus').getAttribute('aria-label'), last[1]);
     await page.waitForFunction(() => getComputedStyle(document.activeElement.querySelector('.theme-preview')).backgroundImage.includes('url('));

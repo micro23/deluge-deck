@@ -76,9 +76,9 @@ export async function readRpcResponse(response) {
   if (!response.ok || payload?.error) {
     const reason = payload?.error;
     const message = reason?.message || (typeof reason === 'string' && reason);
-    const sessionExpired = reason?.code === 1 || message === 'Not authenticated';
+    const sessionExpired = payload?.sessionExpired === true || reason?.code === 1 || (response.ok && message === 'Not authenticated');
     const unauthorized = response.status === 401 || sessionExpired;
-    const error = new Error(message || (unauthorized ? 'Your Deluge session expired. Sign in again.' : `Deluge returned HTTP ${response.status}.`));
+    const error = new Error(message || (sessionExpired ? 'Your Deluge session expired. Sign in again.' : `Deluge Web returned HTTP ${response.status}.`));
     if (unauthorized) error.status = 401;
     if (sessionExpired) error.sessionExpired = true;
     throw error;
@@ -143,9 +143,11 @@ export async function connectHostedDaemon(call, preferredHostId) {
   throw new Error('Deluge Web could not connect to an available daemon host.');
 }
 
-export async function authenticateAndConnectHosted(call, password) {
-  if (!await call('auth.login', [password])) throw new Error('Deluge rejected that password.');
-  return connectHostedDaemon(call).catch(daemonUnavailable);
+export async function authenticateAndConnectHosted(call, password, preferredHostId) {
+  const ok = await call('auth.login', [password]);
+  if (typeof ok !== 'boolean') throw new Error('Deluge Web returned an invalid login response.');
+  if (!ok) throw new Error('Deluge rejected that password.');
+  return connectHostedDaemon(call, preferredHostId).catch(daemonUnavailable);
 }
 
 export async function endWebSession(call) {

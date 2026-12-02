@@ -16,6 +16,18 @@ import {
 export const pluginMode = () => Boolean(window.__DELUGE_DECK_PLUGIN__);
 export const hostedUrl = (resource) =>
   new URL(resource, new URL('.', document.baseURI)).toString();
+const daemonPreferenceKey = () => `deck-daemon:${hostedUrl('json')}`;
+const preferredDaemon = () => {
+  try { return window.sessionStorage.getItem(daemonPreferenceKey()); }
+  catch { return null; }
+};
+export function rememberHostedDaemon(id) {
+  if (!pluginMode()) return;
+  try {
+    if (id) window.sessionStorage.setItem(daemonPreferenceKey(), id);
+    else window.sessionStorage.removeItem(daemonPreferenceKey());
+  } catch { /* The current connection remains usable when tab storage is blocked. */ }
+}
 export const endpoint = (resource) => (pluginMode() ? hostedUrl(resource) : resource);
 export const assetUrl = (resource) => {
   if (!resource || typeof resource !== 'string') return resource;
@@ -60,15 +72,19 @@ function* uploadGroups(files) {
 
 export const api = {
   session: async () => {
-    if (!pluginMode())
-      return request('/api/session').then((response) => {
-        if (!response.ok) throw new Error('Unable to check your Deluge session.');
-        return response.json();
-      });
+    if (!pluginMode()) {
+      const response = await request('/api/session');
+      const result = await response.json().catch(() => null);
+      if (!response.ok || typeof result?.authenticated !== 'boolean')
+        throw new Error('The companion could not check your Deluge session.');
+      return result;
+    }
     const session = { mode: 'plugin', authenticated: false, connected: false, delugeUrl: window.location.origin };
     try {
-      if (!await rpc('auth.check_session')) return session;
-      const connected = await connectHostedDaemon(rpc).catch(daemonUnavailable);
+      const authenticated = await rpc('auth.check_session');
+      if (typeof authenticated !== 'boolean') throw new Error('Deluge Web returned an invalid session check.');
+      if (!authenticated) return session;
+      const connected = await connectHostedDaemon(rpc, preferredDaemon()).catch(daemonUnavailable);
       return { ...session, authenticated: true, connected };
     } catch (error) {
       if (error.sessionExpired) return session;
@@ -84,19 +100,22 @@ export const api = {
       : request('/api/torrents', { signal }).then(async (response) => {
           const payload = await response.json().catch(() => null);
           if (!response.ok) {
-            const error = new Error(payload?.error?.message || payload?.error || (response.status === 401 ? 'Session expired' : 'Unable to reach Deluge.'));
+            const error = new Error(payload?.error?.message || payload?.error || `Unable to reach Deluge (HTTP ${response.status}).`);
             error.status = response.status;
+            error.sessionExpired = payload?.sessionExpired === true;
             throw error;
           }
           return payload;
         }));
+    if (data?.connected === false) throw Object.assign(
+      new Error('Deluge daemon is disconnected. Open the connection manager to reconnect.'), { daemonOffline: true });
     if (!data || typeof data.torrents !== 'object' || !data.torrents || Array.isArray(data.torrents))
-      throw new Error(data?.connected === false ? 'Deluge daemon is disconnected. Open the connection manager to reconnect.' : 'Deluge returned an invalid torrent feed.');
+      throw new Error('Deluge returned an invalid torrent feed.');
     return data;
   },
   connect: async (url, password) => {
     if (pluginMode()) {
-      const connected = await authenticateAndConnectHosted(rpc, password);
+      const connected = await authenticateAndConnectHosted(rpc, password, preferredDaemon());
       return { mode: 'plugin', authenticated: true, connected, delugeUrl: window.location.origin };
     }
     const response = await request('/api/session/connect', {
@@ -110,20 +129,25 @@ export const api = {
     return result;
   },
   disconnect: async () => {
-    if (pluginMode()) return endWebSession(rpc);
+    if (pluginMode()) {
+      await endWebSession(rpc);
+      rememberHostedDaemon(null);
+      return;
+    }
     const response = await request('/api/session/disconnect', { method: 'POST' });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.ok !== true)
       throw new Error(result?.error || 'The companion did not confirm sign-out.');
   },
-  upload: async (files, onProgress) => {
+  upload: async (files, onProgress, { signal } = {}) => {
     const paths = [];
     for (const group of uploadGroups(files)) {
+      signal?.throwIfAborted();
       onProgress?.(paths.length + 1, paths.length + group.length);
       const form = new FormData();
       group.forEach(file => form.append('file', file));
       const response = await request(endpoint(pluginMode() ? 'upload' : '/api/upload'), {
-        method: 'POST', credentials: 'same-origin', body: form,
+        method: 'POST', credentials: 'same-origin', body: form, signal,
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.success || !Array.isArray(result.files) || result.files.length !== group.length ||

@@ -151,6 +151,10 @@
   :root[data-theme="independence"] .usa-masthead h1 { left:14px; font-size:34px; padding:7px 2px; background:#f5eedfaa; }
   :root[data-theme="independence"] body .workspace .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr))!important; gap:8px!important; }
   :root[data-theme="independence"] body .workspace .stats-grid .stat-card { height:80px!important; padding:11px 12px!important; }
+  :root[data-theme="independence"] body .workspace .stats-grid .stat-card:nth-child(n+3) {
+    height: auto!important;
+    min-height: 48px!important;
+  }
   :root[data-theme="independence"] body .workspace .stats-grid .stat-card:nth-child(-n+2) strong { font-size:22px!important; width:100%!important; max-width:100%!important; }
   :root[data-theme="independence"] body .workspace .stats-grid .stat-card > .stat-spark { width:20%!important; height:15px!important; right:10px!important; bottom:10px!important; }
   :root[data-theme="independence"] body .mobile-transfer { background:var(--surface)!important; border:1px solid #c6b799; border-radius:3px; box-shadow:none; }

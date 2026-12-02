@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { memo, useEffect, useId, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Activity, Network, HardDrive, Wifi } from 'lucide-react';
 import { rpc } from './api.js';
 import { createPoller } from '../../server/polling.mjs';
@@ -11,7 +11,53 @@ export function DarkhandSwitches({ layout, setLayout }) {
   return <div className="dh-switches">{[['stats', 'Stats', ['above', 'below']], ['details', 'Details', ['right', 'bottom']]].map(([key, label, values]) => <div key={key} role="group" aria-label={`${label} placement`}><span>{label}</span><div>{values.map(value => <button key={value} aria-pressed={layout[key] === value} onClick={() => setLayout(current => ({ ...current, [key]: value }))}>{value[0].toUpperCase() + value.slice(1)}</button>)}</div></div>)}</div>;
 }
 
-export function DarkhandOverview({ stats, counts, onPreferences, fresh, sourceKey }) {
+const chartTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const chartZonedTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
+const chartDateTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const chartDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+
+const SpeedPlot = memo(function SpeedPlot({ samples, minutes, clock, interval }) {
+  const id = useId().replaceAll(':', '');
+  const start = clock - minutes * 60000;
+  const rows = samples.filter(row => row[0] >= start && row[0] <= clock);
+  const max = Math.max(1, ...rows.flatMap(row => [row[1], row[2]])) * 1.2;
+  const segments = [];
+  let previous;
+  for (const [time, down, up] of rows) {
+    if (previous === undefined || time - previous > interval * 2.5) segments.push([]);
+    previous = time;
+    segments.at(-1).push([
+      ((time - start) / (clock - start) * 700).toFixed(2),
+      (110 - down / max * 100).toFixed(2), (110 - up / max * 100).toFixed(2),
+    ]);
+  }
+  const paths = [1, 2].map(column => segments.map(points =>
+    points.map(([x, down, up], i) => `${i ? 'L' : 'M'}${x},${column === 1 ? down : up}`).join(' ')));
+  const area = segments.map((points, i) =>
+    `${paths[0][i]}L${points.at(-1)[0]},110L${points[0][0]},110Z`).join(' ');
+  const isolated = segments.filter(points => points.length === 1).map(points => points[0]);
+  const clockChanges = new Date(start).getTimezoneOffset() !== new Date(clock).getTimezoneOffset();
+  const axis = minutes > 2880 ? chartDate : minutes >= 1440 ? chartDateTime : clockChanges ? chartZonedTime : chartTime;
+  return <div className="dh-plot"><span>{rate(max)}</span>
+    <svg viewBox="0 0 700 125" preserveAspectRatio="none" role="img"
+      aria-label={`${minutes} minutes of download and upload speeds; ${rows.length ? 'gaps indicate missing samples' : 'no samples in this range'}`}>
+      <defs><linearGradient id={`${id}-fill`} x1="0" y1="0" x2="0" y2="1">
+        <stop stopColor="#3ecf8e" stopOpacity=".15" /><stop offset="1" stopColor="#3ecf8e" stopOpacity="0" />
+      </linearGradient></defs>
+      {[10, 60, 110].map(y => <path key={y} d={`M0 ${y}H700`} stroke="#262c37" strokeDasharray="2 5" />)}
+      <path d={area} fill={`url(#${id}-fill)`} />
+      {['#3ecf8e', '#5b9dff'].map((color, i) => <g key={color}>
+        <path d={paths[i].join(' ')} fill="none" stroke={color} strokeWidth="1.8" vectorEffect="non-scaling-stroke" />
+        {isolated.map(([x, down, up], index) => <circle key={index} cx={x} cy={i ? up : down} r="2.5" fill={color} />)}
+      </g>)}
+      {!rows.length && <text x="350" y="67" textAnchor="middle" fill="currentColor" fontSize="13">No speed samples in this range</text>}
+    </svg>
+    <div className="dh-axis">{[start, start + minutes * 30000, clock].map(time =>
+      <span key={time}>{axis.format(time)}</span>)}</div>
+  </div>;
+});
+
+export function DarkhandOverview({ stats, counts, onPreferences, fresh, sourceKey, daemonConnected }) {
   const [minutes, setMinutes] = useState(() => {
     const n = Number(storage.getItem('deck-darkhand-chart-minutes'));
     return Number.isInteger(n) && n >= 1 && n <= 129600 ? n : 5;
@@ -19,57 +65,59 @@ export function DarkhandOverview({ stats, counts, onPreferences, fresh, sourceKe
   const [samples, setSamples] = useState([]);
   const [interval, setIntervalValue] = useState(2000);
   const [clock, setClock] = useState(Date.now());
-  const [daemonHistory, setDaemonHistory] = useState(false);
+  const [historySource, setHistorySource] = useState('browser');
   const session = useRef([]);
-  const id = useId().replaceAll(':', '');
   useEffect(() => { storage.setItem('deck-darkhand-chart-minutes', minutes); }, [minutes]);
   useEffect(() => { session.current = []; setSamples([]); }, [sourceKey]);
   useEffect(() => {
-    if (!fresh) return;
+    if (!fresh || !Number.isFinite(stats.download_rate) || !Number.isFinite(stats.upload_rate)) return;
     const now = Date.now();
     session.current = [...session.current, [now, Number(stats.download_rate) || 0, Number(stats.upload_rate) || 0]].filter(row => row[0] >= now - 3600000).slice(-2400);
-    if (!daemonHistory) { setSamples(session.current); setClock(now); }
+    if (historySource === 'browser') { setSamples(session.current); setClock(now); }
   }, [stats, fresh]);
   useEffect(() => {
-    let alive = true;
+    setHistorySource('browser');
+    setSamples(session.current);
+    setClock(Date.now());
+    setIntervalValue(15000);
+    if (!daemonConnected) return undefined;
+    const controller = new AbortController();
+    const regularDelay = minutes > 60 ? 60000 : 5000;
+    let retryDelay = regularDelay;
+    let received = false;
     const read = async () => {
       try {
-        const result = await rpc('delugedeck.get_speed_history', [minutes * 60000, 600]);
-        if (!result || !Array.isArray(result.samples) || !Number.isFinite(result.now) || !Number.isFinite(result.interval)) throw new Error('History unavailable');
-        if (!alive) return;
-        setSamples(result.samples.filter(r => Array.isArray(r) && r.length === 3 && r.every(Number.isFinite)).slice(-1200));
+        const result = await rpc('delugedeck.get_speed_history', [minutes * 60000, 600], { signal: controller.signal });
+        if (!result || !Array.isArray(result.samples) || !Number.isFinite(result.now) || result.now < 0 ||
+            !Number.isFinite(new Date(result.now).getTime()) || !Number.isFinite(result.interval) || result.interval <= 0)
+          throw new Error('History unavailable');
+        if (controller.signal.aborted) return;
+        setSamples(result.samples.filter(row => Array.isArray(row) && row.length === 3 &&
+          row.every(value => Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER)).slice(-1200));
         setIntervalValue(Math.max(2000, result.interval));
         setClock(result.now);
-        setDaemonHistory(true);
-      } catch {
-        if (!alive) return;
-        setSamples(session.current.filter(r => r[0] >= Date.now() - minutes * 60000));
-        setClock(Date.now());
-        setIntervalValue(15000);
-        setDaemonHistory(false);
+        received = true;
+        retryDelay = regularDelay;
+        setHistorySource('daemon');
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        // Deluge Web reports "Unknown method" when the optional core plugin
+        // is disabled. A range change or a returning tab can recheck sooner.
+        retryDelay = error.message === 'Unknown method' ? 300000 : Math.min(60000, retryDelay * 2);
+        // Keep the graph and its timestamp for this daemon and range during
+        // a transient read failure. A later successful poll replaces both.
+        if (received) setHistorySource('stale');
       }
     };
-    const poller = createPoller({ refresh: read, visible: () => !document.hidden, delay: () => minutes > 60 ? 60000 : 5000 });
+    const poller = createPoller({ refresh: read, visible: () => !document.hidden, delay: () => retryDelay });
     const wake = () => { void poller.wake(); };
     wake();
     document.addEventListener('visibilitychange', wake);
-    return () => { alive = false; poller.stop(); document.removeEventListener('visibilitychange', wake); };
-  }, [minutes, sourceKey]);
-  const start = clock - minutes * 60000;
-  const rows = samples.filter(r => r[0] >= start && r[0] <= clock);
-  const max = Math.max(1, ...rows.flatMap(r => [r[1], r[2]])) * 1.2;
-  const paths = [1, 2].map(column => {
-    let previous;
-    return rows.map(row => {
-      const command = !previous || row[0] - previous > interval * 2.5 ? 'M' : 'L';
-      previous = row[0];
-      return `${command}${((row[0] - start) / (minutes * 60000) * 700).toFixed(2)},${(110 - row[column] / max * 100).toFixed(2)}`;
-    }).join(' ');
-  });
-  const area = paths[0].split(/(?=M)/).filter(Boolean).map(path => {
-    const xs = [...path.matchAll(/[ML]([\d.]+),/g)].map(match => match[1]);
-    return `${path}L${xs.at(-1)},110L${xs[0]},110Z`;
-  }).join(' ');
+    return () => { controller.abort(); poller.stop(); document.removeEventListener('visibilitychange', wake); };
+  }, [minutes, sourceKey, daemonConnected]);
+  const historyNote = historySource === 'stale' ? 'Daemon history · update interrupted, retrying'
+    : historySource === 'daemon' ? 'Daemon history · recorded while your browser is closed'
+    : 'Browser history · recorded in this tab';
   const fields = [
     [ArrowDown, 'Download', rate(stats.download_rate), limit(stats.max_download), 'down'],
     [ArrowUp, 'Upload', rate(stats.upload_rate), limit(stats.max_upload), 'up'],
@@ -78,7 +126,7 @@ export function DarkhandOverview({ stats, counts, onPreferences, fresh, sourceKe
     [Wifi, 'DHT nodes', stats.dht_nodes ?? '—', stats.has_incoming_connections ? 'Incoming connections OK' : 'No incoming connections', 'neutral'],
     [HardDrive, 'Free space', stats.free_space == null ? 'Checking…' : stats.free_space < 0 ? 'Folder not found' : formatBytes(stats.free_space), stats.free_space < 0 ? <button aria-haspopup="dialog" onClick={onPreferences}>Open Preferences</button> : 'Download folder', 'amber'],
   ];
-  return <div className="dh-overview"><section className="dh-stats" aria-label="Live session statistics">{fields.map(([Icon, label, value, caption, tone]) => <div className={`dh-stat ${tone}`} key={label}><i><Icon size={22} /></i><div><span>{label}</span><strong>{value}</strong><small>{caption}</small></div></div>)}</section><section className="dh-chart" aria-label="Transfer speed history"><header><strong>Transfer speed</strong><label><select aria-label="Speed chart range" value={minutes} onChange={e => setMinutes(Number(e.target.value))}>{[[5, 'Last 5 minutes'], [60, 'Last hour'], [720, 'Last 12 hours'], [1440, 'Last day'], [43200, 'Last 30 days'], [129600, 'Last 90 days']].map(([n, label]) => <option value={n} key={n}>{label}</option>)}{![5, 60, 720, 1440, 43200, 129600].includes(minutes) && <option value={minutes}>Last {minutes} minutes</option>}</select></label><details><summary>Custom</summary><form onSubmit={e => { e.preventDefault(); const value = Number(new FormData(e.currentTarget).get('minutes')); if (Number.isInteger(value) && value >= 1 && value <= 129600) { setMinutes(value); e.currentTarget.closest('details').open = false; } }}><label>Minutes (up to 90 days)<input name="minutes" type="number" min="1" max="129600" step="1" defaultValue={minutes} required /></label><button>Apply</button></form></details></header><div className="dh-chart-legend"><span>● Download <b>{rate(stats.download_rate)}</b></span><span>● Upload <b>{rate(stats.upload_rate)}</b></span></div><div className="dh-plot"><span>{rate(max)}</span><svg viewBox="0 0 700 125" preserveAspectRatio="none" role="img" aria-label={`${minutes} minutes of download and upload speeds; gaps indicate missing samples`}><defs><linearGradient id={`${id}-fill`} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#3ecf8e" stopOpacity=".15" /><stop offset="1" stopColor="#3ecf8e" stopOpacity="0" /></linearGradient></defs>{[10, 60, 110].map(y => <path key={y} d={`M0 ${y}H700`} stroke="#262c37" strokeDasharray="2 5" />)}<path d={area} fill={`url(#${id}-fill)`} />{paths.map((d, i) => <path key={i} d={d} fill="none" stroke={i ? '#5b9dff' : '#3ecf8e'} strokeWidth="1.8" vectorEffect="non-scaling-stroke" />)}</svg><div className="dh-axis">{[start, start + minutes * 30000, clock].map(t => <span key={t}>{minutes >= 1440 ? new Date(t).toLocaleDateString() : new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>)}</div></div><small className="dh-history-note">{daemonHistory ? 'Daemon history · recorded while your browser is closed' : 'Browser session only · enable the Deluge Deck core plugin for persistent history'}{!fresh && ' · connection interrupted'}</small></section></div>;
+  return <div className="dh-overview"><section className="dh-stats" aria-label="Live session statistics">{fields.map(([Icon, label, value, caption, tone]) => <div className={`dh-stat ${tone}`} key={label}><i><Icon size={22} /></i><div><span>{label}</span><strong>{value}</strong><small>{caption}</small></div></div>)}</section><section className="dh-chart" aria-label="Transfer speed history"><header><strong>Transfer speed</strong><label><select aria-label="Speed chart range" value={minutes} onChange={e => setMinutes(Number(e.target.value))}>{[[5, 'Last 5 minutes'], [60, 'Last hour'], [720, 'Last 12 hours'], [1440, 'Last day'], [43200, 'Last 30 days'], [129600, 'Last 90 days']].map(([n, label]) => <option value={n} key={n}>{label}</option>)}{![5, 60, 720, 1440, 43200, 129600].includes(minutes) && <option value={minutes}>Last {minutes} minutes</option>}</select></label><details><summary>Custom</summary><form onSubmit={e => { e.preventDefault(); const value = Number(new FormData(e.currentTarget).get('minutes')); if (Number.isInteger(value) && value >= 1 && value <= 129600) { setMinutes(value); e.currentTarget.closest('details').open = false; } }}><label>Minutes (up to 90 days)<input name="minutes" type="number" min="1" max="129600" step="1" defaultValue={minutes} required /></label><button>Apply</button></form></details></header><div className="dh-chart-legend"><span>● Download <b>{rate(stats.download_rate)}</b></span><span>● Upload <b>{rate(stats.upload_rate)}</b></span></div><SpeedPlot samples={samples} minutes={minutes} clock={clock} interval={interval} /><small className="dh-history-note">{historyNote}{!fresh && ' · connection interrupted'}</small></section></div>;
 }
 
 export function DarkhandDetails({ layout, setLayout, torrentHash, children }) {

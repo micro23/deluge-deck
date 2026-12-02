@@ -5,15 +5,30 @@ export function queueRank({ queue }) {
 
 const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+export function knownSwarmCount(value) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+export function knownEta(value) {
+  const n = Number(value);
+  return n > 0 && n < 8640000 ? n : null;
+}
+
 export function sortTorrents(torrents, { key, direction }) {
+  const unknown = Number.MAX_SAFE_INTEGER;
+  const rank = key === 'queue' ? queueRank
+    : key === 'eta' ? torrent => knownEta(torrent.eta) ?? unknown
+    : key === 'total_seeds' || key === 'total_peers' ? torrent => knownSwarmCount(torrent[key]) ?? unknown
+    : null;
   return [...torrents].sort((left, right) => {
-    if (key === 'queue') {
-      const a = queueRank(left), b = queueRank(right);
-      // Deluge uses -1 for torrents without a queue position. They belong
-      // after the numbered entries in either direction.
+    if (rank) {
+      const a = rank(left), b = rank(right);
+      // Unknown tracker totals, ETAs, and queue positions follow known values.
       if (a === b) return 0;
-      if (a === Number.MAX_SAFE_INTEGER) return 1;
-      if (b === Number.MAX_SAFE_INTEGER) return -1;
+      if (a === unknown) return 1;
+      if (b === unknown) return -1;
       return (a - b) * direction;
     }
     const a = left[key] ?? '', b = right[key] ?? '';
@@ -24,9 +39,46 @@ export function sortTorrents(torrents, { key, direction }) {
   });
 }
 
+// The daemon replaces changed rows with new snapshots. A rate or progress
+// update can refresh those rows without re-sorting thousands of names.
+export function createTorrentSorter() {
+  let previous;
+  let ordered;
+  let previousKey, previousDirection;
+  return (rows, { key, direction }) => {
+    let canReuse = previous?.length === rows.length && previousKey === key && previousDirection === direction;
+    if (canReuse) {
+      const changed = new Map();
+      for (let index = 0; index < rows.length; index++) {
+        const before = previous[index], after = rows[index];
+        if (before === after) continue;
+        // Preserve stable tie ordering when the underlying queue changes.
+        if (before.hash !== after.hash || !Object.is(before[key], after[key])) {
+          canReuse = false;
+          break;
+        }
+        changed.set(before, after);
+      }
+      if (canReuse && changed.size) ordered = ordered.map(row => changed.get(row) || row);
+    }
+    if (!canReuse) ordered = sortTorrents(rows, { key, direction });
+    previous = rows;
+    previousKey = key;
+    previousDirection = direction;
+    return ordered;
+  };
+}
+
+const searchForm = value => value.toLowerCase().normalize('NFC');
+
 export function filterTorrents(torrents, filter, search) {
-  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (filter === 'all' && !terms.length) return torrents;
+  const tokens = searchForm(search).match(/(?:state|path):"[^"]*"?|\S+/g) || [];
+  if (filter === 'all' && !tokens.length) return torrents;
+  const terms = tokens.map(token => {
+    const field = /^(state|path):(.+)$/.exec(token);
+    if (!field) return { key: 'text', value: token };
+    return { key: field[1], value: field[2].replace(/^"|"$/g, '') };
+  });
   return torrents.filter(torrent => {
     const state = (torrent.state || '').toLowerCase();
     const matchesState = filter === 'all' || (filter === 'active'
@@ -34,8 +86,12 @@ export function filterTorrents(torrents, filter, search) {
       : state === filter);
     if (!matchesState) return false;
     if (!terms.length) return true;
-    const text = [torrent.name, torrent.hash, torrent.tracker_host].join(' ').toLowerCase();
-    return terms.every(term => text.includes(term));
+    let text, path;
+    return terms.every(({ key, value }) => {
+      if (key === 'state') return state.includes(value);
+      if (key === 'path') return (path ??= searchForm(torrent.save_path || torrent.download_location || '')).includes(value);
+      return (text ??= searchForm([torrent.name, torrent.hash, torrent.tracker_host].join(' '))).includes(value);
+    });
   });
 }
 

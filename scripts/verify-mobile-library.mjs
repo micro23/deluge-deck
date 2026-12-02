@@ -9,7 +9,7 @@ const browserType = { chromium, firefox, webkit }[engine];
 assert.ok(browserType, 'Choose chromium, firefox, or webkit');
 const browser = await browserType.launch(engine === 'chromium' ? { channel: 'chrome' } : {});
 try {
-  for (const theme of ['darkhand', 'terminal', 'matrix', 'dark', 'light', 'ocean', 'forest', 'sunset']) {
+  for (const theme of ['darkhand', 'terminal', 'matrix', 'dark', 'light', 'ocean', 'forest', 'sunset', 'independence']) {
     const page = await browser.newPage({ hasTouch: true, isMobile: engine !== 'firefox', reducedMotion: 'reduce' });
     await page.addInitScript(theme => localStorage.setItem('deck-theme', theme), theme);
     for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
@@ -30,6 +30,28 @@ try {
         return Math.min(width, height);
       }));
       assert.ok(targets.every(size => size >= 44), `${size}: row actions support touch`);
+
+      if (width > height) {
+        await first.getByRole('button', { name: /^Actions for / }).tap();
+        const menu = page.getByRole('dialog', { name: /^Actions for / });
+        assert.ok(await menu.evaluate(el => el.scrollHeight <= el.clientHeight + 1),
+          `${size}: every torrent action fits in the landscape menu`);
+        await menu.getByRole('button', { name: 'Close torrent actions' }).tap();
+        await page.getByRole('textbox', { name: 'Search torrents' }).fill('no fixture torrent matches');
+        const clear = page.locator('.library-empty').getByRole('button', { name: 'Clear search' });
+        const box = await clear.boundingBox();
+        assert.ok(box.y >= 0 && box.y + box.height <= height, `${size}: empty-state recovery stays visible`);
+        await clear.tap();
+      }
+      if (theme === 'independence' && width < height) {
+        const labelsFit = await page.locator('.stat-card:nth-child(n+3)').evaluateAll(cards =>
+          cards.every(card => {
+            const box = card.getBoundingClientRect();
+            const text = card.querySelector('strong').parentElement.getBoundingClientRect();
+            return text.top >= box.top + 2 && text.bottom <= box.bottom - 2;
+          }));
+        assert.ok(labelsFit, `${size}: connection and library labels fit inside their frames`);
+      }
 
       if (theme === 'forest' && width < height) {
         const cards = await page.locator('.stat-card').evaluateAll(cards => cards.map(card => {

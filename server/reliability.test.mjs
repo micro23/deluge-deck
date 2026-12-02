@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { api } from '../src/app/api.js';
 import { decodeTorrentMetadata } from '../src/app/torrent-metadata.js';
+import { reviewTorrentFiles, sameTorrentFile } from '../src/app/torrent-queue.js';
 import { preferenceFormValues, proxyFormValues, proxyConfig, savePreferenceSection } from '../src/app/preferences.js';
 import { storage } from '../src/app/storage.js';
 import { addedHostId, daemonHostStatus, connectDaemonHost, connectHostedDaemon, readRpcResponse } from './hosted-contracts.mjs';
@@ -43,11 +44,54 @@ test('v1 symlinks retain their file indexes and use no disk space', async () => 
     { index: 1, path: 'link', size: 0 }, { index: 2, path: 'alias', size: 0 }]);
 });
 
-test('padding keeps its original priority slot and only the padding attribute marks it', async () => {
+test('BEP 47 padding keeps its original slot and a .pad directory alone does not mark it', async () => {
   const info = { files: [{ path: ['a.txt'], length: 3 }, { attr: 'hp', length: 16381 },
     { path: ['.pad', 'real.txt'], length: 2 }] };
   assert.deepEqual(await decode(encode({ info })), [{ index: 0, path: 'a.txt', size: 3 },
     { index: 1, padding: true, size: 16381 }, { index: 2, path: '.pad/real.txt', size: 2 }]);
+});
+
+test('legacy BitComet alignment matches native v1 paths including alternate UTF-8 names', async () => {
+  const info = { name: 'collection', files: [
+    { length: 5, path: ['first'] },
+    { length: 13, path: ['alternate'], 'path.utf-8': ['dir_____padding_file_0', 'alignment'] },
+    { length: 7, path: ['_____padding_file_1'], 'path.utf-8': ['last'] },
+  ] };
+  assert.deepEqual(await decode(encode({ info })), [{ index: 0, path: 'first', size: 5 },
+    { index: 1, padding: true, size: 13 }, { index: 2, path: 'last', size: 7 }]);
+});
+
+test('same-name intake preserves the original uploads and compares equal lengths through the last chunk', async () => {
+  const make = c => new File(['x'.repeat(64 * 1024), c], 'collection.torrent', { lastModified: 42 });
+  const [a, b, duplicate] = [make('a'), make('b'), make('a')];
+  const items = reviewTorrentFiles([a, b]);
+  assert.deepEqual(items.files.map(item => item.name), ['collection.torrent', 'collection.torrent (2)']);
+  assert.equal(items.files[1].source, b);
+  assert.equal(reviewTorrentFiles([duplicate], items.files.map(file => file.name)).files[0].name, 'collection.torrent (3)');
+  const signal = new AbortController().signal;
+  assert.equal(await sameTorrentFile(a, b, signal), false);
+  assert.equal(await sameTorrentFile(a, duplicate, signal), true);
+  // These equal-length strings share their FNV-1a fingerprint.
+  const colliding = text => new File([text], 'collision.torrent');
+  assert.equal(await sameTorrentFile(colliding('045e473a'), colliding('592c4464'), signal), false);
+});
+
+test('equal-size same-name batches read each distinct file a bounded number of times', async () => {
+  let bytesRead = 0;
+  const chunk = 64 * 1024;
+  const files = Array.from({ length: 32 }, (_, index) => {
+    const source = new Blob(['a'.repeat(3 * chunk - 2), String(index).padStart(2, '0')]);
+    return { name: 'download.torrent', size: source.size, slice(start, end) {
+      const part = source.slice(start, end);
+      bytesRead += part.size;
+      return part;
+    } };
+  });
+  const signal = new AbortController().signal;
+  for (let i = 0; i < files.length; i++) {
+    for (let j = 0; j < i; j++) assert.equal(await sameTorrentFile(files[i], files[j], signal), false);
+  }
+  assert.ok(bytesRead <= files.length * 4 * chunk, 'Distinct late differences require only a prefix and one complete pass per file');
 });
 
 for (const raw of ['', 'd', 'l', 'i12', 'i-0e', 'i01e', 'i9007199254740992e', 'x', '4:ab', '-1:a', '01:a', 'd1:ae', 'di1ei2ee', 'd1:ai1e1:ai2ee', 'letrailing']) {
@@ -58,7 +102,7 @@ test('torrent parser bounds nesting, validates payloads, and rejects empty v2 tr
   await assert.rejects(decode('l'.repeat(100) + 'e'.repeat(100)), /invalid/);
   for (const info of [{ name: 'bad', length: -1 }, { name: 'bad' }, { files: [] }, { files: [{ length: 2, path: 'bad' }] }])
     await assert.rejects(decode(encode({ info })), /invalid/);
-  await assert.rejects(decode(encode({ info: { 'meta version': 2, 'file tree': {} } })), /invalid/);
+  await assert.rejects(decode(encode({ info: { 'file tree': {}, 'meta version': 2, 'piece length': 16384 } })), /invalid/);
 });
 
 test('v2 review keeps byte order, UTF-8 names, empty files and daemon-specific padding slots', async () => {
@@ -72,6 +116,17 @@ test('v2 review keeps byte order, UTF-8 names, empty files and daemon-specific p
     [2, 'padding', 16382], [3, 'dir/café.txt', 16384], [4, 'end', 1]]);
   await assert.rejects(decode(torrent, '1.2.19.0'), /libtorrent 2/);
   await assert.rejects(decode(torrent, ''), /identify/);
+});
+
+test('pure v2 requires canonical dictionary order inside info while allowing legacy v1 and outer metadata', async () => {
+  const leaf = encode({ '': { length: 1, 'pieces root': 'x'.repeat(32) } });
+  const info = tree => 'd9:file tree' + tree + '12:meta versioni2e4:name4:root12:piece lengthi16384ee';
+  const ordered = 'd1:a' + leaf + '1:z' + leaf + 'e';
+  const reversed = 'd1:z' + leaf + '1:a' + leaf + 'e';
+  await assert.rejects(decode('d4:info' + info(reversed) + 'e'), /out-of-order metadata keys/);
+  await assert.rejects(decode('d4:infod12:meta versioni2e9:file tree' + ordered + '4:name4:root12:piece lengthi16384eee'), /out-of-order metadata keys/);
+  assert.equal((await decode('d4:info' + info(ordered) + '7:comment1:xe')).length, 4);
+  assert.deepEqual(await decode(encode({ info: { name: 'legacy', length: 2 } })), [{ index: 0, path: 'legacy', size: 2 }]);
 });
 
 test('host responses follow Deluge tuples, distinguish offline statuses, and surface add errors', () => {
@@ -165,7 +220,8 @@ test('RPC rejects broken responses but accepts null results and preserves authen
     await assert.rejects(() => readRpcResponse(new Response(body)), /invalid RPC/);
   assert.equal(await readRpcResponse(new Response('{"result":null}')), null);
   await assert.rejects(() => readRpcResponse(new Response('{"error":{"code":1,"message":"Not authenticated"}}')), { message: 'Not authenticated', status: 401 });
-  await assert.rejects(() => readRpcResponse(new Response('{}', { status: 401 })), { message: /session expired/, status: 401 });
+  await assert.rejects(() => readRpcResponse(new Response('{}', { status: 401 })), error =>
+    error.status === 401 && !error.sessionExpired && error.message.includes('HTTP 401'));
 });
 
 test('proxy settings use numeric Deluge types while preserving credentials and routing flags', () => {

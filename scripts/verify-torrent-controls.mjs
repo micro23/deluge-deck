@@ -170,6 +170,18 @@ try {
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 321 && bounds.y >= 0 && bounds.y + bounds.height <= 569);
     await page.keyboard.press('Escape');
     assert.ok(await firstActions.evaluate(button => button === document.activeElement));
+    const mobileFinderButton = page.getByRole('button', { name: 'Find torrents and commands' });
+    await mobileFinderButton.click();
+    const mobileFinder = page.getByRole('dialog', { name: 'Command palette' });
+    await mobileFinder.getByRole('textbox', { name: 'Command search' }).fill('state:seeding');
+    const mobileResult = mobileFinder.getByRole('group', { name: 'Matching torrents' }).getByRole('button');
+    assert.equal(await mobileResult.count(), 1);
+    const resultBox = await mobileResult.boundingBox();
+    assert.ok(resultBox.x >= 0 && resultBox.x + resultBox.width <= 321 && resultBox.y >= 0 && resultBox.y + resultBox.height <= 569);
+    await mobileResult.click();
+    await page.getByRole('dialog', { name: 'Torrent details' }).getByRole('heading', { name: names[1] }).waitFor();
+    await page.getByRole('button', { name: 'Close details' }).click();
+    assert.ok(await mobileFinderButton.evaluate(button => button === document.activeElement));
     await page.setViewportSize({ width: 1440, height: 900 });
     await firstOpen.waitFor();
     const select = index => page.getByRole('checkbox', { name: `Select ${names[index]}`, exact: true }).check();
@@ -203,6 +215,15 @@ try {
     await page.getByRole('checkbox', { name: `Select ${names[2]}`, exact: true }).click({ modifiers: ['Shift'] });
     await page.getByRole('button', { name: 'Clear selection of 3 torrents', exact: true }).click();
     assert.equal(await page.locator('.bulk-bar').count(), 0);
+
+    await rowButtons.first().focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await page.locator('th[data-column="name"] .sort-button').click();
+    await page.getByRole('button', { name: `Open details for ${names[1]}`, exact: true }).focus();
+    await page.keyboard.press('Shift+ArrowUp');
+    assert.equal(await page.locator('.bulk-count').innerText(), '3 selected', 'A new sort extends from the focused transfer and retains existing selections');
+    await page.getByRole('button', { name: 'Clear selection of 3 torrents', exact: true }).click();
+    await page.locator('th[data-column="size"] .sort-button').click();
 
     await select(0);
     const selectAll = page.getByRole('checkbox', { name: 'Select all filtered torrents', exact: true });
@@ -273,9 +294,29 @@ try {
     assert.equal(await search.evaluate(input => input === document.activeElement), true);
     await search.fill('  DOWNLOAD  selected ');
     assert.equal(await rowButtons.count(), 1);
+    await search.press('Control+a');
+    assert.equal(await page.locator('.bulk-bar').count(), 0, 'Text fields retain native select-all');
+    await search.press('ArrowDown');
+    assert.ok(await rowButtons.first().evaluate(button => button === document.activeElement));
+    await page.keyboard.press('Control+a');
+    assert.equal(await page.locator('.bulk-count').innerText(), '1 selected');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.bulk-bar').count(), 0);
+    await search.focus();
     await page.keyboard.press('Escape');
     assert.equal(await search.inputValue(), '');
     assert.equal(await search.evaluate(input => input === document.activeElement), true);
+    // The finder covers the complete library while preserving the active view.
+    await search.fill(names[0]);
+    const finder = page.getByRole('button', { name: 'Find torrents and commands', exact: true });
+    await finder.click();
+    const findInput = palette.getByRole('textbox', { name: 'Command search' });
+    await findInput.fill(names[1]);
+    await findInput.press('Enter');
+    await page.locator('.detail-drawer h2').filter({ hasText: names[1] }).waitFor();
+    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+    assert.equal(await search.inputValue(), names[0]);
+    await search.fill('');
     await select(0);
     await select(2);
     await search.fill(names[0]);
@@ -345,6 +386,33 @@ try {
     await retry.getByRole('button', { name: /Remove torrent only/ }).click();
     await retry.waitFor({ state: 'hidden' });
     assert.deepEqual(calls.at(-1), { method: 'core.remove_torrents', params: [['2'], false] });
+    const bulkTargets = Array.from({ length: 21 }, (_, i) => [
+      `bulk-${i}`, { name: i === 20 ? '最後 — Fixture [archive] 🗂.iso' : `Review target ${String(i).padStart(2, '0')}`,
+        state: 'Paused', queue: i, progress: 0, total_size: 10 },
+    ]);
+    torrents = Object.fromEntries(bulkTargets);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const firstTarget = page.getByRole('button', { name: 'Open details for Review target 00', exact: true });
+    await firstTarget.focus();
+    await firstTarget.press('Control+a');
+    await page.locator('.bulk-bar').getByRole('button', { name: 'Remove', exact: true }).click();
+    const largeBatch = page.getByRole('dialog', { name: 'Remove 21 torrents?' });
+    assert.equal(await largeBatch.getByRole('listitem').count(), 8);
+    await largeBatch.getByRole('button', { name: 'Next' }).press('Enter');
+    await largeBatch.getByRole('button', { name: 'Next' }).press('Enter');
+    assert.equal(await largeBatch.getByRole('listitem').count(), 5);
+    if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({ animations: 'disabled',
+      path: path.join(process.env.DECK_FILE_SCREENSHOTS, `remove-targets-${mode}.png`) });
+    await largeBatch.getByRole('searchbox').fill('最後');
+    assert.deepEqual(await largeBatch.getByRole('listitem').allTextContents(), [bulkTargets[20][1].name]);
+    await largeBatch.getByText('Delete downloaded data for all 21 selected torrents.').waitFor();
+    refuseRemoval = 'bulk-20';
+    await largeBatch.getByRole('button', { name: /Remove torrent only/ }).click();
+    const lastTarget = page.getByRole('dialog', { name: 'Remove 1 torrent?' });
+    await lastTarget.getByRole('alert').getByText(/20 of 21 torrents removed/).waitFor();
+    assert.deepEqual(await lastTarget.getByRole('listitem').allTextContents(), [bulkTargets[20][1].name]);
+    assert.deepEqual(new Set(calls.at(-1).params[0]), new Set(bulkTargets.map(([id]) => id)), 'Review filtering preserves the complete action scope');
+    await lastTarget.getByRole('button', { name: 'Cancel', exact: true }).click();
     assert.deepEqual(errors, []);
     await page.close();
     console.log(`Verified ${engineName} ${mode}: range selection, bulk actions, keyboard navigation, search recovery, mobile sorting and session controls.`);

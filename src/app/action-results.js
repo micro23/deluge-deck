@@ -8,6 +8,44 @@ export function torrentOptionConfig(status) {
   };
 }
 
+const writableOptions = {
+  auto_managed: ['is_auto_managed', 'Auto-managed queue'],
+  sequential_download: ['sequential_download', 'Sequential download'],
+  prioritize_first_last_pieces: ['prioritize_first_last', 'Prioritize first and last pieces'],
+};
+
+export async function saveTorrentOptions(rpc, hash, changes) {
+  const result = await rpc('core.set_torrent_options', [[hash], changes]);
+  if (result === false) throw new Error('Deluge declined the transfer options.');
+  const keys = Object.keys(changes);
+  const saved = await rpc('core.get_torrent_status', [hash, keys.map(key => writableOptions[key][0])]);
+  const reported = {};
+  const remaining = {};
+  const missing = [];
+  for (const key of keys) {
+    const [statusKey, label] = writableOptions[key];
+    const value = saved?.[statusKey];
+    if (typeof value === 'boolean') reported[key] = value;
+    if (value !== changes[key]) {
+      remaining[key] = changes[key];
+      missing.push(label);
+    }
+  }
+  return { reported, remaining, error: missing.length ? `Deluge did not confirm ${missing.join(', ')}. The unsaved changes are ready to retry.` : '' };
+}
+
+export function sameStoragePath(requested, reported) {
+  if (!requested || !reported || typeof reported !== 'string') return false;
+  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(requested);
+  const normalize = path => {
+    if (windows) {
+      return path.replaceAll('\\', '/').replace(/^([A-Z]):/, drive => drive.toLowerCase()).replace(/\/+$/, '');
+    }
+    return path.replace(/\/+$/, '') || '/';
+  };
+  return normalize(requested) === normalize(reported);
+}
+
 export async function saveDaemonConfig(rpc, changes) {
   await rpc('core.set_config', [changes]);
   const saved = await rpc('core.get_config');

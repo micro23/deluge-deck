@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { api } from '../src/app/api.js';
+import { api, rememberHostedDaemon } from '../src/app/api.js';
 
 test('hosted session restoration reconnects a daemon using the existing cookie', async (t) => {
   const calls = [];
@@ -107,4 +107,54 @@ test('hosted sign-out requires confirmation from Deluge and accepts an expired s
   await api.disconnect();
   reply = Response.json({ result: true });
   await api.disconnect();
+});
+
+test('invalid session replies are retryable in both modes', async t => {
+  globalThis.window = { location: { origin: 'https://deluge.example' } };
+  globalThis.document = { baseURI: 'https://deluge.example/deck/' };
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ authenticated: 'false' }));
+  await assert.rejects(api.session(), /could not check/);
+  globalThis.window.__DELUGE_DECK_PLUGIN__ = true;
+  fetch.mock.mockImplementation(async () => Response.json({ result: null }));
+  await assert.rejects(api.session(), /invalid session check/);
+  await assert.rejects(api.connect('', 'fixture'), /invalid login response/);
+  fetch.mock.mockImplementation(async () => Response.json({ result: false }));
+  assert.equal((await api.session()).authenticated, false);
+});
+
+test('a hosted tab restores its explicitly selected daemon and forgets it after confirmed logout', async t => {
+  const store = new Map();
+  globalThis.window = {
+    __DELUGE_DECK_PLUGIN__: true, location: { origin: 'https://deluge.example' },
+    sessionStorage: { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) },
+  };
+  globalThis.document = { baseURI: 'https://deluge.example/personal/' };
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  let connected = false;
+  let confirmLogout = false;
+  const attempts = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { method, params } = JSON.parse(options.body);
+    const result = {
+      'auth.check_session': true, 'auth.login': true, 'auth.delete_session': confirmLogout,
+      'web.connected': connected, 'web.get_hosts': [['first'], ['chosen']],
+      'web.get_host_status': [params[0], params[0] === 'first' ? 'Online' : 'Offline'], 'web.connect': true,
+    }[method];
+    if (method === 'web.connect') { attempts.push(params[0]); connected = true; }
+    return Response.json({ result });
+  });
+  rememberHostedDaemon('chosen');
+  assert.equal((await api.session()).connected, false);
+  assert.equal((await api.connect('', 'fixture')).connected, false);
+  assert.deepEqual(attempts, [], 'a reachable alternative must not silently receive the session');
+  await assert.rejects(api.disconnect(), /did not confirm/);
+  assert.equal(store.size, 1);
+  document.baseURI = 'https://deluge.example/work/';
+  assert.equal((await api.session()).connected, true);
+  assert.deepEqual(attempts, ['first'], 'a second reverse-proxy path has its own choice');
+  document.baseURI = 'https://deluge.example/personal/';
+  confirmLogout = true;
+  await api.disconnect();
+  assert.equal(store.size, 0);
 });

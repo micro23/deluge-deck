@@ -18,9 +18,14 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
   let reads = 0;
   let failRead = true;
   let files = fixture.map(file => ({ ...file }));
+  let ignoredIndex = null;
   const writes = [];
   let autoManaged = true;
   let acceptOptions = false;
+  let sequential = false;
+  let firstLast = false;
+  let ignoreFirstLast = true;
+  let networkReads = 0;
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -30,13 +35,29 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     const feed = await response.json();
     for (const torrent of Object.values(feed.torrents)) {
       torrent.is_auto_managed = autoManaged;
-      torrent.sequential_download = false;
+      torrent.sequential_download = sequential;
+      torrent.prioritize_first_last = firstLast;
     }
     return route.fulfill({ response, json: feed });
   });
   await page.route('**/api/rpc', async route => {
     const { method, params } = route.request().postDataJSON();
+    if (method === 'web.get_torrent_status') {
+      const kind = params[1][0];
+      if (kind === 'peers') {
+        if (++networkReads === 1) return route.fulfill({ json: { error: { message: 'Peer list unavailable' } } });
+        const peers = Array.from({ length: 507 }, (_, index) => ({ ip: `[2001:db8::1]:${5000 + index}`,
+          client: index === 506 ? 'Needle Client' : 'Deluge', country: 'GB', up_speed: 1024, down_speed: 0, progress: 1 }));
+        return route.fulfill({ json: { result: { peers } } });
+      }
+      if (kind === 'trackers') return route.fulfill({ json: { result: { trackers: [
+        { url: 'https://tracker.example.test/private-fixture/announce', tier: '0' },
+      ] } } });
+    }
     if (method === 'core.get_torrent_status') {
+      if (!params[1].includes('files')) return route.fulfill({ json: { result: {
+        sequential_download: sequential, prioritize_first_last: firstLast, is_auto_managed: autoManaged,
+      } } });
       if (params[1].includes('file_progress')) {
         reads++;
         if (failRead) return route.fulfill({ json: { error: { message: 'Fixture file service unavailable' } } });
@@ -46,11 +67,13 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     }
     if (method === 'core.set_torrent_options' && Array.isArray(params[1].file_priorities)) {
       writes.push([method, params]);
-      files = files.map(file => ({ ...file, priority: params[1].file_priorities[file.index] }));
+      files = files.map(file => file.index === ignoredIndex ? file : { ...file, priority: params[1].file_priorities[file.index] });
       return route.fulfill({ json: { result: null } });
     }
     if (method === 'core.set_torrent_options') {
       writes.push([method, params]);
+      if (acceptOptions && 'sequential_download' in params[1]) sequential = params[1].sequential_download;
+      if (acceptOptions && !ignoreFirstLast && 'prioritize_first_last_pieces' in params[1]) firstLast = params[1].prioritize_first_last_pieces;
       return route.fulfill({ json: { result: acceptOptions ? null : false } });
     }
     if (method === 'core.rename_folder') {
@@ -74,6 +97,7 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     const saveOptions = overview.getByRole('button', { name: 'Save options' });
     assert.ok(await saveOptions.isDisabled());
     await sequentialInput.check();
+    await overview.getByRole('checkbox', { name: /Prioritize first and last pieces/ }).check();
     autoManaged = false;
     await page.waitForFunction(() => !document.querySelector('.torrent-options input').checked);
     assert.ok(await sequentialInput.isChecked(), 'Polling preserves the edited option');
@@ -81,8 +105,16 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await overview.getByRole('alert').getByText('Deluge declined the transfer options.').waitFor();
     acceptOptions = true;
     await saveOptions.click();
+    await overview.getByRole('alert').getByText(/Deluge did not confirm Prioritize first and last pieces/).waitFor();
+    if (process.env.DECK_FILE_SCREENSHOTS) {
+      await overview.getByRole('alert').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${process.env.DECK_FILE_SCREENSHOTS}/partial-options-${theme}-${width}.png` });
+    }
+    assert.deepEqual(writes.at(-1)[1][1], { sequential_download: true, prioritize_first_last_pieces: true });
+    ignoreFirstLast = false;
+    await saveOptions.click();
     await overview.getByText('Options saved.').waitFor();
-    assert.deepEqual(writes.at(-1)[1][1], { sequential_download: true });
+    assert.deepEqual(writes.at(-1)[1][1], { prioritize_first_last_pieces: true }, 'Retry sends only the unconfirmed change');
     assert.equal(await autoManagedInput.isChecked(), false, 'Saving preserves another client’s change');
     assert.ok(await saveOptions.isDisabled());
     await page.getByRole('tab', { name: 'overview', exact: true }).press('ArrowRight');
@@ -106,14 +138,33 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     assert.equal(await panel.locator('.file-row').count(), 2);
     assert.equal(await panel.getByText(/43% complete/).count(), 2);
     await panel.getByRole('button', { name: 'Select matches', exact: true }).click();
+    const refreshFiles = panel.getByRole('button', { name: 'Refresh file progress and priorities' });
+    files[0] = { ...files[0], progress: 0.92 };
+    failRead = true;
+    await refreshFiles.click();
+    await panel.getByRole('alert').getByText(/Showing the previous file details/).waitFor();
+    assert.equal(await panel.getByText(/43% complete/).count(), 2);
+    failRead = false;
+    await refreshFiles.click();
+    await panel.getByText(/92% complete/).waitFor();
+    assert.equal(await search.inputValue(), 'clip season one');
+    assert.ok(await panel.getByRole('checkbox', { name: 'Select Files/Season One/Clip 01.mkv' }).isChecked());
     const priorityResponse = () => page.waitForResponse(response => {
       const payload = response.request().postDataJSON();
       return payload?.method === 'core.set_torrent_options' && Array.isArray(payload.params[1].file_priorities);
     });
     files[2] = { ...files[2], priority: 5 };
+    ignoredIndex = 0;
+    await page.getByLabel('Priority for selected files', { exact: true }).selectOption('1');
+    await panel.getByRole('alert').getByText(/did not apply the requested priority to 1 file/).waitFor();
+    if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({ path: `${process.env.DECK_FILE_SCREENSHOTS}/partial-priority-${theme}-${width}.png` });
+    assert.equal(await panel.getByLabel('Priority for Files/Season One/Clip 01.mkv', { exact: true }).inputValue(), '4');
+    assert.equal(await panel.getByLabel('Priority for Files/Season One/Clip 02.mkv', { exact: true }).inputValue(), '1');
+    ignoredIndex = null;
     const selectedPriority = priorityResponse();
     await page.getByLabel('Priority for selected files', { exact: true }).selectOption('7');
     await selectedPriority;
+    await panel.getByText('Updated 2 files.', { exact: true }).waitFor();
     assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [7, 7, 5, 4]);
     await search.fill('clip 01');
     const scopedPriority = priorityResponse();
@@ -178,6 +229,28 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await panel.getByRole('button', { name: 'Refresh files', exact: true }).click();
     await search.clear();
     await panel.getByText('Externally renamed.mkv', { exact: true }).waitFor();
+    assert.equal(networkReads, 0, 'Network panels load on demand');
+    await page.getByRole('tab', { name: 'peers', exact: true }).click();
+    const peers = page.getByRole('tabpanel', { name: 'peers', exact: true });
+    await peers.getByRole('button', { name: 'Retry peers' }).click();
+    await peers.getByText('507 peers', { exact: true }).waitFor();
+    assert.equal(await peers.locator('tbody tr').count(), 50);
+    await peers.getByRole('button', { name: 'Next' }).click();
+    await peers.getByText('Page 2 of 11', { exact: true }).waitFor();
+    assert.ok(await peers.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Peer data fits the drawer');
+    const peerSearch = peers.getByRole('searchbox', { name: 'Search peers' });
+    await peerSearch.fill('Needle GB');
+    await peers.getByRole('cell', { name: '[2001:db8::1]:5506', exact: true }).waitFor();
+    assert.equal(await peers.locator('tbody tr').count(), 1, 'Matches beyond the first 500 are accessible');
+    await peerSearch.press('Escape');
+    await peers.getByText('Page 1 of 11', { exact: true }).waitFor();
+    await page.getByRole('tab', { name: 'trackers', exact: true }).click();
+    const trackers = page.getByRole('tabpanel', { name: 'trackers', exact: true });
+    await trackers.getByRole('cell', { name: 'tracker.example.test', exact: true }).waitFor();
+    await trackers.getByRole('cell', { name: '0', exact: true }).waitFor();
+    await trackers.getByRole('searchbox').fill('private-fixture');
+    await trackers.getByText('No matching trackers.').waitFor();
+    await page.getByRole('tab', { name: 'files', exact: true }).click();
     if (theme === 'darkhand') {
       const secondTorrent = page.getByRole('button', { name: /^Open details for/ }).nth(1);
       const drawerTitle = page.locator('.drawer-head h2');
@@ -193,6 +266,7 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     assert.deepEqual(errors, []);
     console.log(`File browser passed on ${theme} at ${width}×${height}.`);
   } finally {
+    await page.unrouteAll({ behavior: 'wait' });
     await page.close();
   }
 }

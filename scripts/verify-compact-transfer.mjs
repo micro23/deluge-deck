@@ -63,7 +63,9 @@ try {
       const payload = dialog.getByRole('region', { name: 'Files to download', exact: true });
       const search = payload.getByRole('searchbox');
       await search.waitFor();
-      assert.ok(await confirm.isEnabled());
+      // Inspection is serialized. The first payload may be searchable while
+      // the second torrent is still being read.
+      await confirm.click({ trial: true });
       assert.equal(await dialog.getByRole('complementary', { name: 'Torrents to add' }).count(), 0);
       if (width >= 620 && height <= 480) {
         const firstFile = await payload.getByRole('checkbox', { name: 'Download Season1/Scene-000.mkv' }).boundingBox();
@@ -113,8 +115,108 @@ try {
       assert.equal(await search.inputValue(), '069');
       assert.match(await footer.getByRole('status').textContent(), /Paused/);
       assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+      await dialog.getByRole('button', { name: 'Close add torrent' }).click();
+      const rowActions = page.getByRole('button', { name: /^Actions for / }).first();
+      let rejectMove = true;
+      let rejectInspection = true;
+      let reportedFolder = '/original';
+      let moveWrites = 0;
+      await page.route('**/api/rpc', route => {
+        const { method, params } = route.request().postDataJSON();
+        if (method === 'core.move_storage') {
+          moveWrites++;
+          return route.fulfill({ json: { result: rejectMove ? false : null } });
+        }
+        if (method === 'core.get_torrent_status') {
+          if (params[1].includes('download_location')) return route.fulfill({ json: { result: {
+            download_location: reportedFolder, state: 'Paused', message: '',
+          } } });
+          if (rejectInspection) return route.fulfill({ json: { error: { message: 'File list temporarily unavailable.' } } });
+          return route.fulfill({ json: { result: {
+            files: [{ path: 'Originally named.mkv', index: 0 }], file_priorities: [4],
+          } } });
+        }
+        return route.continue();
+      });
+      await rowActions.click();
+      await page.getByRole('button', { name: 'Move storage…', exact: true }).click();
+      const move = page.getByRole('dialog', { name: 'Move downloaded files' });
+      const movePath = move.getByRole('textbox');
+      await movePath.fill('/new-destination');
+      const moveButton = move.getByRole('button', { name: 'Move files', exact: true });
+      await page.waitForFunction(bottom => {
+        const button = document.querySelector('[aria-labelledby="move-storage-title"] button[type="submit"]');
+        const box = button?.getBoundingClientRect();
+        return box && box.y >= 14 && box.bottom <= bottom + 1 &&
+          button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }, keyboardBottom, { timeout: 3000 });
+      await moveButton.click();
+      await move.getByRole('alert').getByText(/Deluge declined the storage move/).waitFor();
+      assert.equal(await movePath.inputValue(), '/new-destination');
+      rejectMove = false;
+      await moveButton.click();
+      await move.getByRole('alert').getByText(/Current folder: \/original/).waitFor();
+      if (process.env.DECK_FILE_SCREENSHOTS) {
+        const checkStatus = move.getByRole('button', { name: 'Check status' });
+        await checkStatus.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(process.env.DECK_FILE_SCREENSHOTS, `move-recheck-${theme}-${width}.png`) });
+      }
+      reportedFolder = '/new-destination/';
+      await move.getByRole('button', { name: 'Check status' }).click();
+      await move.waitFor({ state: 'hidden' });
+      assert.equal(moveWrites, 2, 'Checking the accepted move does not issue a duplicate move');
+
+      await rowActions.click();
+      await page.getByRole('button', { name: 'Rename…', exact: true }).click();
+      const rename = page.getByRole('dialog', { name: /^Rename (torrent|file)/ });
+      await rename.getByText('File information unavailable.').waitFor();
+      rejectInspection = false;
+      await rename.getByRole('button', { name: 'Retry file information' }).click();
+      const newName = rename.getByRole('textbox');
+      await page.waitForFunction(() => {
+        const field = document.querySelector('[aria-labelledby="rename-torrent-title"] input');
+        return field?.value === 'Originally named.mkv' && field === document.activeElement &&
+          field.selectionStart === 0 && field.selectionEnd === field.value.length;
+      });
+      await newName.fill('invalid/name');
+      await rename.getByRole('button', { name: 'Rename', exact: true }).click();
+      await rename.getByRole('alert').getByText(/without folder separators/).waitFor();
+      await rename.getByRole('button', { name: 'Cancel' }).click();
+      if (theme === 'forest') {
+        // Keep the upload response in flight while the dashboard loses the session.
+        await page.evaluate(() => {
+          const original = window.fetch;
+          window.addAttempts = 0;
+          window.fetch = (resource, options) => {
+            if (String(resource).endsWith('/api/upload')) {
+              window.uploadSignal = options.signal;
+              return new Promise(resolve => {
+                window.finishUpload = () => resolve(Response.json({ success: true, files: ['/fixture/subtitles.torrent'] }));
+              });
+            }
+            if (String(resource).endsWith('/api/rpc') && JSON.parse(options.body).method === 'web.add_torrents') {
+              window.addAttempts++;
+              return Promise.resolve(Response.json({ result: [[true, 'fixture']] }));
+            }
+            return original(resource, options);
+          };
+        });
+        await openAdd();
+        await dialog.locator('input[type=file]').setInputFiles(subtitle);
+        await confirm.click();
+        await page.waitForFunction(() => window.finishUpload);
+        await page.route('**/api/torrents', route => route.fulfill({ status: 401,
+          json: { error: 'Fixture session expired.', sessionExpired: true } }));
+        await page.getByText('Your session expired. Sign in again to continue.').waitFor();
+        await page.evaluate(() => window.finishUpload());
+        const uploadAfterExpiry = await page.evaluate(() => ({
+          aborted: window.uploadSignal.aborted, submissions: window.addAttempts,
+        }));
+        assert.deepEqual(uploadAfterExpiry, { aborted: true, submissions: 0 },
+          'The expired Add dialog cannot issue a stale add against a later session');
+      }
       assert.deepEqual(errors, []);
-      console.log(`Compact Add passed for ${theme} at ${width}×${height}, including the keyboard viewport.`);
+      console.log(`Add, Move and Rename passed for ${theme} at ${width}×${height}, including the keyboard viewport.`);
     } finally {
       await page.close();
     }

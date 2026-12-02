@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { saveDaemonConfig, assertRemovalResult, torrentOptionConfig, assertTorrentAdded, torrentBatchResult } from '../src/app/action-results.js';
+import { saveDaemonConfig, assertRemovalResult, sameStoragePath, torrentOptionConfig, assertTorrentAdded, torrentBatchResult } from '../src/app/action-results.js';
+
+test('move confirmation compares native paths and preserves distinct POSIX filenames', () => {
+  assert.equal(sameStoragePath('/store/Movies/', '/store/Movies'), true);
+  assert.equal(sameStoragePath('/store/Movies', '/store/movies'), false);
+  assert.equal(sameStoragePath('/store/a\\b', '/store/a/b'), false);
+  assert.equal(sameStoragePath('D:\\Movies\\', 'd:/Movies'), true);
+  assert.equal(sameStoragePath('\\\\server\\share\\archive', '//server/share/archive'), true);
+  assert.equal(sameStoragePath('/', null), false);
+});
 
 test('torrent status names map to Deluge writable option names', () => {
   assert.deepEqual(torrentOptionConfig({is_auto_managed:false,sequential_download:true,prioritize_first_last:true}), {

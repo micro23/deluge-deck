@@ -25,9 +25,16 @@ export function themeBuildPlugin() {
       const galleryFile = `themes/gallery-${hash(gallerySource)}.json`;
       this.emitFile({ type: 'asset', fileName: galleryFile, source: gallerySource });
       this.emitFile({ type: 'asset', fileName: 'deck-themes.json', source: JSON.stringify({ version: 1, shared, themes, gallery: galleryFile }) });
-      // The initial CSS contains only shared rules; complete ordered rules are
-      // assembled once the selected theme arrives. External assets stay lazy.
-      cssAsset.source = combineThemeRules(partitionThemes(original, ids).shared);
+      // The manifest already delivers all shared rules. Only the paint gate
+      // and its color variables are needed before the selected theme is ready.
+      const bootRules = shared.filter(([, rule]) =>
+        /^(?::root\{|html\.deluge-deck-(?:loading|ready)\b|\.deck-boot-splash\{)/.test(rule));
+      cssAsset.source = combineThemeRules(bootRules);
+      this.emitFile({
+        type: 'asset',
+        fileName: 'deck-base.css',
+        source: combineThemeRules(shared, packs.forest).replaceAll('__DECK_ASSET__/', './assets/'),
+      });
     },
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {

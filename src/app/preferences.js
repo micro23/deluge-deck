@@ -8,6 +8,16 @@ const sectionFields = {
   cache: ['cacheSize', 'cacheExpiry'],
 };
 
+export function changedPreferenceSections(baseline, form) {
+  if (!baseline) return [];
+  return Object.keys(sectionFields).filter(section =>
+    sectionFields[section].some(field => baseline[field] !== form[field]));
+}
+
+export const sectionForField = field =>
+  Object.keys(sectionFields).find(section => sectionFields[section].includes(field));
+const invalidField = (field, message) => Object.assign(new Error(message), { field });
+
 export function proxyFormValues(proxy = {}) {
   const type = Number(proxy?.type) || 0;
   return {
@@ -32,20 +42,21 @@ export function proxyConfig(previous, edits) {
   if ('proxyPort' in edits) {
     next.port = Number(edits.proxyPort);
     if (!Number.isInteger(next.port) || next.port < 1 || next.port > 65535)
-      throw new Error('Enter a proxy port from 1 to 65535.');
+      throw invalidField('proxyPort', 'Enter a proxy port from 1 to 65535.');
   }
   if (edits.proxyEnabled === false) next.type = 0;
   else if (edits.proxyEnabled || ('proxyType' in edits && previous.type)) {
     next.type = PROXY_TYPES.indexOf(edits.proxyType ?? proxyFormValues(previous).proxyType);
-    if (next.type < 1) throw new Error('Choose a supported proxy type.');
+    if (next.type < 1) throw invalidField('proxyType', 'Choose a supported proxy type.');
   }
   if (next.type === 3 || next.type === 5) {
     if ('proxyUsername' in edits) next.username = edits.proxyUsername;
     if (edits.clearProxyPassword) next.password = '';
     else if (edits.proxyPassword) next.password = edits.proxyPassword;
   }
-  if (next.type && (!next.hostname?.trim() || !Number.isInteger(next.port) || next.port < 1 || next.port > 65535))
-    throw new Error('Enter a proxy host and port from 1 to 65535.');
+  if (next.type && !next.hostname?.trim()) throw invalidField('proxyHost', 'Enter a proxy host.');
+  if (next.type && (!Number.isInteger(next.port) || next.port < 1 || next.port > 65535))
+    throw invalidField('proxyPort', 'Enter a proxy port from 1 to 65535.');
   return next;
 }
 
@@ -70,7 +81,7 @@ function listenPorts(input) {
   const first = Number(match?.[1]);
   const last = Number(match?.[2] ?? first);
   if (!match || first < 1 || first > last || last > 65535)
-    throw new Error('Enter a port from 1 to 65535, or a range such as 6881-6891.');
+    throw invalidField('networkPort', 'Enter a port from 1 to 65535, or a range such as 6881-6891.');
   return [first, last];
 }
 
@@ -85,9 +96,9 @@ export async function savePreferenceSection(rpc, section, baseline, form) {
   const draft = { ...current, ...edits };
   const changes = {};
   if (section === 'paths') {
-    if (!draft.downloadLocation.trim()) throw new Error('Enter a download folder on the Deluge server.');
+    if (!draft.downloadLocation.trim()) throw invalidField('downloadLocation', 'Enter a download folder on the Deluge server.');
     if (draft.moveCompleted && !draft.completedPath.trim())
-      throw new Error('Enter a completed download folder on the Deluge server.');
+      throw invalidField('completedPath', 'Enter a completed download folder on the Deluge server.');
     if ('downloadLocation' in edits) changes.download_location = draft.downloadLocation.trim();
     if ('completedPath' in edits) changes.move_completed_path = draft.completedPath.trim();
     if ('moveCompleted' in edits) changes.move_completed = draft.moveCompleted;
@@ -99,7 +110,7 @@ export async function savePreferenceSection(rpc, section, baseline, form) {
         ('proxyUsername' in edits || edits.proxyPassword || edits.clearProxyPassword)) {
       const identity = ['proxyEnabled', 'proxyType', 'proxyHost', 'proxyPort', 'proxyUsername'];
       if (identity.some(key => !(key in edits) && baseline[key] !== current[key]))
-        throw new Error('The proxy connection changed in Deluge. Reopen Preferences before changing its credentials.');
+        throw Object.assign(new Error('The proxy connection changed in Deluge. Reload its settings before changing credentials.'), { code: 'proxy-changed' });
     }
     if (edits.proxyEnabled === true) edits.proxyType = draft.proxyType;
     changes.proxy = proxyConfig(config.proxy, edits);
@@ -108,7 +119,7 @@ export async function savePreferenceSection(rpc, section, baseline, form) {
       if (!(field in edits)) continue;
       const number = Number(edits[field]);
       if (!edits[field].trim() || !Number.isSafeInteger(number) || number < -1)
-        throw new Error('Enter whole numbers of -1 or greater for the disk cache.');
+        throw invalidField(field, 'Enter whole numbers of -1 or greater for the disk cache.');
       changes[key] = number;
     }
   }

@@ -20,11 +20,18 @@ function revealControl(list, container, control) {
   if (Math.abs(delta) > .5) container.scrollBy({ top: delta, behavior: 'instant' });
 }
 
-export function useWindowedRows(items, { listRef, scrollRef, enabled = true, estimate = 48, resetKey = '' }) {
+export function rowControlSelector(control) {
+  if (control.matches('input')) return 'input';
+  if (control.matches('.row-menu')) return '.row-menu';
+  return '.torrent-open, .mobile-transfer-open';
+}
+
+export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, enabled = true, estimate = 48, resetKey = '' }) {
   const active = enabled && items.length > 200;
   const heights = useRef(new Map());
   const scroller = useRef(null);
   const pendingFocus = useRef(null);
+  const lastRowFocus = useRef(null);
   const keyboardControl = useRef(null);
   const [version, setVersion] = useState(0);
   const [focusedHash, setFocusedHash] = useState(null);
@@ -69,18 +76,11 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
           ? current : { top, height, atEnd });
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
-    const focus = event => {
-      const row = event.target.closest?.('[data-virtual-hash]');
-      if (row && list.contains(row)) setFocusedHash(row.dataset.virtualHash);
-    };
-    const blur = event => { if (event.relatedTarget && !list.contains(event.relatedTarget)) setFocusedHash(null); };
     const manualScroll = () => { keyboardControl.current = null; };
     container.addEventListener('wheel', manualScroll, { passive: true });
     container.addEventListener('pointerdown', manualScroll, true);
     container.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
-    list.addEventListener('focusin', focus);
-    list.addEventListener('focusout', blur);
     const resize = new ResizeObserver(schedule);
     resize.observe(list);
     resize.observe(container === window ? document.documentElement : container);
@@ -93,8 +93,6 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
       container.removeEventListener('pointerdown', manualScroll, true);
       container.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
-      list.removeEventListener('focusin', focus);
-      list.removeEventListener('focusout', blur);
     };
   }, [active, listRef, scrollRef, resetKey]);
 
@@ -161,6 +159,54 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
     setFocusedHash(items[index].hash);
   };
 
+  const handleFocus = event => {
+    const control = event.target;
+    const row = control.closest('[data-virtual-hash]');
+    if (!row) return;
+    const selector = rowControlSelector(control);
+    lastRowFocus.current = { control, row, selector, region: row.closest('.table-shell, .mobile-transfers') };
+    if (active) setFocusedHash(row.dataset.virtualHash);
+  };
+  const handleBlur = event => {
+    const entry = lastRowFocus.current;
+    if (!entry) return;
+    if (event.relatedTarget) {
+      lastRowFocus.current = null;
+      if (active && !event.currentTarget.contains(event.relatedTarget)) setFocusedHash(null);
+    } else {
+      // Removing a focused control can also dispatch a blur without a target.
+      queueMicrotask(() => {
+        if (lastRowFocus.current === entry && entry.control.isConnected && document.activeElement !== entry.control) {
+          lastRowFocus.current = null;
+          if (active) setFocusedHash(null);
+        }
+      });
+    }
+  };
+  useLayoutEffect(() => {
+    const requested = restoreFocus?.current;
+    if (!enabled || !requested || !listRef.current) return;
+    restoreFocus.current = null;
+    if (document.activeElement !== document.body) return;
+    const index = items.findIndex(item => item.hash === requested.hash);
+    if (index >= 0) focusRow(index, requested.selector);
+  });
+  useLayoutEffect(() => {
+    // A remote removal or state change can take the focused transfer out of
+    // the live results. Keep the same control at the closest logical position.
+    const entry = lastRowFocus.current;
+    if (!entry || entry.control.isConnected || pendingFocus.current) return;
+    lastRowFocus.current = null;
+    if (!enabled || document.activeElement !== document.body || !entry.region?.isConnected) return;
+    if (!items.length) {
+      entry.region.querySelector('.library-empty button')?.focus();
+      return;
+    }
+    const oldIndex = Number(entry.row.dataset.virtualIndex);
+    const sameRow = items.findIndex(item => item.hash === entry.row.dataset.virtualHash);
+    focusRow(sameRow >= 0 ? sameRow : Math.min(oldIndex, items.length - 1), entry.selector);
+  });
+
   const navigate = (event, index, selector, extendRange) => {
     if (!enabled || event.altKey || event.metaKey || event.ctrlKey) return;
     let page = 1;
@@ -202,5 +248,5 @@ export function useWindowedRows(items, { listRef, scrollRef, enabled = true, est
     const selector = control.matches('input') ? 'input' : control.matches('.row-menu') ? '.row-menu' : openSelector;
     navigate(event, index, selector, extendRange);
   };
-  return { slots, handleRowKey };
+  return { slots, handleRowKey, handleFocus, handleBlur };
 }

@@ -112,6 +112,7 @@ def main():
                 assert getattr(instance.plugin.get_speed_history, '_rpcserver_export', False)
             if group in ('webui', 'web'):
                 static_root = web_server.top_level.children[b'deluge-deck-resources']
+                assert (Path(os.fsdecode(static_root.path)) / 'deck-base.css').is_file()
                 manifest = json.loads((Path(os.fsdecode(static_root.path)) / 'manifest.json').read_text())
                 assert len(manifest['themes']) == 38
                 assert all((Path(os.fsdecode(static_root.path)) / name).is_file() for name in manifest['themes'].values())

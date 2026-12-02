@@ -135,7 +135,7 @@ test('Deluge Preferences is in-app first and browser popup APIs are absent from 
   assert.match(ui, /else preferences\.show\(\)/);
   const preferencesBlock = ui.slice(ui.indexOf('function PreferencesModal'), ui.indexOf('function DeckPreferences'));
   assert.doesNotMatch(preferencesBlock, /theme-grid|THEMES\.map/);
-  assert.match(preferencesBlock, /<kbd>T<\/kbd> next · <kbd>Shift\+T<\/kbd> previous/);
+  assert.match(preferencesBlock, /\['Next theme', 'T'\], \['Previous theme', 'Shift \+ T'\]/);
   assert.match(ui, /import '.\/native-deluge.css'/);
   assert.doesNotMatch(ui, /const openPreferences[^\n]*preferences\.show/);
   assert.doesNotMatch(ui, /window\.(alert|confirm|prompt)\s*\(/);
@@ -267,7 +267,7 @@ test('refresh adapts to activity and pauses while the tab is hidden', async () =
 
 test('expired sessions return to login with a reauthentication message', async () => {
   const ui = await source();
-  assert.match(ui, /session expired\|not authenticated\|unauthorized\|authentication/);
+  assert.match(ui, /if \(reason.sessionExpired\)/);
   assert.match(ui, /setConnected\(false\)/);
   assert.match(ui, /sessionMessage=\{sessionData\?\.sessionMessage\}/);
   assert.match(ui, /Your session expired\. Sign in again to continue\./);
@@ -299,7 +299,7 @@ test('preferences trap keyboard focus inside the dialog', async () => {
   assert.match(css, /\.preferences-backdrop \{[\s\S]*display:grid!important;[\s\S]*place-items:center;[\s\S]*overflow:hidden!important/);
   assert.match(css, /\.preferences-modal \{[\s\S]*display:flex!important;[\s\S]*height:min\(800px,calc\(100dvh - 32px\)\)!important;[\s\S]*overflow:hidden!important/);
   assert.match(css, /\.preferences-content \{[\s\S]*overflow-y:auto!important;[\s\S]*scrollbar-gutter:stable/);
-  assert.match(ui, /createPortal\(<DeckPreferences onClose=\{onClose\} \/>, preferencesOverlayHost\)/);
+  assert.match(ui, /createPortal\(<DeckPreferences daemonGeneration=\{daemonGeneration\} onClose=\{onClose\} \/>, preferencesOverlayHost\)/);
   assert.match(css, /#deluge-deck-viewport-overlay \.preferences-backdrop/);
 });
 
@@ -396,8 +396,13 @@ test('rename dialog traps focus and restores it after dismissal', async () => {
 test('native skin preserves Ext geometry and plugin toolbars', async () => {
   const css = await readFile(path.join(root, 'src/native-deluge.css'), 'utf8');
   assert.match(css, /box-sizing:content-box/);
-  assert.doesNotMatch(css, /grid-template-columns/);
-  assert.doesNotMatch(css, /display:none/);
+  const grids = [...css.matchAll(/([^{}]+)\{[^{}]*grid-template-columns:/g)].map(match => match[1]);
+  for (const selector of grids) assert.match(selector, /\.deck-preferences-compact \.x-form-item\b/, 'Only compact form rows can override the Ext layout with a grid');
+  const hidden = [...css.matchAll(/([^{}]+)\{[^{}]*display:\s*none\b[^{}]*\}/g)].map(match => match[1].trim());
+  assert.deepEqual(hidden, [
+    '.deck-native-category',
+    'html.deluge-deck-hosted .deck-preferences-compact .deck-preferences-nav:has(.deck-native-category) .x-list-wrap',
+  ], 'Only duplicate category navigation can be hidden');
   assert.doesNotMatch(css, /width:100%!important/);
   assert.match(css, /\.x-combo-list,\.x-menu/);
 });
@@ -557,7 +562,7 @@ test('torrent details show connected and total seed and peer counts', async () =
   const ui = await source();
   assert.match(ui, /Detail\s+label="Seeds"\s+value=\{swarmCount\(torrent\.num_seeds, torrent\.total_seeds\)\}/);
   assert.match(ui, /Detail\s+label="Peers"\s+value=\{swarmCount\(torrent\.num_peers, torrent\.total_peers\)\}/);
-  assert.match(ui, /connected · \$\{Number\(total\) \|\| 0\} total/);
+  assert.match(ui, /connected · \$\{reported \?\? 'unknown'\} total/);
 });
 
 test('torrent details show total uploaded data', async () => {
@@ -824,7 +829,7 @@ test('torrent table persists resized column widths', async () => {
   const ui = await source();
   assert.match(ui, /localStorage\.getItem\(('deck-column-widths'|tableStorageKey\(theme, 'widths'\))/);
   assert.match(ui, /localStorage\.setItem\(('deck-column-widths'|tableStorageKey\(theme, 'widths'\)), JSON\.stringify\(columnWidths\)\)/);
-  assert.match(ui, /const normalizeColumnWidths = \(savedWidths(?:, clampWidth = clampColumnWidth)?\)/);
+  assert.match(ui, /return savedColumnWidths\(JSON\.parse\(localStorage\.getItem/);
   assert.match(ui, /window\.addEventListener\('pointermove', updateManualResize\)/);
   assert.match(ui, /window\.addEventListener\('pointerup', finishManualResize\)/);
   assert.match(ui, /width: `\$\{resolvedColumnWidths\[key\]\}px`/);
@@ -850,7 +855,7 @@ test('torrent table supports column visibility toggles', async () => {
 test('torrent table persists column visibility preferences', async () => {
   const ui = await source();
   assert.match(ui, /localStorage\.getItem\(visibilityKey\)/);
-  assert.match(ui, /localStorage\.setItem\([\s\S]*: 'deck-column-visibility',[\s\S]*JSON\.stringify\(columnVisibility\)/);
+  assert.match(ui, /localStorage\.setItem\(visibilityKey, JSON\.stringify\(columnVisibility\)\)/);
 });
 
 test('torrent table keeps every content-sized column resizable and aligned', async () => {
@@ -922,8 +927,8 @@ test('torrent table supports tracker favicons, compact swarm counts, and seeding
   assert.match(ui, /className="tracker-favicon-small tracker-favicon-fallback"/);
   assert.match(ui, /seedingTime: 'Seeding time'/);
   assert.match(ui, /seedingTime: 'seeding_time'/);
-  assert.match(ui, /Number\(torrent\.num_seeds\) \|\| 0} \/ \$\{Number\(torrent\.total_seeds\)/);
-  assert.match(ui, /Number\(torrent\.num_peers\) \|\| 0} \/ \$\{Number\(torrent\.total_peers\)/);
+  assert.match(ui, /swarmCount\(torrent\.num_seeds, torrent\.total_seeds, true\)/);
+  assert.match(ui, /swarmCount\(torrent\.num_peers, torrent\.total_peers, true\)/);
 });
 
 test('torrent table shows sortable queue positions beside queue actions', async () => {
@@ -1016,11 +1021,13 @@ test('top bar overlays stay dismissible and inside the viewport', async () => {
 test('every Deck overlay supports Escape and outside-pointer dismissal', async () => {
   const [ui, bridge] = await Promise.all([source(), readFile(path.join(root, 'plugin/deluge_deck/data/deluge-deck-plugin.js'), 'utf8')]);
   assert.match(ui, /function useDialogDismiss[\s\S]*event\.type === 'pointerdown'[\s\S]*event\.key === 'Escape'/);
-  for (const name of ['ConnectionManagerModal', 'DetailDrawer', 'RemoveModal', 'MoveStorageModal', 'RenameTorrentModal', 'PreferencesModal']) {
+  for (const name of ['ConnectionManagerModal', 'DetailDrawer', 'RemoveModal', 'MoveStorageModal', 'RenameTorrentModal']) {
     const start = ui.indexOf(`function ${name}`);
     const end = ui.indexOf('\nfunction ', start + 1);
     assert.match(ui.slice(start, end < 0 ? undefined : end), /useDialogDismiss\(onClose, (modalRef|drawerRef|dialogRef)(?:, Boolean\(busy\)|, saving|, false, !inline)?\)/, `${name} should use shared dismissal`);
   }
+  assert.match(ui, /function PreferencesModal[\s\S]*useDialogDismiss\(\(\) => requestExit\('close'\), dialogRef, saving\)/);
+  assert.match(ui, /function DiscardPreferences[\s\S]*useDialogDismiss\(onKeep, ref\)/);
   assert.match(ui, /function AddTorrentModal[\s\S]*useDialogDismiss\(error \? \(\) => setError\(''\) : onClose, modalRef, busy\)/);
   assert.match(ui, /function ThemeGallery[\s\S]*useDialogDismiss\(onClose, dialogRef\)/);
   assert.match(ui, /function ColumnChooser[\s\S]*useDialogDismiss\(onClose, dialogRef\)/);

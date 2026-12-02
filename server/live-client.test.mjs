@@ -12,6 +12,8 @@ let denyConnection = false;
 let invalidResponse = false;
 let expiredAt;
 let logoutReply = async () => ({ result: true });
+let feedReply = () => ({ connected, torrents: {}, stats: {} });
+let heldRpc;
 const calls = [];
 const listen = async (instance) => {
   await new Promise(resolve => instance.listen(0, '127.0.0.1', resolve));
@@ -23,6 +25,7 @@ before(async () => {
     for await (const chunk of req) chunks.push(chunk);
     const { method, params } = JSON.parse(Buffer.concat(chunks));
     calls.push({ method, params, cookie: req.headers.cookie, url: req.url });
+    if (method === heldRpc?.method) return heldRpc.respond(res);
     let result;
     if (method === expiredAt) return res.end(JSON.stringify({ error: { code: 1, message: 'Not authenticated' } }));
     if (method === 'auth.login') {
@@ -42,7 +45,7 @@ before(async () => {
       result = '2.0.13.0';
     }
     else if (method === 'system.listMethods') result = [];
-    else if (method === 'web.update_ui') result = { connected, torrents: {}, stats: {} };
+    else if (method === 'web.update_ui') result = await feedReply(res);
     res.setHeader('content-type', 'application/json');
     res.end(invalidResponse ? '{}' : JSON.stringify({ result }));
   });
@@ -165,6 +168,118 @@ test('restoring tabs reconnect a dropped daemon once with the existing Web sessi
   assert.ok(calls.every(call => call.method !== 'auth.login' && call.cookie === 'session=fixture'));
 });
 
+test('large polls compress the fresh torrent feed and respect browser encoding preferences', async t => {
+  const user = browser();
+  assert.ok((await user.connect()).ok);
+  const smallFeed = feedReply;
+  t.after(() => { feedReply = smallFeed; });
+  const read = encoding => user.request('/api/torrents', { headers: { 'accept-encoding': encoding } });
+  assert.equal((await read('gzip')).headers.get('content-encoding'), null);
+  const torrents = Object.fromEntries(Array.from({ length: 1200 }, (_, i) => [
+    String(i).padStart(40, '0'), { name: `Transfer ${i}`, state: 'Seeding', total_size: 2048000, progress: 100 },
+  ]));
+  feedReply = () => ({ connected: true, torrents, stats: {} });
+  const encoded = await read('br, gzip');
+  assert.equal(encoded.headers.get('content-encoding'), 'gzip');
+  assert.equal(encoded.headers.get('cache-control'), 'no-store');
+  assert.equal(encoded.headers.get('vary'), 'Accept-Encoding');
+  const payload = await encoded.json();
+  assert.deepEqual(payload.torrents, torrents);
+  assert.ok(Number(encoded.headers.get('content-length')) < JSON.stringify(payload).length / 4);
+  const plain = await read('identity, gzip;q=0.2');
+  assert.equal(plain.headers.get('content-encoding'), null);
+  assert.deepEqual((await plain.json()).torrents, torrents);
+  assert.equal((await read('br, identity;q=0')).status, 406);
+});
+
+test('cancelling a browser poll releases the held upstream feed', { timeout: 5000 }, async t => {
+  const user = browser();
+  assert.ok((await user.connect()).ok);
+  const originalFeed = feedReply;
+  t.after(() => { feedReply = originalFeed; });
+  let notifyStarted;
+  const started = new Promise(resolve => { notifyStarted = resolve; });
+  let notifyClosed;
+  const closed = new Promise(resolve => { notifyClosed = resolve; });
+  feedReply = async res => {
+    res.once('close', notifyClosed);
+    notifyStarted();
+    await closed;
+    return {};
+  };
+  const controller = new AbortController();
+  const read = user.request('/api/torrents', { signal: controller.signal });
+  await started;
+  controller.abort();
+  await assert.rejects(read, { name: 'AbortError' });
+  await closed;
+});
+
+test('overlapping tabs share one upstream feed until a mutation, without sharing across sessions', { timeout: 5000 }, async t => {
+  const sameBrowser = browser();
+  const otherBrowser = browser();
+  await sameBrowser.connect();
+  await otherBrowser.connect();
+  const initialFeed = feedReply;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let started;
+  const upstreamStarted = new Promise(resolve => { started = resolve; });
+  let reads = 0;
+  feedReply = async () => {
+    const sequence = ++reads;
+    if (sequence === 1) { started(); await held; }
+    return { connected: true, torrents: {}, stats: { sequence } };
+  };
+  t.after(() => { feedReply = initialFeed; release(); });
+  const controller = new AbortController();
+  const cancelled = sameBrowser.request('/api/torrents', { signal: controller.signal });
+  await upstreamStarted;
+  // Observe the second tab arriving at the companion before the first leaves.
+  const joined = new Promise(resolve => server.once('request', resolve));
+  const surviving = sameBrowser.request('/api/torrents').then(response => response.json());
+  await joined;
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.equal((await (await otherBrowser.request('/api/torrents')).json()).stats.sequence, 2);
+  const switched = await sameBrowser.request('/api/rpc', { method: 'POST', body: JSON.stringify({ method: 'web.connect', params: ['online'] }) });
+  assert.equal(switched.status, 200);
+  assert.equal((await (await sameBrowser.request('/api/torrents')).json()).stats.sequence, 3);
+  release();
+  assert.equal((await surviving).stats.sequence, 1);
+  assert.equal(reads, 3);
+});
+
+test('closed panels cancel expensive companion reads while submitted mutations finish', { timeout: 5000 }, async t => {
+  const user = browser();
+  assert.ok((await user.connect()).ok);
+  let heldResponse;
+  t.after(() => { heldRpc = undefined; heldResponse?.end(); });
+  for (const method of ['web.get_torrent_files', 'delugedeck.get_speed_history', 'core.pause_torrents']) {
+    let onClose;
+    const closed = new Promise(resolve => { onClose = resolve; });
+    const started = new Promise(resolve => {
+      heldRpc = { method, respond: res => {
+        heldResponse = res;
+        res.once('close', () => onClose(res.writableEnded));
+        resolve();
+      } };
+    });
+    const controller = new AbortController();
+    const request = user.request('/api/rpc', { method: 'POST', body: JSON.stringify({ method, params: [] }), signal: controller.signal });
+    await started;
+    controller.abort();
+    await assert.rejects(request, { name: 'AbortError' });
+    if (method === 'core.pause_torrents') {
+      await user.request('/api/health');
+      heldResponse.end(JSON.stringify({ result: null }));
+      assert.equal(await closed, true, 'a submitted mutation receives its normal upstream reply');
+    } else {
+      assert.equal(await closed, false, 'the upstream read ends without waiting for a reply');
+    }
+  }
+});
+
 test('restoration keeps the manually selected daemon when another host is available', async () => {
   const user = browser();
   await user.connect();
@@ -188,6 +303,24 @@ test('session expiry during daemon discovery returns a signed-out companion sess
   const session = await user.session();
   assert.equal(session.authenticated, false);
   assert.equal(session.connected, false);
+});
+
+test('companion polling distinguishes a proxy challenge from an expired Deluge session', async t => {
+  const user = browser();
+  assert.ok((await user.connect()).ok);
+  const previousFeed = feedReply;
+  t.after(() => { expiredAt = undefined; feedReply = previousFeed; });
+  feedReply = res => { res.statusCode = 401; return null; };
+  const denied = await user.request('/api/torrents');
+  assert.equal(denied.status, 401);
+  assert.ok(!(await denied.json()).sessionExpired);
+  assert.equal((await user.session()).authenticated, true);
+  expiredAt = 'web.update_ui';
+  const expired = await user.request('/api/torrents');
+  assert.equal(expired.status, 401);
+  assert.equal((await expired.json()).sessionExpired, true);
+  const missing = await browser().request('/api/torrents');
+  assert.equal((await missing.json()).sessionExpired, true);
 });
 
 test('TLS-terminated browser logins receive a secure cookie and retain the upstream base path', async () => {

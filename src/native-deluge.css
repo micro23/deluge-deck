@@ -83,6 +83,7 @@ html.deluge-deck-hosted :is(.x-window,[data-deluge-deck-native-window="true"]) :
 html.deluge-deck-hosted :is(.x-window,[data-deluge-deck-native-window="true"]) :is(.x-list-body em,.x-list-header-inner em,.x-grid3-cell-inner,.x-tab-strip-text) { color:var(--text); }
 html.deluge-deck-hosted :is(.x-window,[data-deluge-deck-native-window="true"]) .x-deluge-plugins dl { color:var(--text); }
 html.deluge-deck-hosted :is(.x-window,[data-deluge-deck-native-window="true"]) .x-deluge-plugins dd { overflow-wrap:anywhere; }
+html.deluge-deck-hosted .deck-preferences-compact .x-deluge-plugins dl.singleline dd { white-space:normal; }
 /* Ext renders dropdowns beside the window, not within it. */
 html.deluge-deck-hosted :is(.x-combo-list,.x-menu) {
   z-index:2147482100!important; background:var(--surface-2); color:var(--text); border-color:var(--line-strong);
@@ -130,3 +131,74 @@ html.deluge-deck-hosted .deck-preferences-window .x-window-footer { padding-top:
 html.deluge-deck-hosted .deck-preferences-page .x-fieldset { margin-bottom:12px!important; }
 html.deluge-deck-hosted .deck-preferences-nav .x-list-body em { padding:8px 9px; }
 html.deluge-deck-hosted .deck-preferences-compact .deck-preferences-nav { overflow-x:auto!important; }
+.deck-native-category { display:none; }
+html.deluge-deck-hosted .deck-preferences-compact .deck-preferences-nav:has(.deck-native-category) .x-list-wrap {
+  display:none;
+}
+html.deluge-deck-hosted .deck-preferences-compact .deck-native-category {
+  display:block;
+  width:calc(100% - 12px);
+  height:40px;
+  box-sizing:border-box;
+  margin:5px 6px;
+  padding:0 10px;
+  border:1px solid var(--line-strong);
+  border-radius:6px;
+  background:var(--surface-2);
+  color:var(--text);
+  font:inherit;
+  font-size:16px;
+}
+html.deluge-deck-hosted .deck-preferences-nav [role="listbox"]:focus-visible {
+  outline:2px solid var(--cyan);
+  outline-offset:-2px;
+}
+html.deluge-deck-hosted .deck-preferences-page [rel="chkbox"]:focus-visible {
+  outline:2px solid var(--cyan);
+  outline-offset:-2px;
+}
+html.deluge-deck-hosted .deck-preferences-compact .deck-preferences-page .x-form-text {
+  box-sizing:border-box;
+  max-width:100%;
+}
+html.deluge-deck-hosted .deck-preferences-compact .deck-preferences-page {
+  min-width:0;
+}
+html.deluge-deck-hosted .deck-preferences-compact .deck-preferences-page .x-fieldset {
+  box-sizing:border-box;
+  min-width:0;
+  max-width:100%;
+}
+html.deluge-deck-hosted .deck-preferences-compact .x-fieldset :is(.x-fieldset-bwrap,.x-fieldset-body,.x-toggle-field,.x-panel-body) {
+  max-width:100%;
+}
+
+/* Ext gives checkbox groups desktop widths. Keep the control beside the
+   first line and let its associated label use the remaining phone width. */
+html.deluge-deck-hosted .deck-preferences-compact .x-form-check-wrap:has(> .x-form-cb-label) {
+  display:flex;
+  align-items:baseline;
+  max-width:100%;
+  white-space:normal;
+}
+html.deluge-deck-hosted .deck-preferences-compact .x-form-check-wrap > input { flex:none; }
+html.deluge-deck-hosted .deck-preferences-compact .x-form-cb-label { min-width:0; overflow-wrap:anywhere; }
+html.deluge-deck-hosted .deck-preferences-compact .x-table-layout:has(.x-deluge-indent-checkbox) {
+  width:100%;
+  table-layout:fixed;
+}
+
+/* Reserve the spinner's measured width before allowing its label to wrap. */
+html.deluge-deck-hosted .deck-preferences-compact .x-form-item:not(.x-hide-label):has(> .x-form-element .x-form-spinner-trigger) {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  column-gap:6px;
+}
+html.deluge-deck-hosted .deck-preferences-compact .x-form-item:has(> .x-form-element .x-form-spinner-trigger) > .x-form-item-label {
+  width:auto!important;
+  overflow-wrap:anywhere;
+}
+html.deluge-deck-hosted .deck-preferences-compact .x-form-item:not(.x-hide-label):has(> .x-form-element .x-form-spinner-trigger) > .x-form-element {
+  padding-left:0!important;
+}
