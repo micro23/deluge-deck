@@ -241,7 +241,7 @@ test('preferences keep saved proxy passwords out of the draft and verify the end
   let config = { proxy: { type: 3, username: 'account', password: 'existing', port: 1080, hostname: 'one.test' } };
   const writes = [];
   const call = async (method, [changes] = []) => {
-    if (method === 'core.get_config') return config;
+    if (method === 'core.get_config_values') return config;
     assert.equal(method, 'core.set_config');
     writes.push(changes);
     config = { ...config, ...changes };
@@ -264,7 +264,7 @@ test('preferences preserve both ends of a listen range across unrelated changes 
   let config = { listen_ports: [50000, 50010], random_port: false };
   const writes = [];
   const call = async (method, [changes] = []) => {
-    if (method === 'core.get_config') return config;
+    if (method === 'core.get_config_values') return config;
     writes.push(changes);
     config = { ...config, ...changes };
   };
@@ -279,6 +279,38 @@ test('preferences preserve both ends of a listen range across unrelated changes 
   assert.equal(writes.length, 1);
   await savePreferenceSection(call, 'network', saved, { ...saved, networkPort: '55000' });
   assert.deepEqual(writes[1], { listen_ports: [55000, 55000] });
+});
+
+test('retrying a partial path save preserves external edits and reads only path settings', async () => {
+  let config = { download_location: '/old', move_completed_path: '/done', move_completed: true };
+  let readOnly = true;
+  const writes = [];
+  const call = async (method, [argument]) => {
+    if (method === 'core.get_config_values') {
+      assert.deepEqual([...argument].sort(), Object.keys(config).sort());
+      return { ...config };
+    }
+    assert.equal(method, 'core.set_config');
+    writes.push(argument);
+    for (const [key, value] of Object.entries(argument)) {
+      if (!readOnly || key !== 'move_completed_path') config[key] = value;
+    }
+  };
+  let baseline = preferenceFormValues(config);
+  let draft = { ...baseline, downloadLocation:'/new', completedPath:'/finished' };
+  await assert.rejects(savePreferenceSection(call, 'paths', baseline, draft), error => {
+    assert.equal(error.field, 'completedPath');
+    assert.deepEqual(error.remaining, { completedPath:'/finished' });
+    baseline = { ...baseline, ...error.reported };
+    draft = { ...draft, ...error.reported, ...error.remaining };
+    return true;
+  });
+  config.download_location = '/external';
+  readOnly = false;
+  const saved = await savePreferenceSection(call, 'paths', baseline, draft);
+  assert.deepEqual(writes[1], { move_completed_path:'/finished' });
+  assert.equal(saved.downloadLocation, '/external');
+  assert.equal(saved.completedPath, '/finished');
 });
 
 test('storage stays usable when browser access is blocked or writes exceed quota', () => {

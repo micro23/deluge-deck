@@ -1,3 +1,4 @@
+export const CONNECTION_HEADER = 'x-deluge-deck-connection';
 export const MAX_TORRENT_FILE_BYTES = 64 * 1024 * 1024;
 
 export const UI_KEYS = [

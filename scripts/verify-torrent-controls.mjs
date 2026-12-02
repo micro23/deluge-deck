@@ -151,6 +151,20 @@ try {
     });
     const firstActions = page.getByRole('button', { name: `Actions for ${names[0]}`, exact: true });
     await firstActions.click();
+    // A live queue reorder should move a button-opened menu with its transfer.
+    const expectMenuAtRow = index => page.waitForFunction(index => {
+      const trigger = document.querySelector('[data-virtual-hash="0"] .row-menu');
+      const menu = document.querySelector('.context-menu');
+      if (!trigger || !menu || Number(trigger.closest('[data-virtual-index]').dataset.virtualIndex) !== index) return false;
+      const top = Math.max(12, Math.min(trigger.getBoundingClientRect().bottom + 8, innerHeight - menu.offsetHeight - 12));
+      return Math.abs(menu.getBoundingClientRect().top - top) < 1;
+    }, index);
+    torrents[0].queue = 2;
+    torrents[2].queue = 0;
+    await expectMenuAtRow(2);
+    torrents[0].queue = 0;
+    torrents[2].queue = 2;
+    await expectMenuAtRow(0);
     await menu.getByRole('button', { name: 'Copy magnet link', exact: true }).click();
     await page.waitForFunction(value => window.copiedMagnet === value, fixtureMagnet);
     await page.evaluate(() => {
@@ -173,6 +187,15 @@ try {
     const mobileFinderButton = page.getByRole('button', { name: 'Find torrents and commands' });
     await mobileFinderButton.click();
     const mobileFinder = page.getByRole('dialog', { name: 'Command palette' });
+    await mobileFinder.getByRole('button', { name: 'Filter by state' }).click();
+    const stateChoices = mobileFinder.getByRole('group', { name: 'Torrent states' });
+    await stateChoices.getByRole('button', { name: 'Seeding · 1 torrent', exact: true }).click();
+    await page.waitForFunction(name => document.querySelectorAll('.mobile-transfer').length === 1 &&
+      document.querySelector('.mobile-transfer').textContent.includes(name), names[1]);
+    const mobileSearch = page.getByRole('textbox', { name: 'Search torrents', exact: true });
+    assert.equal(await mobileSearch.inputValue(), 'state:"Seeding"');
+    await mobileSearch.fill('');
+    await mobileFinderButton.click();
     await mobileFinder.getByRole('textbox', { name: 'Command search' }).fill('state:seeding');
     const mobileResult = mobileFinder.getByRole('group', { name: 'Matching torrents' }).getByRole('button');
     assert.equal(await mobileResult.count(), 1);
@@ -327,9 +350,13 @@ try {
     await page.getByRole('button', { name: /^Downloading, \d+ torrents$/ }).click();
     await select(0);
     await select(2);
-    // A daemon update can remove a selected row from this view between clicks.
+    // A daemon update can remove a selected row while its actions are open.
+    await page.getByRole('button', { name: `Actions for ${names[2]}`, exact: true }).click();
+    await page.locator('.context-menu').waitFor();
     torrents['2'].state = 'Paused';
     await page.getByRole('checkbox', { name: `Select ${names[2]}`, exact: true }).waitFor({ state: 'hidden' });
+    await page.locator('.context-menu').waitFor({ state: 'hidden' });
+    assert.ok(await page.getByRole('button', { name: `Actions for ${names[1]}`, exact: true }).evaluate(button => button === document.activeElement));
     assert.equal(await page.locator('.bulk-count').innerText(), '1 selected');
     await page.getByRole('button', { name: /^All torrents, \d+ torrents$/ }).click();
     await select(0);

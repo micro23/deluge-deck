@@ -102,8 +102,11 @@ try {
     await expectFocusedRow(4999, '.torrent-open');
     await page.keyboard.press('ArrowUp');
     await page.waitForFunction(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex === '4998');
-    await page.keyboard.press('Home');
-    await page.waitForFunction(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex === '0');
+    await page.waitForFunction(() => !document.querySelector('[data-virtual-index="0"]'));
+    await page.keyboard.press('/');
+    assert.ok(await page.getByRole('textbox', { name: 'Search torrents' }).evaluate(field => field === document.activeElement));
+    await page.keyboard.press('ArrowDown');
+    await expectFocusedRow(0, '.torrent-open');
     await page.keyboard.press('PageDown');
     assert.ok(Number(await page.evaluate(() => document.activeElement?.closest('[data-virtual-index]')?.dataset.virtualIndex)) > 0);
     await page.keyboard.press('End');
@@ -158,10 +161,15 @@ try {
     await activeRules.dispose();
     await page.keyboard.press('Escape');
 
+    await page.locator('.torrent-open').first().focus();
+    await page.keyboard.press('End');
+    await expectFocusedRow(4999, '.torrent-open');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('.mobile-transfer').first().waitFor();
     assert.ok(await page.locator('.mobile-transfer').count() < 80);
-    await page.locator('.mobile-transfer-open').first().focus();
+    await expectFocusedRow(4999, '.mobile-transfer-open');
+    await page.keyboard.press('Home');
+    await expectFocusedRow(0, '.mobile-transfer-open');
     await page.keyboard.press('ArrowDown');
     await expectFocusedRow(1, '.mobile-transfer-open');
     await page.keyboard.press('PageDown');

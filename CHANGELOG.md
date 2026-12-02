@@ -5,6 +5,10 @@
 - Keep partially recorded minutes from skewing the speed history. The chart shows isolated samples and labels the hours across a day. It also detects when the daemon recorder becomes available.
 - Tabs sharing a companion login now share overlapping library reads. Opening the theme gallery again reuses its installed stylesheet, and the hosted plugin delivers compressed dashboard styles and theme packs.
 - Turning Deck off in its native plugin settings returns the tab to standard Deluge. Other open Deck clients can switch back when ready. Failed plugin builds preserve the previous installable package and checksum.
+- Drop a magnet or torrent URL onto the dashboard. Deck recognizes base32 and hybrid magnets, opens an existing transfer when its hash matches, and explains the file requirement for v2-only magnets.
+- Keep keyboard focus on the same transfer when switching between table and cards. Arrow Down from search reaches the first result in long lists. Action menus follow live queue changes and close when their transfer leaves the current filter.
+- Retry just the fields Deluge rejected when saving Preferences, global limits, or file priorities. Discard a rejected Preferences edit while keeping other sections. Deluge-normalized storage paths now confirm a successful move.
+- Companion tabs detect when another tab switches the active Deluge connection. Reopening the current library clears stale drafts, and closing the connection manager cancels unfinished host checks.
 
 ## 1.0.115 — large libraries, trustworthy transfer status, and session recovery
 

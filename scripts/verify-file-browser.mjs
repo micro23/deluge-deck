@@ -82,6 +82,12 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
         ? { ...file, path: params[2] + file.path.slice(params[1].length) } : file);
       return route.fulfill({ json: { result: null } });
     }
+    if (method === 'core.rename_files') {
+      writes.push([method, params]);
+      const paths = new Map(params[1]);
+      files = files.map(file => paths.has(file.index) ? { ...file, path: paths.get(file.index) } : file);
+      return route.fulfill({ json: { result: null } });
+    }
     return route.continue();
   });
   try {
@@ -185,6 +191,20 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await filter.selectOption('skipped');
     assert.equal(await panel.locator('.file-row').count(), 2);
     assert.equal(await panel.getByText('Leave intact.txt').count(), 0);
+    await panel.getByRole('button', { name: 'Select matches', exact: true }).click();
+    ignoredIndex = 0;
+    await page.getByLabel('Priority for selected files', { exact: true }).selectOption('4');
+    await panel.getByRole('alert').getByText(/did not apply.*1 file/).waitFor();
+    assert.equal(await panel.locator('.file-row').count(), 1);
+    await page.getByText('1 selected', { exact: false }).waitFor();
+    ignoredIndex = null;
+    await page.getByLabel('Priority for selected files', { exact: true }).selectOption('7');
+    await panel.getByText('Updated 1 file.', { exact: true }).waitFor();
+    assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 2), [7, 4], 'Retry affects only the skipped file still visible');
+    await filter.selectOption('all');
+    await panel.getByRole('button', { name: 'Skip folder Files', exact: true }).click();
+    await panel.getByText('Skipped 2 files.', { exact: true }).waitFor();
+    await filter.selectOption('skipped');
     await panel.getByText('Clip 01.mkv', { exact: true }).click();
     const selectedFile = panel.getByRole('checkbox', { name: 'Select Files/Season One/Clip 01.mkv', exact: true });
     assert.ok(await selectedFile.isChecked());
@@ -206,14 +226,18 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await panel.getByRole('button', { name: 'Save name for Clip 01.mkv', exact: true }).click();
     await panel.getByText(/already uses that name/).waitFor();
     assert.equal(writes.length, beforeCollision, 'A duplicate name must not send a rename RPC');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true' &&
+      document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent.includes('already uses that name'));
     await filter.selectOption('all');
     await panel.getByRole('button', { name: 'Rename folder Files', exact: true }).click();
     await panel.getByRole('textbox', { name: 'New name for Files', exact: true }).press('Escape');
-    assert.ok(await panel.getByRole('button', { name: 'Rename folder Files', exact: true }).isVisible());
+    assert.ok(await panel.getByRole('button', { name: 'Rename folder Files', exact: true }).evaluate(button =>
+      document.activeElement === button), 'Escape returns keyboard focus to the same folder');
     await panel.getByRole('button', { name: 'Rename folder Files', exact: true }).click();
     await panel.getByRole('textbox', { name: 'New name for Files', exact: true }).fill('Media');
     await panel.getByRole('button', { name: 'Save name for Files', exact: true }).click();
     await panel.getByRole('button', { name: 'Collapse Media', exact: true }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Rename folder Media');
     assert.deepEqual(writes.at(-1)[1].slice(1), ['Files/', 'Media/']);
     assert.ok(await panel.getByText('Files2', { exact: true }).isVisible());
     await search.fill('no such item');
@@ -229,6 +253,14 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await panel.getByRole('button', { name: 'Refresh files', exact: true }).click();
     await search.clear();
     await panel.getByText('Externally renamed.mkv', { exact: true }).waitFor();
+    await search.fill('externally');
+    await panel.getByRole('button', { name: 'Rename file Media/Season One/Externally renamed.mkv' }).click();
+    const editor = panel.getByRole('textbox', { name: 'New name for Externally renamed.mkv' });
+    await editor.fill('Night [mix] #2.mkv');
+    await editor.press('Enter');
+    await panel.getByText('Renamed to Night [mix] #2.mkv.').waitFor();
+    assert.deepEqual(writes.at(-1)[1][1], [[0, 'Media/Season One/Night [mix] #2.mkv']]);
+    assert.ok(await search.evaluate(input => document.activeElement === input), 'A rename outside the search returns focus to the search');
     assert.equal(networkReads, 0, 'Network panels load on demand');
     await page.getByRole('tab', { name: 'peers', exact: true }).click();
     const peers = page.getByRole('tabpanel', { name: 'peers', exact: true });

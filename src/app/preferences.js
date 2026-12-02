@@ -7,6 +7,15 @@ const sectionFields = {
   proxy: ['proxyEnabled', 'proxyHost', 'proxyPort', 'proxyType', 'proxyUsername', 'proxyPassword', 'hasProxyPassword', 'clearProxyPassword'],
   cache: ['cacheSize', 'cacheExpiry'],
 };
+const daemonKeys = {
+  downloadLocation: 'download_location', completedPath: 'move_completed_path', moveCompleted: 'move_completed',
+  networkPort: 'listen_ports', randomPort: 'random_port', cacheSize: 'cache_size', cacheExpiry: 'cache_expiry',
+};
+export const preferenceKeys = [...Object.values(daemonKeys), 'proxy'];
+const labels = {
+  downloadLocation: 'the download location', completedPath: 'the completed download location', moveCompleted: 'automatic moves',
+  networkPort: 'the listen port', randomPort: 'random port selection', cacheSize: 'the cache size', cacheExpiry: 'the cache expiry',
+};
 
 export function changedPreferenceSections(baseline, form) {
   if (!baseline) return [];
@@ -16,6 +25,8 @@ export function changedPreferenceSections(baseline, form) {
 
 export const sectionForField = field =>
   Object.keys(sectionFields).find(section => sectionFields[section].includes(field));
+export const preferenceSectionValues = (section, form) =>
+  Object.fromEntries(sectionFields[section].map(field => [field, form[field]]));
 const invalidField = (field, message) => Object.assign(new Error(message), { field });
 
 export function proxyFormValues(proxy = {}) {
@@ -91,7 +102,8 @@ function listenPorts(input) {
 export async function savePreferenceSection(rpc, section, baseline, form) {
   const fields = sectionFields[section];
   const edits = Object.fromEntries(fields.filter(key => form[key] !== baseline[key]).map(key => [key, form[key]]));
-  const config = await rpc('core.get_config');
+  const keys = section === 'proxy' ? ['proxy'] : fields.map(field => daemonKeys[field]);
+  const config = await rpc('core.get_config_values', [keys]);
   const current = preferenceFormValues(config);
   const draft = { ...current, ...edits };
   const changes = {};
@@ -123,6 +135,24 @@ export async function savePreferenceSection(rpc, section, baseline, form) {
       changes[key] = number;
     }
   }
-  const saved = Object.keys(changes).length ? preferenceFormValues(await saveDaemonConfig(rpc, changes)) : current;
-  return Object.fromEntries(fields.map(key => [key, saved[key]]));
+  if (!Object.keys(changes).length) return preferenceSectionValues(section, current);
+  try {
+    const saved = await saveDaemonConfig(rpc, changes, keys);
+    return preferenceSectionValues(section, preferenceFormValues(saved));
+  } catch (error) {
+    // Deluge silently skips read-only keys, even when it saves their siblings.
+    // Refresh the accepted fields so a retry cannot overwrite a newer client edit.
+    if (section !== 'proxy' && error.readback && typeof error.readback === 'object' &&
+        !Array.isArray(error.readback) && error.missing) {
+      const values = preferenceFormValues(error.readback);
+      const reported = Object.fromEntries(fields.filter(field => error.readback[daemonKeys[field]] != null)
+        .map(field => [field, values[field]]));
+      const remaining = Object.fromEntries(Object.entries(edits).filter(([field]) => error.missing.includes(daemonKeys[field])));
+      const fieldsToRetry = Object.keys(remaining);
+      Object.assign(error, { reported, remaining, field: fieldsToRetry[0] });
+      error.message = `Deluge did not confirm ${fieldsToRetry.map(field => labels[field]).join(', ')}. Check the server’s read-only settings.`;
+      if (fieldsToRetry.length < Object.keys(edits).length) error.message += ' Other changes in this section were saved.';
+    }
+    throw error;
+  }
 }

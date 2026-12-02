@@ -61,12 +61,12 @@ import { rowControlSelector, useWindowedRows } from './app/useWindowedRows.js';
 import { prepareTheme, activateTheme, loadThemeGallery, activateBaseStyles } from './app/theme-loader.js';
 import { createTorrentSorter, filterTorrents, knownEta, knownSwarmCount, mapTorrents, queueRank } from './app/torrent-model.js';
 import { api, pluginMode, rememberHostedDaemon, rpc } from './app/api.js';
-import { readTransferLink } from './app/transfer-link.js';
+import { readDroppedTransferLink, readTransferLink } from './app/transfer-link.js';
 import { browseFiles, buildFileTree, filesFromSnapshot, changeFilePriorities, displayFilePriority, isEntryName, planFileRename, reconcileFilePriorities, topLevelRenameTarget } from './app/file-tree.js';
 import { inspectTorrentFile } from './app/torrent-inspection.js';
 import { reviewTorrentFiles, sameTorrentFile } from './app/torrent-queue.js';
 import { daemonHostStatus, addedHostId, connectDaemonHost } from '../server/hosted-contracts.mjs';
-import { changedPreferenceSections, preferenceFormValues, proxyFormValues, savePreferenceSection, sectionForField } from './app/preferences.js';
+import { changedPreferenceSections, preferenceFormValues, preferenceKeys, preferenceSectionValues, proxyFormValues, savePreferenceSection, sectionForField } from './app/preferences.js';
 import { saveDaemonConfig, assertRemovalResult, sameStoragePath, torrentOptionConfig, saveTorrentOptions, assertTorrentAdded, torrentBatchResult } from './app/action-results.js';
 import { storage as localStorage } from './app/storage.js';
 import { savedColumnOrder, savedColumnVisibility, savedColumnWidths } from './app/column-preferences.js';
@@ -652,7 +652,7 @@ function ThemeMenu({ theme, setTheme }) {
     </div>
   );
 }
-function SearchField({ search, setSearch, onOpenCommands, placeholder = 'Search torrents…' }) {
+function SearchField({ search, setSearch, onOpenCommands, firstResult, placeholder = 'Search torrents…' }) {
   const input = useRef(null);
   const clear = () => {
     setSearch('');
@@ -668,11 +668,7 @@ function SearchField({ search, setSearch, onOpenCommands, placeholder = 'Search 
         onKeyDown={event => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'ArrowDown' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-            const first = document.querySelector('.torrent-open, .mobile-transfer-open');
-            if (first) {
-              event.preventDefault();
-              first.focus();
-            }
+            if (firstResult.current?.()) event.preventDefault();
           } else if (event.key === 'Escape' && search) {
             event.preventDefault();
             event.stopPropagation();
@@ -886,8 +882,16 @@ function GlobalControls({ stats, torrents, selectedCount, actionBusy, daemonOffl
       if (!popoverRef.current) onFeedback('Global limits saved.');
     } catch (reason) {
       if (!isCurrent()) return;
-      setError(reason.message);
-      if (!popoverRef.current) onError(reason.message);
+      let detail = reason.message;
+      if (reason.missing?.length && reason.readback && typeof reason.readback === 'object') {
+        const pending = new Set(reason.missing);
+        setLimitEdits(current => Object.fromEntries(Object.entries(current).filter(([key]) => pending.has(key))));
+        const labels = { max_download_speed:'download speed', max_upload_speed:'upload speed', max_connections_global:'connections' };
+        detail = `Deluge did not confirm the limits for ${reason.missing.map(key => labels[key]).join(', ')}. Check the server’s read-only settings.`;
+        if (pending.size < Object.keys(config).length) detail += ' Other limits were saved.';
+      }
+      setError(detail);
+      if (!popoverRef.current) onError(detail);
     } finally {
       if (isCurrent()) setBusy('');
     }
@@ -1129,16 +1133,22 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
   const emptyHost = { host: '', port: '58846', username: '', password: '' };
   const [newHost, setNewHost] = useState(emptyHost);
   const statusChecks = useRef(null);
+  const managerRpc = async (method, params = [], { signal = statusChecks.current.signal } = {}) => {
+    signal.throwIfAborted();
+    const result = await rpc(method, params, { signal });
+    signal.throwIfAborted();
+    return result;
+  };
   const showStatus = (id, status) => {
     setHosts(current => current.map(host => host.id === id ? { ...host, status } : host));
   };
   const hostStatus = async (id, signal) =>
-    daemonHostStatus(await rpc('web.get_host_status', [id], { signal }), id);
+    daemonHostStatus(await managerRpc('web.get_host_status', [id], { signal }), id);
   const checkStatus = async (id, signal) => {
     const status = await hostStatus(id, signal).catch(() => 'Unknown');
     if (!signal.aborted) showStatus(id, status);
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController();
     statusChecks.current = controller;
     const { signal } = controller;
@@ -1146,7 +1156,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
       setLoading(true);
       setListFailed(false);
       try {
-        const result = await rpc('web.get_hosts', [], { signal });
+        const result = await managerRpc('web.get_hosts', [], { signal });
         if (!Array.isArray(result)) throw new Error('Deluge did not return its configured hosts.');
         if (signal.aborted) return;
         const listed = result.map(([id, host, port, username]) => ({ id, host, port, username, status: 'Checking…' }));
@@ -1173,7 +1183,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
     let switching = false;
     let previous;
     const connectTo = async target => {
-      if (!await connectDaemonHost(rpc, target.id))
+      if (!await connectDaemonHost(managerRpc, target.id))
         throw new Error(`Deluge could not connect to ${hostAddress(target)}.`);
     };
     try {
@@ -1184,7 +1194,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
         onClose();
         return;
       }
-      const connected = await rpc('web.connected');
+      const connected = await managerRpc('web.connected');
       if (connected && status === 'Offline') throw new Error(`${hostAddress(host)} is offline.`);
       if (connected) {
         const current = hosts.find(item => item.status === 'Connected');
@@ -1192,11 +1202,12 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
       }
       switching = true;
       onChanging();
-      if (connected) await rpc('web.disconnect');
+      if (connected) await managerRpc('web.disconnect');
       await connectTo(host);
       onChanged({ ...host, status: 'Connected' });
       onClose();
     } catch (reason) {
+      if (statusChecks.current.signal.aborted) return;
       let message = reason.message || 'Deluge could not switch daemons.';
       if (switching) {
         let restored = null;
@@ -1204,10 +1215,11 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
           try {
             // Another Web client may have selected a daemon in the meantime.
             // Reconnect our old host only if the WebUI is still disconnected.
-            if (!await rpc('web.connected')) await connectTo(previous);
+            if (!await managerRpc('web.connected')) await connectTo(previous);
             if (await hostStatus(previous.id) === 'Connected') restored = previous;
           } catch { /* Keep the switch failure visible and refresh the host list. */ }
         }
+        if (statusChecks.current.signal.aborted) return;
         if (restored) message += ` Connected to ${hostAddress(restored)}.`;
         onChanged(restored);
         setLoadAttempt(attempt => attempt + 1);
@@ -1228,7 +1240,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
     setBusy('add');
     setError('');
     try {
-      const result = await rpc('web.add_host', [
+      const result = await managerRpc('web.add_host', [
         host,
         port,
         newHost.username.trim(),
@@ -1255,7 +1267,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
         setRemovingHost(null);
         throw new Error('Switch to another daemon before removing the connected host.');
       }
-      if (!await rpc('web.remove_host', [host.id]))
+      if (!await managerRpc('web.remove_host', [host.id]))
         throw new Error('Deluge could not remove this host.');
       setHosts((current) => current.filter((item) => item.id !== host.id));
       setRemovingHost(null);
@@ -1575,6 +1587,7 @@ function Topbar({
   search,
   setSearch,
   onOpenCommands,
+  firstResult,
   stats,
   torrents,
   selectedCount,
@@ -1606,7 +1619,7 @@ function Topbar({
           <h1>{{ dark: 'Midnight', sunset: 'Deluge Deck' }[theme] || 'Deluge'}</h1>
         </div>
         {layoutControls}
-        {(theme === 'darkhand' || ((theme === 'terminal' || theme === 'matrix' || theme === 'independence' || CORE_THEMES[theme]) && !mobile)) && <SearchField search={search} setSearch={setSearch} onOpenCommands={onOpenCommands} />}
+        {(theme === 'darkhand' || ((theme === 'terminal' || theme === 'matrix' || theme === 'independence' || CORE_THEMES[theme]) && !mobile)) && <SearchField search={search} setSearch={setSearch} onOpenCommands={onOpenCommands} firstResult={firstResult} />}
         <div className="top-actions">
           <GlobalControls
             key={daemonGeneration.current}
@@ -1959,11 +1972,16 @@ const TABLE_SORT_KEYS = {
 
 const MOBILE_QUERY = '(max-width:760px), (max-width:950px) and (max-height:540px)';
 const COMPACT_TRANSFER_QUERY = '(max-width:760px), (max-height:540px)';
-function useViewportQuery(mediaQuery) {
+function useViewportQuery(mediaQuery, restoreFocus) {
   const [matches, setMatches] = useState(() => window.matchMedia?.(mediaQuery)?.matches ?? window.innerWidth <= 760);
   useEffect(() => {
     const query = window.matchMedia?.(mediaQuery);
-    const update = () => setMatches(query?.matches ?? window.innerWidth <= 760);
+    const update = () => {
+      const control = document.activeElement;
+      const row = restoreFocus && control?.closest('[data-virtual-hash]');
+      if (row) restoreFocus.current = { hash: row.dataset.virtualHash, selector: rowControlSelector(control) };
+      setMatches(query?.matches ?? window.innerWidth <= 760);
+    };
     if (query?.addEventListener) query.addEventListener('change', update);
     else if (query?.addListener) query.addListener(update);
     else window.addEventListener('resize', update);
@@ -1973,12 +1991,12 @@ function useViewportQuery(mediaQuery) {
       else if (query?.removeListener) query.removeListener(update);
       else window.removeEventListener('resize', update);
     };
-  }, [mediaQuery]);
+  }, [mediaQuery, restoreFocus]);
   return matches;
 }
 
-function useMobileLayout() {
-  return useViewportQuery(MOBILE_QUERY);
+function useMobileLayout(restoreFocus) {
+  return useViewportQuery(MOBILE_QUERY, restoreFocus);
 }
 
 function useTransferViewport(ref, enabled, revealInput = false) {
@@ -2096,9 +2114,9 @@ function LibraryEmptyState({ query, filter, librarySize, refreshError, onClearSe
   );
 }
 
-function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, extendRange, onSelectionKey, onOpen, onMenu, menuHash, loading, emptyState, sort, setSort, restoreFocus }) {
+function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, extendRange, onSelectionKey, onOpen, onMenu, menuHash, loading, emptyState, sort, setSort, restoreFocus, firstResult }) {
   const listRef = useRef(null);
-  const rows = useWindowedRows(torrents, { listRef, restoreFocus, enabled: !loading, estimate: 120, resetKey: `${theme}:${sort.key}:${sort.direction}` });
+  const rows = useWindowedRows(torrents, { listRef, restoreFocus, firstResult, enabled: !loading, estimate: 120, resetKey: `${theme}:${sort.key}:${sort.direction}` });
   return (
     <section className="mobile-transfers" aria-label="Torrent list" onKeyDown={onSelectionKey}>
       <div className="mobile-list-toolbar">
@@ -2163,8 +2181,10 @@ function columnMeasureKey(torrents, visibleColumns) {
 
 function TorrentTable({
   torrents,
+  mobile,
   viewKey,
   restoreFocus,
+  firstResult,
   selectionHistory,
   theme,
   selected,
@@ -2187,7 +2207,6 @@ function TorrentTable({
   }, [sort]);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [draggingColumn, setDraggingColumn] = useState(null);
-  const mobile = useMobileLayout();
   const columnResizeStart = useRef(null);
   const visibilityKey = ['terminal', 'valentine', 'halloween', 'darkhand'].includes(theme)
     ? `deck-${theme}-column-visibility` : 'deck-column-visibility';
@@ -2366,7 +2385,7 @@ function TorrentTable({
       return next;
     });
   };
-  const rows = useWindowedRows(sortedTorrents, { listRef: bodyRef, scrollRef, restoreFocus, enabled: !loading && !mobile, resetKey: `${theme}:${sort.key}:${sort.direction}` });
+  const rows = useWindowedRows(sortedTorrents, { listRef: bodyRef, scrollRef, restoreFocus, firstResult, enabled: !loading && !mobile, resetKey: `${theme}:${sort.key}:${sort.direction}` });
   const preferredColumnWidths = useMemo(
     () => ({ ...(theme === 'terminal' ? terminalColumnWidths : autoColumnWidths), ...columnWidths }),
     [autoColumnWidths, columnWidths, theme],
@@ -2473,7 +2492,7 @@ function TorrentTable({
         ? 'ascending'
         : 'descending'
       : 'none';
-  if (mobile) return <MobileTorrentList torrents={sortedTorrents} theme={theme} selected={selected} setSelected={setSelected} selectRow={selectRow} extendRange={extendRange} onSelectionKey={handleSelectionKey} onOpen={onOpen} onMenu={onMenu} menuHash={menuHash} loading={loading} emptyState={emptyState} sort={sort} setSort={setSort} restoreFocus={restoreFocus} />;
+  if (mobile) return <MobileTorrentList torrents={sortedTorrents} theme={theme} selected={selected} setSelected={setSelected} selectRow={selectRow} extendRange={extendRange} onSelectionKey={handleSelectionKey} onOpen={onOpen} onMenu={onMenu} menuHash={menuHash} loading={loading} emptyState={emptyState} sort={sort} setSort={setSort} restoreFocus={restoreFocus} firstResult={firstResult} />;
   const renderCell = (key, torrent, Icon, index) => {
     if (key === 'name')
       return (
@@ -2866,6 +2885,16 @@ function CommandPalette({
   const search = query.trim();
   const terms = search.toLowerCase().split(/\s+/);
   const matches = useMemo(() => search ? filterTorrents(torrents, 'all', search) : [], [search, torrents]);
+  const stateCounts = useMemo(() => {
+    const counts = new Map();
+    for (const { state } of torrents) {
+      if (state) counts.set(state, (counts.get(state) || 0) + 1);
+    }
+    return [...counts].sort(([left], [right]) => left.localeCompare(right));
+  }, [torrents]);
+  const statePrefix = search.toLowerCase().replace(/^state:/, '').replace(/^"|"$/g, '');
+  const stateChoices = search ? stateCounts.filter(([state]) => state.toLowerCase().includes(statePrefix)) : [];
+  const browseStates = stateCounts.length > 0 && terms.every(term => 'filter by state'.includes(term));
   const previewCount = 8;
   const commands = [
     ['Add torrent', onAdd, Plus],
@@ -2914,7 +2943,7 @@ function CommandPalette({
           <button className="icon-button" onClick={onClose} aria-label="Close command palette"><X size={16} /></button>
         </div>
         <div className="command-list">
-          {!commands.length && !matches.length && <p className="command-empty" role="status">No matching torrents or commands.</p>}
+          {!commands.length && !matches.length && !browseStates && !stateChoices.length && <p className="command-empty" role="status">No matching torrents or commands.</p>}
           {commands.map(([label, action, Icon]) => (
             <button
               key={label}
@@ -2924,6 +2953,10 @@ function CommandPalette({
               <span>{label}</span>
             </button>
           ))}
+          {browseStates && <button type="button" onClick={() => {
+            setQuery('state:');
+            paletteRef.current.querySelector('input').focus();
+          }}><ListFilter size={16} /><span>Filter by state</span></button>}
           {matches.length > 0 && <div className="command-torrents" role="group" aria-label="Matching torrents">
             <div className="command-section-title">Torrents <span>{matches.length}</span></div>
             {matches.slice(0, previewCount).map(torrent => (
@@ -2939,6 +2972,13 @@ function CommandPalette({
             {matches.length > previewCount && <button type="button" className="command-show-all" onClick={() => run(() => onShowMatches(search))}>
               <Search size={15} />Show all {matches.length} matching torrents
             </button>}
+          </div>}
+          {stateChoices.length > 0 && <div className="command-torrents" role="group" aria-label="Torrent states">
+            <div className="command-section-title">Torrent states</div>
+            {stateChoices.map(([state, count]) => <button key={state} type="button" onClick={() => run(() => onShowMatches(`state:"${state}"`))}>
+              <ListFilter size={16} aria-hidden="true" />
+              <span>{state} · {count} {count === 1 ? 'torrent' : 'torrents'}</span>
+            </button>)}
           </div>}
         </div>
         <div className="command-hint">
@@ -2981,13 +3021,16 @@ function torrentDate(value, emptyLabel = '—') {
     timeStyle: 'short',
   }).format(date);
 }
-function InlineRename({ initialName, onSave, onCancel, busy = false }) {
+function InlineRename({ initialName, onSave, onCancel, busy = false, error }) {
   const [name, setName] = useState(initialName);
   const input = useRef(null);
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
   }, []);
+  useEffect(() => {
+    if (error) input.current?.focus({ preventScroll: true });
+  }, [error]);
   return (
     <span className="inline-rename" data-local-escape onKeyDown={event => {
       if (event.key !== 'Escape') return;
@@ -3007,6 +3050,8 @@ function InlineRename({ initialName, onSave, onCancel, busy = false }) {
           }
         }}
         aria-label={`New name for ${initialName}`}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? 'file-edit-error' : undefined}
         disabled={busy}
       />
       <button
@@ -3066,6 +3111,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
   const fileList = useRef(null);
   const filePanel = useRef(null);
   const [editingPath, setEditingPath] = useState('');
+  const renameFocus = useRef('');
   const [renameState, setRenameState] = useState({ busy: false, error: '' });
   const [savedOptions, setSavedOptions] = useState(() => torrentOptionConfig(torrent));
   const [optionEdits, setOptionEdits] = useState({});
@@ -3149,11 +3195,14 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
       }
       if (!gate.current.isCurrent(token)) return;
       setFiles(confirmed);
+      if (filePriorityFilter !== 'all') {
+        // A partial write or another client can change which selected files
+        // still belong to this filter. The next bulk action must use that view.
+        setSelectedFiles(selected => new Set([...selected].filter(position =>
+          (confirmed[position].priority > 0) === (filePriorityFilter === 'wanted'))));
+      }
       const unchanged = [...indexes].filter(position => confirmed[position]?.priority !== Number(priority)).length;
       if (unchanged) throw new Error(`Deluge did not apply the requested priority to ${unchanged} ${unchanged === 1 ? 'file' : 'files'}. Current priorities are shown.`);
-      if (filePriorityFilter !== 'all' && (Number(priority) !== 0) !== (filePriorityFilter === 'wanted')) {
-        setSelectedFiles(current => new Set([...current].filter(index => !indexes.has(index))));
-      }
       const action = Number(priority) === 0 ? 'Skipped' : 'Updated';
       setFileAction({ index: null, error: '', message: `${action} ${indexes.size} ${indexes.size === 1 ? 'file' : 'files'}.` });
     } catch (reason) {
@@ -3220,6 +3269,24 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
       else next.add(position);
       return next;
     });
+  const startRename = path => {
+    setRenameState({ busy: false, error: '' });
+    setEditingPath(path);
+  };
+  const finishRename = (path = editingPath) => {
+    renameFocus.current = path;
+    setEditingPath('');
+  };
+  const cancelRename = () => {
+    finishRename();
+    setRenameState({ busy: false, error: '' });
+  };
+  useLayoutEffect(() => {
+    if (editingPath || !renameFocus.current) return;
+    const target = fileList.current?.querySelector(`[data-rename-path="${CSS.escape(renameFocus.current)}"]`);
+    (target || fileSearch.current)?.focus({ preventScroll: true });
+    renameFocus.current = '';
+  }, [editingPath]);
   const renameEntry = async (entry, nextName) => {
     const trimmed = String(nextName || '').trim();
     if (!isEntryName(trimmed)) {
@@ -3230,8 +3297,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
       return;
     }
     if (trimmed === entry.name) {
-      setEditingPath('');
-      setRenameState({ busy: false, error: '' });
+      cancelRename();
       return;
     }
     const token = gate.current.begin();
@@ -3246,7 +3312,8 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
       if (!gate.current.isCurrent(token)) return;
       if (result === false) throw new Error('Deluge declined the rename.');
       const confirmed = await loadFiles({ expectedPaths });
-      setEditingPath('');
+      const parent = editingPath.slice(0, editingPath.lastIndexOf('/') + 1);
+      finishRename(confirmed ? parent + trimmed : editingPath);
       setRenameState({ busy: false, unconfirmed: confirmed === false, message: confirmed ? `Renamed to ${trimmed}.` : '',
         error: confirmed === false ? 'Deluge has not confirmed the new name.' : '' });
     } catch (reason) {
@@ -3482,7 +3549,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
             role="tabpanel"
             aria-labelledby="drawer-tab-files"
           >
-            {(renameState.error || fileAction.error) && <div className="file-action-error" role="alert">
+            {(renameState.error || fileAction.error) && <div id="file-edit-error" className="file-action-error" role="alert">
               {renameState.error || fileAction.error}
               {(renameState.unconfirmed || renameState.refresh || fileAction.refresh) && <button type="button" className="secondary-button small" disabled={fileEditsBusy} onClick={() => {
                 setFileAction({ index: null, error: '' });
@@ -3555,7 +3622,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                       <div className="file-folder-row" key={`folder-${entry.folder}`} style={indent}>
                         {editingPath === entry.folder ? <InlineRename
                           initialName={entry.name} onSave={name => renameEntry(entry, name)}
-                          onCancel={() => setEditingPath('')} busy={renameState.busy} />
+                          onCancel={cancelRename} busy={renameState.busy} error={renameState.error} />
                           : <>
                             <button className="file-folder-expand" type="button" disabled={filteringFiles}
                               aria-expanded={!entry.collapsed} aria-label={`${entry.collapsed ? 'Expand' : 'Collapse'} ${entry.folder}`}
@@ -3570,7 +3637,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                               disabled={fileAction.index !== null || renameState.busy}
                               aria-label={`${folderAction} ${filteringFiles ? 'matches in' : 'folder'} ${entry.folder}`}>
                               {filteringFiles ? `${folderAction} matches` : folderAction}</button>
-                            <button className="icon-button" onClick={() => setEditingPath(entry.folder)}
+                            <button className="icon-button" data-rename-path={entry.folder} onClick={() => startRename(entry.folder)}
                               disabled={fileAction.index !== null || renameState.busy} aria-label={`Rename folder ${entry.folder}`}>
                               <Pencil size={14} />
                             </button>
@@ -3584,7 +3651,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                       key={`${entry.file.path}-${entry.index}`} style={indent}>
                       {editingPath === entry.file.path ? <InlineRename
                         initialName={entry.name} onSave={name => renameEntry(entry, name)}
-                        onCancel={() => setEditingPath('')} busy={renameState.busy} />
+                        onCancel={cancelRename} busy={renameState.busy} error={renameState.error} />
                         : <>
                           <label className="file-row-selection">
                             <input className="file-select" type="checkbox" checked={selectedFiles.has(entry.index)}
@@ -3592,7 +3659,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                             <FileArchive size={16} aria-hidden="true" />
                             <span className="file-row-name" title={entry.file.path}>{entry.name}</span>
                           </label>
-                          <button className="icon-button" onClick={() => setEditingPath(entry.file.path)}
+                          <button className="icon-button" data-rename-path={entry.file.path} onClick={() => startRename(entry.file.path)}
                             disabled={fileAction.index !== null || renameState.busy} aria-label={`Rename file ${entry.file.path}`}>
                             <Pencil size={14} />
                           </button>
@@ -4176,11 +4243,6 @@ const savedPreferenceMessages = {
   proxy: 'Proxy settings saved.', cache: 'Cache settings saved.',
 };
 
-function PreferenceFeedback({ section, feedback }) {
-  if (!feedback) return null;
-  return <span className="path-message" id={`preference-feedback-${section}`}
-    tabIndex={feedback.error ? -1 : undefined} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</span>;
-}
 function settingField(name, feedback) {
   const invalid = feedback?.field === name;
   return { name, 'aria-invalid': invalid || undefined, 'aria-describedby': invalid ? 'preference-feedback-' + sectionForField(name) : undefined };
@@ -4229,6 +4291,7 @@ function PreferencesModal({
   celebrateCompletions,
   onPathChange,
   onSavePaths,
+  onDiscardSection,
   onSaveNetwork,
   onSaveProxy,
   onReloadProxy,
@@ -4264,6 +4327,17 @@ function PreferencesModal({
     card?.focus({ preventScroll: true });
     card?.scrollIntoView({ block: 'start', behavior: 'instant' });
   };
+  const sectionFeedback = (section, message) => message && <>
+    <span className="path-message" id={`preference-feedback-${section}`}
+      tabIndex={message.error ? -1 : undefined} role={message.error ? 'alert' : 'status'}>{message.text}</span>
+    {message.error && changedSections.includes(section) && message.code !== 'proxy-changed' &&
+      <button type="button" className="secondary-button" disabled={saving}
+        aria-label={`Discard unsaved edits to ${preferenceSections[section]}`}
+        onClick={() => {
+          onDiscardSection(section);
+          jumpToSection(section);
+        }}>Discard edits</button>}
+  </>;
   const nativeAvailable =
     pluginMode() && typeof window.deluge?.preferences?.show === 'function';
   const focusProblem = problem => {
@@ -4387,7 +4461,7 @@ function PreferencesModal({
                 />{' '}
                 Move completed torrents automatically
               </label>
-              <PreferenceFeedback section="paths" feedback={pathsMessage} />
+              {sectionFeedback('paths', pathsMessage)}
             </div>
             <button
               className="secondary-button"
@@ -4429,7 +4503,7 @@ function PreferencesModal({
                 />{' '}
                 Randomize port on startup
               </label>
-              <PreferenceFeedback section="network" feedback={networkMessage} />
+              {sectionFeedback('network', networkMessage)}
             </div>
             <button
               className="secondary-button"
@@ -4525,7 +4599,7 @@ function PreferencesModal({
                   {' '}Clear saved proxy password
                 </label>}
               </>}
-              <PreferenceFeedback section="proxy" feedback={proxyMessage} />
+              {sectionFeedback('proxy', proxyMessage)}
               {proxyMessage?.code === 'proxy-changed' && <button className="secondary-button" disabled={saving}
                 onClick={async () => {
                   if (await onReloadProxy()) requestAnimationFrame(() => dialogRef.current?.querySelector('[name="proxyHost"]')?.focus());
@@ -4576,7 +4650,7 @@ function PreferencesModal({
                   {...settingField('cacheExpiry', cacheMessage)}
                 />
               </label>
-              <PreferenceFeedback section="cache" feedback={cacheMessage} />
+              {sectionFeedback('cache', cacheMessage)}
             </div>
             <button
               className="secondary-button"
@@ -4749,7 +4823,7 @@ function DeckPreferences({ daemonGeneration, onClose }) {
   useEffect(() => {
     let active = true;
     setSettingsError('');
-    settingsRpc('core.get_config')
+    settingsRpc('core.get_config_values', [preferenceKeys])
       .then((config) => {
         if (!active) return;
         baseline.current = preferenceFormValues(config);
@@ -4792,6 +4866,10 @@ function DeckPreferences({ daemonGeneration, onClose }) {
       setMessages(current => ({ ...current, [section]: { text:savedPreferenceMessages[section] } }));
       return null;
     } catch (reason) {
+      if (reason.reported) {
+        baseline.current = { ...baseline.current, ...reason.reported };
+        setPaths(current => ({ ...current, ...reason.reported, ...reason.remaining }));
+      }
       const problem = { section, field:reason.field, code:reason.code, error:true, text:reason.message || 'Unable to save settings.' };
       setMessages(current => ({ ...current, [section]: problem }));
       return problem;
@@ -4856,6 +4934,11 @@ function DeckPreferences({ daemonGeneration, onClose }) {
       celebrateCompletions={celebrateCompletions}
       {...paths}
       onPathChange={onPathChange}
+      onDiscardSection={section => {
+        const saved = preferenceSectionValues(section, baseline.current);
+        setPaths(current => ({ ...current, ...saved }));
+        setMessages(current => ({ ...current, [section]: '' }));
+      }}
       onSavePaths={() => saveSection('paths')}
       onSaveNetwork={() => saveSection('network')}
       pathsBusy={busy.paths}
@@ -4883,7 +4966,8 @@ function DeckPreferences({ daemonGeneration, onClose }) {
 function AddModal({
   initialFiles = [],
   daemonGeneration,
-  existingNames = [],
+  existingTorrents = [],
+  onOpenExisting,
   onClose,
   onAdded,
   onFeedback,
@@ -4936,7 +5020,8 @@ function AddModal({
       initialNotice={initialFiles?.notice || ''}
       initialLink={initialFiles?.kind === 'link' ? initialFiles.link : null}
       onFeedback={onFeedback}
-      existingNames={existingNames}
+      existingTorrents={existingTorrents}
+      onOpenExisting={onOpenExisting}
       onClose={onClose}
       onAdded={onAdded}
       onModalState={onModalState}
@@ -5069,7 +5154,8 @@ function AddTorrentModal({
   initialNotice = '',
   initialLink,
   onFeedback,
-  existingNames = [],
+  existingTorrents = [],
+  onOpenExisting,
   onClose,
   onAdded,
   onModalState,
@@ -5163,14 +5249,17 @@ function AddTorrentModal({
     setTab(next);
     setPasteNotice('');
   };
+  const reviewLink = link => {
+    if (link.kind === 'magnet') setMagnet(link.text);
+    else setUrl(link.text);
+    selectSource(link.kind);
+    bodyRef.current?.querySelector(`[data-transfer-source="${link.kind}"]`)?.focus({ preventScroll: true });
+  };
   const pasteLink = async () => {
     try {
       const link = readTransferLink(await navigator.clipboard.readText());
       if (!link) throw new Error('Copy a magnet link or direct torrent URL first.');
-      if (link.kind === 'magnet') setMagnet(link.text);
-      else setUrl(link.text);
-      selectSource(link.kind);
-      bodyRef.current?.querySelector(`[data-transfer-source="${link.kind}"]`)?.focus({ preventScroll: true });
+      reviewLink(link);
     } catch (reason) {
       setPasteNotice(reason.name === 'NotAllowedError' ? 'Paste directly into the link field.' : reason.message);
     }
@@ -5314,8 +5403,8 @@ function AddTorrentModal({
     : unreadableTorrent ? `Remove or deselect ${unreadableTorrent.name} to continue.`
     : emptyPayload ? `Select at least one file in ${emptyPayload.name}.`
     : '';
-  const existingNameSet = useMemo(() => new Set(existingNames.map(name => String(name).toLowerCase())), [existingNames]);
-  const duplicateNames = useMemo(() => files.filter(file => existingNameSet.has(file.source.name.replace(/\.torrent$/i, '').toLowerCase())), [files, existingNameSet]);
+  const existingNames = useMemo(() => new Set(existingTorrents.map(torrent => String(torrent.name).toLowerCase())), [existingTorrents]);
+  const duplicateNames = useMemo(() => files.filter(file => existingNames.has(file.source.name.replace(/\.torrent$/i, '').toLowerCase())), [files, existingNames]);
   const selectQueued = include => setSelectedAddFiles(current => {
     if (!queueFilter) return new Set(include ? files.map(file => file.name) : []);
     const next = new Set(current);
@@ -5325,8 +5414,10 @@ function AddTorrentModal({
     }
     return next;
   });
-  const magnetPreview = readTransferLink(magnet);
-  const validMagnet = magnetPreview?.kind === 'magnet';
+  const magnetPreview = useMemo(() => readTransferLink(magnet), [magnet]);
+  const existingMagnet = useMemo(() => magnetPreview?.daemonUri &&
+    existingTorrents.find(torrent => torrent.hash.toLowerCase() === magnetPreview.hash), [magnetPreview, existingTorrents]);
+  const validMagnet = Boolean(magnetPreview?.daemonUri && !existingMagnet);
   const validUrl = readTransferLink(url)?.kind === 'url';
   const canSubmit = tab === 'files' ? selectedTorrentCount > 0 && !reviewIssue
     : tab === 'magnet' ? validMagnet : validUrl;
@@ -5345,7 +5436,7 @@ function AddTorrentModal({
         ...addOverrides,
       };
       if (tab === 'magnet')
-        assertTorrentAdded(await rpc('core.add_torrent_magnet', [magnet.trim(), options], { signal }));
+        assertTorrentAdded(await rpc('core.add_torrent_magnet', [magnetPreview.daemonUri, options], { signal }));
       else if (tab === 'url')
         assertTorrentAdded(await rpc('core.add_torrent_url', [url.trim(), options], { signal }));
       else {
@@ -5520,7 +5611,14 @@ function AddTorrentModal({
             onDrop={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              if (!busy) addFiles(event.dataTransfer.files);
+              setDragging(false);
+              if (busy) return;
+              if (event.dataTransfer.files.length) addFiles(event.dataTransfer.files);
+              else {
+                const link = readDroppedTransferLink(event.dataTransfer);
+                if (link) reviewLink(link);
+                else setFileNotice('Drop .torrent files, a single magnet link, or a direct torrent URL.');
+              }
             }}
           >
             <input
@@ -5701,7 +5799,7 @@ function AddTorrentModal({
               <textarea
                 aria-label="Magnet URI"
                 aria-describedby="magnet-hint"
-                aria-invalid={Boolean(magnet.trim() && !validMagnet)}
+                aria-invalid={Boolean(magnet.trim() && !magnetPreview?.daemonUri)}
                 autoCapitalize="none"
                 enterKeyHint="done"
                 spellCheck={false}
@@ -5713,10 +5811,14 @@ function AddTorrentModal({
             </label>
             {navigator.clipboard?.readText && <button type="button" className="secondary-button paste-transfer-link" onClick={pasteLink}>Paste link</button>}
             {pasteNotice && <span role="status">{pasteNotice}</span>}
-            <span id="magnet-hint" role="status">{magnet.trim() && !validMagnet
-              ? 'Enter a magnet link containing a BitTorrent info-hash.'
-              : 'Deluge fetches the torrent metadata after you confirm.'}</span>
-            {validMagnet && (
+            <span id="magnet-hint" role="status">{existingMagnet
+              ? `Already in your library: ${existingMagnet.name}`
+              : magnetPreview?.problem || (magnet.trim() && !validMagnet
+                ? 'Enter a magnet link containing a BitTorrent info-hash.'
+                : 'Deluge fetches the torrent metadata after you confirm.')}</span>
+            {existingMagnet && <button type="button" className="secondary-button paste-transfer-link"
+              onClick={() => onOpenExisting(existingMagnet)}>View existing torrent</button>}
+            {magnetPreview?.kind === 'magnet' && !magnetPreview.problem && (
               <div
                 className="magnet-preview"
                 aria-label="Magnet metadata preview"
@@ -5835,7 +5937,9 @@ function AddTorrentModal({
   );
 }
 function App({ pendingStartupTheme }) {
-  const mobileLayout = useMobileLayout();
+  const libraryFocus = useRef(null);
+  const firstResult = useRef(null);
+  const mobileLayout = useMobileLayout(libraryFocus);
   const viewportOverlayHost = useViewportOverlayHost();
   const viewportOverlay = children => createPortal(children, viewportOverlayHost);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
@@ -5892,24 +5996,34 @@ function App({ pendingStartupTheme }) {
   const [menuPoint, setMenuPoint] = useState(null);
   const menuRef = useRef(null);
   const menuTrigger = useRef(null);
+  const menuRowIndex = useRef(0);
   const menuHash = menuTorrent?.hash;
   const mobileMenuOpen = Boolean(mobileLayout && menuHash);
   useModalFocus(menuRef, mobileMenuOpen);
   useDialogDismiss(() => setMenuTorrent(null), menuRef, false, mobileMenuOpen);
   useLayoutEffect(() => {
     if (!menuHash) return;
-    const trigger = menuTrigger.current;
+    const previous = menuTrigger.current;
+    const trigger = previous.isConnected ? previous : document.querySelector(`[data-virtual-hash="${CSS.escape(menuHash)}"]`)?.querySelector(rowControlSelector(previous));
+    if (trigger) menuTrigger.current = trigger;
     const menu = menuRef.current;
     if (!mobileLayout) menu?.querySelector('button')?.focus({ preventScroll: true });
     return () => {
       const active = document.activeElement;
-      if (trigger?.isConnected && (active === document.body || menu?.contains(active))) trigger.focus({ preventScroll: true });
+      if (active !== document.body && !menu?.contains(active)) return;
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      else if (!libraryFocus.current) libraryFocus.current = { hash: menuHash, selector: rowControlSelector(previous) };
     };
   }, [menuHash, mobileLayout]);
   useLayoutEffect(() => {
     if (!menuHash || mobileLayout) return;
     const menu = menuRef.current;
     const trigger = menuTrigger.current;
+    if (!trigger.isConnected) {
+      setMenuTorrent(null);
+      return;
+    }
+    menuRowIndex.current = Number(trigger.closest('[data-virtual-index]').dataset.virtualIndex);
     const place = () => {
       const rect = trigger.getBoundingClientRect();
       const left = menuPoint ? menuPoint.x : rect.right - menu.offsetWidth;
@@ -5930,9 +6044,8 @@ function App({ pendingStartupTheme }) {
       window.removeEventListener('resize', place);
       document.removeEventListener('scroll', outsideScroll, true);
     };
-  }, [menuHash, menuPoint, mobileLayout]);
+  }, [menuHash, menuPoint, mobileLayout, torrents]);
   const [theme, setThemeState] = useState(() => document.documentElement.dataset.theme || 'forest');
-  const libraryFocus = useRef(null);
   const [refreshMs, setRefreshMs] = useState(
     () => {
       const saved = Number(localStorage.getItem('deck-refresh-ms'));
@@ -6033,6 +6146,15 @@ function App({ pendingStartupTheme }) {
     setLoading(false);
   };
   useEffect(() => {
+    const changed = () => {
+      closeSession();
+      setSessionReady(true);
+      setRestoreError('connection-changed');
+    };
+    window.addEventListener('deck-connection-changed', changed);
+    return () => window.removeEventListener('deck-connection-changed', changed);
+  }, []);
+  useEffect(() => {
     if (!menuHash || mobileMenuOpen) return undefined;
     const dismiss = (event) => {
       const target = event.target instanceof Element ? event.target : null;
@@ -6078,7 +6200,7 @@ function App({ pendingStartupTheme }) {
         if (completed) setCelebration(`${completed.name} completed! 🎉`);
       }
       setTorrents(next);
-      setMenuTorrent(current => current && (next.find(torrent => torrent.hash === current.hash) || null));
+      setMenuTorrent(current => current && (next.find(torrent => torrent.hash === current.hash) || current));
       setStats(nextStats);
       if (Object.hasOwn(nextStats, 'download_rate') || Object.hasOwn(nextStats, 'upload_rate')) {
         const appendSample = (series, value) => Number.isFinite(value) && value >= 0
@@ -6175,6 +6297,14 @@ function App({ pendingStartupTheme }) {
   const query = search.trim();
   const filtered = useMemo(() => filterTorrents(torrents, filter, query), [torrents, filter, query]);
   useLayoutEffect(() => {
+    if (!menuHash || filtered.some(torrent => torrent.hash === menuHash)) return;
+    const active = document.activeElement;
+    if (active === document.body || menuRef.current?.contains(active)) {
+      libraryFocus.current = { index: menuRowIndex.current, selector: rowControlSelector(menuTrigger.current) };
+    }
+    setMenuTorrent(null);
+  }, [filtered, menuHash]);
+  useLayoutEffect(() => {
     setSelected(current => {
       if (!current.size) return current;
       const visibleSelection = new Set();
@@ -6244,6 +6374,11 @@ function App({ pendingStartupTheme }) {
         'input,textarea,select,button,a,[contenteditable="true"],[role="button"],[role="menuitem"],[tabindex]:not([tabindex="-1"])';
       const active = document.activeElement;
       const target = event.target instanceof Element ? event.target : null;
+      if (event.key === '/' && !modalStack.length && target?.closest('[data-virtual-hash]')) {
+        event.preventDefault();
+        document.querySelector('.search-wrap input')?.focus();
+        return;
+      }
       if (
         active?.matches?.(selector) ||
         target?.closest?.(selector) ||
@@ -6352,15 +6487,25 @@ function App({ pendingStartupTheme }) {
   }, [connected]);
   const openPreferences = () => setAddFiles({ kind: 'preferences' });
   const drop = (event) => {
-    if (!event.dataTransfer?.files.length) return;
+    const data = event.dataTransfer;
+    if (!data) return;
+    if (!data.files.length && event.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+    const link = !data.files.length && readDroppedTransferLink(data);
+    if (!data.files.length && !link && !Array.from(data.types).includes('text/uri-list')) return;
     event.preventDefault();
-    if (modalStack.length) return;
-    const review = reviewTorrentFiles(event.dataTransfer.files);
-    if (review.files.length) setAddFiles(review);
-    else setNotice('Choose a .torrent file to start a transfer.');
+    if (!connected || modalStack.length || nativeDialogActive()) return;
+    if (link) {
+      setMenuTorrent(null);
+      setAddFiles({ kind: 'link', link });
+    } else if (data.files.length) {
+      const review = reviewTorrentFiles(data.files);
+      if (review.files.length) setAddFiles(review);
+      else setNotice('Choose a .torrent file to start a transfer.');
+    } else setNotice('Drop one magnet link or direct torrent URL at a time.');
   };
   const showRowMenu = (torrent, trigger, point) => {
     menuTrigger.current = trigger;
+    menuRowIndex.current = Number(trigger.closest('[data-virtual-index]').dataset.virtualIndex);
     trigger.focus({ preventScroll: true });
     setMenuPoint(point);
     setMenuTorrent(torrent);
@@ -6397,12 +6542,12 @@ function App({ pendingStartupTheme }) {
       <section className="login-card">
         <Brand />
         <div className="login-intro" role="alert">
-          <h1>Session check interrupted</h1>
-          <p>Check your connection and retry to open your existing session.</p>
+          <h1>{restoreError === 'connection-changed' ? 'Deluge connection changed' : 'Session check interrupted'}</h1>
+          <p>{restoreError === 'connection-changed' ? 'Another tab or client changed the connection. Reopen the current library before continuing.' : 'Check your connection and retry to open your existing session.'}</p>
         </div>
         <div className="login-form">
           <button type="button" className="primary-button wide" onClick={retrySession} autoFocus>
-            <RefreshCw size={17} /> Retry connection
+            <RefreshCw size={17} /> {restoreError === 'connection-changed' ? 'Reopen current library' : 'Retry connection'}
           </button>
           <button type="button" className="secondary-button wide" onClick={() => setRestoreError(false)}>
             Go to sign-in
@@ -6452,7 +6597,9 @@ function App({ pendingStartupTheme }) {
         if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openRowContext(event);
       }}
       onDragOver={(event) => {
-        if (Array.from(event.dataTransfer?.types || []).includes('Files'))
+        const types = Array.from(event.dataTransfer?.types || []);
+        if (types.includes('Files') || (types.some(type => type === 'text/uri-list' || type === 'text/plain') &&
+            !event.target.closest?.('input, textarea, [contenteditable="true"]')))
           event.preventDefault();
       }}
       onDrop={drop}
@@ -6477,6 +6624,7 @@ function App({ pendingStartupTheme }) {
           search={search}
           setSearch={setSearch}
           onOpenCommands={openCommands}
+          firstResult={firstResult}
           stats={stats}
           torrents={torrents}
           selectedCount={selected.size}
@@ -6535,7 +6683,7 @@ function App({ pendingStartupTheme }) {
               </button>
             </div>
           )}
-          {theme !== 'darkhand' && ((theme !== 'terminal' && theme !== 'matrix' && theme !== 'independence' && !CORE_THEMES[theme]) || mobileLayout) && <SearchField search={search} setSearch={setSearch} onOpenCommands={openCommands} />}
+          {theme !== 'darkhand' && ((theme !== 'terminal' && theme !== 'matrix' && theme !== 'independence' && !CORE_THEMES[theme]) || mobileLayout) && <SearchField search={search} setSearch={setSearch} onOpenCommands={openCommands} firstResult={firstResult} />}
           {theme !== 'darkhand' && <div className="page-heading">
             <div>
               <h1>
@@ -6640,8 +6788,10 @@ function App({ pendingStartupTheme }) {
           <PanelContainer {...(theme === 'darkhand' ? { className: 'dh-panels' } : {})}>
             <TorrentTable
               key={theme}
+              mobile={mobileLayout}
               menuHash={menuHash}
               restoreFocus={libraryFocus}
+              firstResult={firstResult}
               selectionHistory={selectionHistory.current}
               viewKey={`${filter}:${query}`}
               torrents={filtered}
@@ -6662,7 +6812,7 @@ function App({ pendingStartupTheme }) {
                 }}
                 onShowAll={() => {
                   setFilter('all');
-                  requestAnimationFrame(() => document.querySelector('.torrent-open, .mobile-transfer-open')?.focus());
+                  requestAnimationFrame(() => firstResult.current?.());
                 }}
                 onAdd={() => setAddFiles([])} onRetry={refresh}
               />}
@@ -6874,7 +7024,13 @@ function App({ pendingStartupTheme }) {
         <AddModal
           daemonGeneration={daemonGeneration}
           initialFiles={addFiles}
-          existingNames={torrents.map((torrent) => torrent.name)}
+          existingTorrents={torrents}
+          onOpenExisting={torrent => {
+            setAddFiles(null);
+            openDetails(torrent);
+            if (theme === 'darkhand' && !mobileLayout)
+              requestAnimationFrame(() => document.querySelector('.dh-inline-details [role="tab"][aria-selected="true"]')?.focus());
+          }}
           onClose={() => setAddFiles(null)}
           onAdded={refresh}
           onFeedback={setCopied}

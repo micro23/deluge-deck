@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DelugeClient, server, safeOrigin } from './index.mjs';
+import { CONNECTION_HEADER } from './hosted-contracts.mjs';
 
 let upstream;
 let base;
@@ -45,6 +46,7 @@ before(async () => {
       result = '2.0.13.0';
     }
     else if (method === 'system.listMethods') result = [];
+    else if (method === 'core.set_config') result = null;
     else if (method === 'web.update_ui') result = await feedReply(res);
     res.setHeader('content-type', 'application/json');
     res.end(invalidResponse ? '{}' : JSON.stringify({ result }));
@@ -292,6 +294,80 @@ test('restoration keeps the manually selected daemon when another host is availa
   assert.equal(session.host, null);
   assert.deepEqual(calls.filter(call => call.method === 'web.get_host_status').map(call => call.params), [['offline']]);
   assert.ok(!calls.some(call => call.method === 'web.connect'));
+});
+
+test('a tab opened on another endpoint cannot read, alter, upload to or sign out the replacement session', async t => {
+  const user = browser();
+  const original = (await user.connect()).headers.get(CONNECTION_HEADER);
+  assert.ok(original);
+  const oldHeaders = { [CONNECTION_HEADER]: original };
+  let release;
+  const held = new Promise(resolve => {
+    heldRpc = { method: 'core.get_config', respond: res => {
+      release = () => res.end(JSON.stringify({ result: { download_location: '/original' } }));
+      resolve();
+    } };
+  });
+  t.after(() => { heldRpc = undefined; });
+  const priorRead = user.request('/api/rpc', { method: 'POST', headers: oldHeaders, body: JSON.stringify({ method: 'core.get_config', params: [] }) });
+  await held;
+  const next = (await user.connect(`${upstreamUrl}/replacement`)).headers.get(CONNECTION_HEADER);
+  assert.notEqual(next, original);
+  release();
+  assert.equal((await priorRead).status, 409, 'a late read cannot complete an old draft');
+  calls.length = 0;
+  const edit = JSON.stringify({ method: 'core.set_config', params: [{ download_location: '/original-only' }] });
+  for (const [url, options] of [
+    ['/api/torrents', {}], ['/api/rpc', { method: 'POST', body: edit }],
+    ['/api/upload', { method: 'POST', body: 'fixture' }], ['/api/session/disconnect', { method: 'POST' }],
+  ]) {
+    const response = await user.request(url, { ...options, headers: oldHeaders });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).connectionChanged, true);
+  }
+  assert.equal(calls.length, 0, 'the stale tab sends no requests to either endpoint');
+  const adopted = await user.request('/api/session');
+  assert.equal(adopted.headers.get(CONNECTION_HEADER), next);
+  const allowed = await user.request('/api/rpc', { method: 'POST', headers: { [CONNECTION_HEADER]: next }, body: edit });
+  assert.equal(allowed.status, 200);
+  assert.equal(calls.at(-1).url, '/replacement/json');
+  const legacy = await user.request('/api/rpc', { method: 'POST', body: JSON.stringify({ method: 'web.connected', params: [] }) });
+  assert.equal((await legacy.json()).result, true);
+  assert.equal(calls.at(-1).url, '/replacement/json', 'old clients without the connection header retain their current-cookie behavior');
+});
+
+test('daemon switches guard other browser logins on that WebUI and issue the initiating tab a fresh revision', async t => {
+  const first = browser(), second = browser(), unrelated = browser();
+  const a = (await first.connect()).headers.get(CONNECTION_HEADER);
+  const b = (await second.connect()).headers.get(CONNECTION_HEADER);
+  const c = (await unrelated.connect(`${upstreamUrl}/other`)).headers.get(CONNECTION_HEADER);
+  let release;
+  const started = new Promise(resolve => {
+    heldRpc = { method: 'web.connect', respond: res => {
+      release = () => res.end(JSON.stringify({ result: ['core.get_libtorrent_version'] }));
+      resolve();
+    } };
+  });
+  t.after(() => { heldRpc = undefined; });
+  const action = (tab, id, method, params = []) => tab.request('/api/rpc', {
+    method: 'POST', headers: { [CONNECTION_HEADER]: id }, body: JSON.stringify({ method, params }),
+  });
+  const switching = action(first, a, 'web.connect', ['online']);
+  await started;
+  assert.equal((await action(second, b, 'core.set_config', [{}])).status, 503);
+  assert.equal((await action(second, b, 'web.disconnect')).status, 503);
+  release();
+  const switched = await switching;
+  assert.equal(switched.status, 200);
+  const revision = switched.headers.get(CONNECTION_HEADER);
+  assert.ok(revision && revision !== a);
+  assert.equal((await action(second, b, 'core.set_config', [{}])).status, 409);
+  assert.equal((await action(first, a, 'core.set_config', [{}])).status, 409);
+  assert.equal((await action(first, revision, 'core.set_config', [{}])).status, 200);
+  assert.equal((await action(unrelated, c, 'core.set_config', [{}])).status, 200);
+  const reopened = await second.request('/api/session');
+  assert.notEqual(reopened.headers.get(CONNECTION_HEADER), b);
+  assert.equal((await reopened.json()).host.id, 'online');
 });
 
 test('session expiry during daemon discovery returns a signed-out companion session', async t => {

@@ -36,24 +36,29 @@ export async function saveTorrentOptions(rpc, hash, changes) {
 
 export function sameStoragePath(requested, reported) {
   if (!requested || !reported || typeof reported !== 'string') return false;
-  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(requested);
-  const normalize = path => {
-    if (windows) {
-      return path.replaceAll('\\', '/').replace(/^([A-Z]):/, drive => drive.toLowerCase()).replace(/\/+$/, '');
-    }
-    return path.replace(/\/+$/, '') || '/';
+  const windowsPath = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+  const windows = windowsPath.test(requested) || windowsPath.test(reported);
+  const normalize = value => {
+    const path = windows ? value.replaceAll('\\', '/').replace(/^[A-Z]:/, drive => drive.toLowerCase()) : value;
+    // Deluge normalizes the path before reporting a completed move. Keep
+    // roots distinct and leave '..' intact, since it can cross a symlink.
+    const drive = windows && path.match(/^[a-z]:\//i)?.[0];
+    const root = drive || path.match(/^\/\/(?!\/)|^\//)?.[0] || '';
+    const parts = path.slice(root.length).split('/').filter(part => part && part !== '.');
+    return root + parts.join('/');
   };
   return normalize(requested) === normalize(reported);
 }
 
-export async function saveDaemonConfig(rpc, changes) {
+export async function saveDaemonConfig(rpc, changes, readKeys = Object.keys(changes)) {
   await rpc('core.set_config', [changes]);
-  const saved = await rpc('core.get_config');
+  const saved = await rpc('core.get_config_values', [readKeys]);
   const matches = (expected, actual) => expected && typeof expected === 'object'
-    ? actual && Object.keys(expected).every(key => matches(expected[key], actual[key]))
+    ? actual && (!Array.isArray(expected) || Array.isArray(actual) && actual.length === expected.length)
+      && Object.keys(expected).every(key => matches(expected[key], actual[key]))
     : expected === actual;
   const missing = Object.keys(changes).filter(key => !matches(changes[key], saved?.[key]));
-  if (missing.length) throw new Error(`Deluge did not apply: ${missing.join(', ')}. Check the server's read-only settings.`);
+  if (missing.length) throw Object.assign(new Error(`Deluge did not apply: ${missing.join(', ')}. Check the server's read-only settings.`), { readback: saved, missing });
   return saved;
 }
 

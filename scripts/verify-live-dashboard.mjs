@@ -246,8 +246,19 @@ try {
         throw error;
       }
       assert.equal(await picker.inputValue(), names[1], 'The phone picker retains the desktop selection');
+      await page.waitForFunction(() => document.activeElement.matches('.deck-native-category'));
       await picker.selectOption('Downloads');
-      await nativePreferences.locator('input[name="download_location"]').waitFor();
+      await page.setViewportSize(desktopViewport);
+      await page.waitForFunction(() => document.activeElement.matches('.deck-preferences-nav [role="listbox"]'));
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(() => window.deluge.preferences.currentPage !== 'Downloads');
+      await categories.press('Home');
+      await page.waitForFunction(() => window.deluge.preferences.currentPage === 'Downloads');
+      const nativePath = nativePreferences.locator('input[name="download_location"]');
+      await nativePath.focus();
+      await page.setViewportSize({ width: 390, height: 690 });
+      await picker.waitFor();
+      assert.ok(await nativePath.evaluate(input => input === document.activeElement), 'Rotating while editing keeps focus in the field');
       await picker.press('Escape');
       await nativePreferences.waitFor({ state: 'hidden' });
       await page.waitForFunction(() => ['Preferences','Open Deluge Preferences'].includes(document.activeElement.getAttribute('aria-label')));
@@ -506,6 +517,7 @@ try {
   assert.deepEqual(entries[0][1], { name: 'deck-fixture.txt', state: 'Paused' });
   assert.deepEqual(await rpc('core.remove_torrents', [[entries[0][0]], false]), []);
   const native = pages[0];
+  await native.bringToFront();
   await native.setViewportSize({ width:1440, height:900 });
   const switchBack = native.getByRole('button', { name:'Open standard WebUI' });
   const openSettings = native.getByRole('button', { name:'Open Deluge Preferences', exact:true });
@@ -525,11 +537,10 @@ try {
   await openSettings.click();
   await native.getByRole('button', { name:'Open native Deluge Preferences', exact:true }).click();
   const settings = native.locator('.deck-preferences-window[role="dialog"]');
-  const categoryPicker = settings.getByRole('combobox', { name:'Settings category', exact:true });
   const categoryList = settings.getByRole('listbox', { name:'Settings categories', exact:true });
-  await Promise.race([categoryPicker.waitFor(), categoryList.waitFor()]);
-  if (await categoryPicker.isVisible()) await categoryPicker.selectOption('Plugins');
-  else await categoryList.getByRole('option', { name:'Plugins', exact:true }).click();
+  // This is the desktop viewport. Ext can briefly show the old phone picker
+  // while reopening the window and measuring it for the current viewport.
+  await categoryList.getByRole('option', { name:'Plugins', exact:true }).click();
   await settings.getByRole('checkbox', { name:'DelugeDeck', exact:true }).press('Space');
   await native.locator('#mainPanel').waitFor({ state:'visible' });
   assert.equal(await native.locator('.app-shell').count(), 0, 'Disabling in this tab restores stock Deluge');

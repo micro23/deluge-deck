@@ -299,7 +299,11 @@ const layoutNativePreferences = (preferences) => {
   const width = Math.min(window.innerWidth, window.visualViewport?.width || Infinity,
     element?.getBoundingClientRect().width || preferences.getWidth?.() || Infinity);
   prepareCategoryNavigation(preferences);
-  if (width < 600 && preferences.body && navigation && preferences.configPanel) {
+  const compact = Boolean(width < 600 && preferences.body && navigation && preferences.configPanel);
+  const categoryControl = narrow => element?.querySelector(narrow ? '.deck-native-category' : '.deck-preferences-nav [role="listbox"]');
+  const changingLayout = element && compact !== element.classList.contains('deck-preferences-compact');
+  const followCategory = changingLayout && categoryControl(!compact)?.contains(document.activeElement);
+  if (compact) {
     element?.classList.add('deck-preferences-compact');
     const bodyWidth = preferences.body.getWidth(true);
     const bodyHeight = preferences.body.getHeight(true);
@@ -313,6 +317,7 @@ const layoutNativePreferences = (preferences) => {
     element?.classList.remove('deck-preferences-compact');
     if (navigation?.body) preferences.list?.setSize?.(navigation.body.getWidth(true), navigation.body.getHeight(true));
   }
+  if (followCategory) categoryControl(compact)?.focus({ preventScroll: true });
 };
 const fittedPreferences = new WeakSet();
 const observedPreferenceWindows = new WeakSet();

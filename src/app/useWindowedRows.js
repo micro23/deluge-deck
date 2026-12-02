@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { rowOffsets, rowAt, windowSlots } from './window-range.js';
 
 function scrollParent(element) {
@@ -26,7 +26,7 @@ export function rowControlSelector(control) {
   return '.torrent-open, .mobile-transfer-open';
 }
 
-export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, enabled = true, estimate = 48, resetKey = '' }) {
+export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, firstResult, enabled = true, estimate = 48, resetKey = '' }) {
   const active = enabled && items.length > 200;
   const heights = useRef(new Map());
   const scroller = useRef(null);
@@ -158,6 +158,11 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, enabl
     pendingFocus.current = { hash: items[index].hash, selector };
     setFocusedHash(items[index].hash);
   };
+  useImperativeHandle(enabled ? firstResult : null, () => () => {
+    if (!items.length || !listRef.current) return false;
+    focusRow(0, '.torrent-open, .mobile-transfer-open');
+    return true;
+  });
 
   const handleFocus = event => {
     const control = event.target;
@@ -185,10 +190,15 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, enabl
   };
   useLayoutEffect(() => {
     const requested = restoreFocus?.current;
-    if (!enabled || !requested || !listRef.current) return;
+    if (!enabled || !requested) return;
     restoreFocus.current = null;
     if (document.activeElement !== document.body) return;
-    const index = items.findIndex(item => item.hash === requested.hash);
+    if (!items.length) {
+      document.querySelector('.library-empty button')?.focus();
+      return;
+    }
+    const index = requested.hash ? items.findIndex(item => item.hash === requested.hash)
+      : Math.min(requested.index, items.length - 1);
     if (index >= 0) focusRow(index, requested.selector);
   });
   useLayoutEffect(() => {

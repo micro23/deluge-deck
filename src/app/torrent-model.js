@@ -77,7 +77,7 @@ export function filterTorrents(torrents, filter, search) {
   const terms = tokens.map(token => {
     const field = /^(state|path):(.+)$/.exec(token);
     if (!field) return { key: 'text', value: token };
-    return { key: field[1], value: field[2].replace(/^"|"$/g, '') };
+    return { key: field[1], value: field[2].replace(/^"|"$/g, ''), exactState: field[1] === 'state' && /^".+"$/.test(field[2]) };
   });
   return torrents.filter(torrent => {
     const state = (torrent.state || '').toLowerCase();
@@ -87,8 +87,8 @@ export function filterTorrents(torrents, filter, search) {
     if (!matchesState) return false;
     if (!terms.length) return true;
     let text, path;
-    return terms.every(({ key, value }) => {
-      if (key === 'state') return state.includes(value);
+    return terms.every(({ key, value, exactState }) => {
+      if (key === 'state') return exactState ? state === value : state.includes(value);
       if (key === 'path') return (path ??= searchForm(torrent.save_path || torrent.download_location || '')).includes(value);
       return (text ??= searchForm([torrent.name, torrent.hash, torrent.tracker_host].join(' '))).includes(value);
     });

@@ -34,6 +34,8 @@ inputs. A successful build replaces the egg and checksum in `plugin/dist/`.
 A packaging or validation failure leaves the previous build available.
 `npm run verify:release` checks the generated filenames, archive contents, and
 SHA-256 sidecar against the current checkout.
+The egg uses a fixed entry order, timestamps and file permissions so repeated
+builds from the same inputs can produce the same checksum.
 Install the pinned packaging tools first with
 `python3 -m pip install -r plugin/build-requirements.txt` in a virtual environment.
 Use that same environment's interpreter for `PYTHON`.

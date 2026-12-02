@@ -28,6 +28,8 @@ let holdConnection;
 let releaseConnection;
 let holdHostStatus;
 let releaseHostStatus;
+let holdSwitchPreflight;
+let releaseSwitchPreflight;
 let holdAddedStatus;
 let releaseAddedStatus;
 let addedEntry;
@@ -41,6 +43,7 @@ const initialConfig = { add_paused: false, sequential_download: false, pre_alloc
   max_download_speed: 100, max_upload_speed: 30, max_connections_global: 400 };
 let config = initialConfig;
 let failConfigRead = false;
+let readOnlyConfigKey;
 let holdSettings;
 let releaseSettings;
 const feed = { connected: true, torrents: { fixture: { name: 'Fixture torrent', state: 'Paused', queue: 0, total_size: 12, progress: 0 } }, stats: {} };
@@ -98,6 +101,11 @@ const server = http.createServer(async (req, res) => {
         ...(addedEntry ? [addedEntry] : []),
       ];
       else if (method === 'web.get_host_status') {
+        if (params[0] === 'host-id' && holdSwitchPreflight) {
+          const started = holdSwitchPreflight;
+          holdSwitchPreflight = null;
+          await new Promise(resolve => { releaseSwitchPreflight = resolve; started(); });
+        }
         if (params[0] === 'added-id' && holdAddedStatus) {
           const started = holdAddedStatus;
           holdAddedStatus = null;
@@ -130,13 +138,12 @@ const server = http.createServer(async (req, res) => {
         result = addedEntry?.[0] === params[0];
         if (result) addedEntry = undefined;
       }
-      else if (method === 'core.get_config_values') result = Object.fromEntries(params[0].map(key => [key, config[key]]));
       else if (method === 'core.get_libtorrent_version') {
         if (rejectedTransport) return json(res, { error: { code: 3, message: 'NotAuthorizedError: Auth level too low: 0 < 5' } });
         result = '2.0.13.0';
       }
       else if (method === 'web.get_plugins') result = { enabled_plugins: [], available_plugins: [] };
-      else if (method === 'core.get_config') {
+      else if (method === 'core.get_config_values') {
         if (failConfigRead) {
           failConfigRead = false;
           return json(res, { error: { code: 4, message: 'Fixture settings unavailable.' } });
@@ -146,9 +153,12 @@ const server = http.createServer(async (req, res) => {
           holdSettings = null;
           await new Promise(resolve => { releaseSettings = resolve; started(); });
         }
-        result = config;
+        result = Object.fromEntries(params[0].map(key => [key, config[key]]));
       }
-      else if (method === 'core.set_config') { config = { ...config, ...params[0] }; result = null; }
+      else if (method === 'core.set_config') {
+        config = { ...config, ...Object.fromEntries(Object.entries(params[0]).filter(([key]) => key !== readOnlyConfigKey)) };
+        result = null;
+      }
       else if (method === 'core.get_free_space') result = freeBytes;
       else if (method === 'web.add_torrents') result = addResult;
       else if (['core.add_torrent_magnet', 'core.add_torrent_url'].includes(method)) result = linkResult;
@@ -391,6 +401,36 @@ try {
     assert.deepEqual(writes.slice(writesBeforeRetry).map(call => call.params[0]), [{ cache_size: 2048 }]);
     assert.ok(await isFocused(preferences));
 
+    await preferences.click();
+    await page.getByLabel('Download location', { exact: true }).fill('/partial-downloads');
+    const completedFolder = page.getByLabel('Completed download location', { exact: true });
+    await completedFolder.fill('/partial-complete');
+    readOnlyConfigKey = 'move_completed_path';
+    await page.getByRole('button', { name: 'Save paths', exact: true }).click();
+    await page.getByText(/Deluge did not confirm the completed download location/).waitFor();
+    assert.equal(config.download_location, '/partial-downloads');
+    assert.equal(await completedFolder.inputValue(), '/partial-complete');
+    await page.waitForFunction(() => document.activeElement.name === 'completedPath');
+    config = { ...config, download_location: '/changed-by-another-client' };
+    readOnlyConfigKey = null;
+    await page.getByRole('button', { name: 'Save paths', exact: true }).click();
+    await page.getByText('Paths saved.', { exact: true }).waitFor();
+    assert.deepEqual(writes.at(-1).params[0], { move_completed_path:'/partial-complete' });
+    assert.equal(await page.getByLabel('Download location', { exact: true }).inputValue(), '/changed-by-another-client');
+    await cacheSize.fill('3072');
+    await completedFolder.fill('/read-only-complete');
+    readOnlyConfigKey = 'move_completed_path';
+    await saveAndClose.click();
+    await page.getByRole('button', { name:'Discard unsaved edits to Download locations' }).click();
+    assert.ok(await isFocused(page.getByRole('region', { name:'Download locations', exact:true })));
+    assert.equal(await completedFolder.inputValue(), '/partial-complete');
+    assert.equal(await cacheSize.inputValue(), '3072');
+    const writesBeforeDiscardedRetry = writes.length;
+    await saveAndClose.click();
+    await closePreferences.waitFor({ state:'hidden' });
+    assert.deepEqual(writes.slice(writesBeforeDiscardedRetry).map(call => call.params[0]), [{ cache_size:3072 }]);
+    readOnlyConfigKey = null;
+
     const details = page.getByRole('table', { name: 'Torrents' }).getByRole('row')
       .getByRole('button', { name: 'Open details for Fixture torrent', exact: true });
     await details.press('Enter');
@@ -418,10 +458,23 @@ try {
     await saveLimits.click();
     await page.getByText('Global limits saved.', { exact: true }).waitFor();
     assert.deepEqual(writes.at(-1).params[0], { max_download_speed: 250.25 });
+    await limitFields.nth(0).fill('375');
+    await limitFields.nth(1).fill('150');
+    readOnlyConfigKey = 'max_upload_speed';
+    await saveLimits.click();
+    await page.getByRole('dialog', { name:'Global session controls' }).getByRole('alert').waitFor();
+    assert.equal(config.max_download_speed, 375);
+    assert.equal(config.max_upload_speed, 80);
+    config = { ...config, max_download_speed: 410 };
+    readOnlyConfigKey = null;
+    await saveLimits.click();
+    await page.getByText('Global limits saved.', { exact: true }).waitFor();
+    assert.deepEqual(writes.at(-1).params[0], { max_upload_speed:150 });
+    assert.equal(config.max_download_speed, 410);
     await limitFields.first().fill('');
     await saveLimits.click();
     await page.getByText(/Use -1 for unlimited or enter a nonnegative value/).waitFor();
-    assert.equal(config.max_download_speed, 250.25);
+    assert.equal(config.max_download_speed, 410);
     await capture('limit-validation-desktop');
     await page.keyboard.press('Escape');
     assert.ok(await isFocused(globalControls));
@@ -550,11 +603,25 @@ try {
     await page.getByRole('dialog', { name: 'Review torrent', exact: true }).waitFor({ state: 'hidden' });
     assert.deepEqual(writes.at(-1).params[0][0].options.file_priorities, [0, 0, 0, 4]);
 
-    await openAdd();
-    await page.getByRole('button', { name: 'Magnet link', exact: true }).click();
-    await page.getByLabel('Magnet URI', { exact: true }).fill('magnet:?xt=urn:btih:0123456789012345678901234567890123456789&dn=100%25%20complete');
+    const dropLink = (target, type, value) => target.evaluate((node, [type, value]) => {
+      const transfer = new DataTransfer();
+      transfer.setData(type, value);
+      return node.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    }, [type, value]);
+    const hash = '953bad769164e8482c7785a21d12166f94b9e14d';
+    const v2Topic = '1220' + 'f'.repeat(64);
+    const mixedMagnet = `MAGNET:?xt=urn:btmh:${v2Topic}&XT=URN%3ABTIH%3ASU5225URMTUEQLDXQWRB2EQWN6KLTYKN&dn=100%25%20complete`;
+    assert.equal(await dropLink(page.locator('th.resizable-th').first(), 'text/uri-list', '# dragged link\r\n' + mixedMagnet), false);
+    const magnetField = page.getByLabel('Magnet URI', { exact: true });
+    assert.equal(await magnetField.inputValue(), mixedMagnet);
+    await magnetField.fill(`magnet:?xt=urn:btmh:${v2Topic}`);
+    await page.getByText(/Use the \.torrent file for this v2 transfer/).waitFor();
+    assert.ok(await page.getByRole('button', { name: 'Add to Deluge' }).isDisabled());
+    await magnetField.fill(mixedMagnet);
     assert.equal(await page.locator('.magnet-preview strong').textContent(), '100% complete');
+    const sent = page.waitForRequest(request => request.method() === 'POST' && request.postDataJSON()?.method === 'core.add_torrent_magnet');
     await submitAdd();
+    assert.ok((await sent).postDataJSON().params[0].startsWith(`magnet:?xt=urn:btih:${hash}&xt=urn:btmh:${v2Topic}`));
     await addError.waitFor();
     assert.match(await addError.textContent(), /did not add this torrent/);
     assert.ok(await isFocused(page.getByRole('button', { name: 'Return to review', exact: true })));
@@ -566,6 +633,18 @@ try {
     await addError.waitFor();
     assert.match(await addError.textContent(), /did not add this torrent/);
     await page.getByRole('button', { name: 'Close add error', exact: true }).click();
+
+    feed.torrents[hash] = { ...feed.torrents.fixture, name: 'Existing transfer' };
+    await page.getByRole('button', { name: 'Open details for Existing transfer', exact: true }).waitFor();
+    await openAdd();
+    assert.equal(await dropLink(page.locator('.add-files-panel'), 'text/plain', mixedMagnet), false);
+    await page.getByText('Already in your library: Existing transfer', { exact: true }).waitFor();
+    assert.ok(await page.getByRole('button', { name: 'Add to Deluge' }).isDisabled());
+    await page.getByRole('button', { name: 'View existing torrent' }).click();
+    const existing = page.getByRole('dialog', { name: 'Torrent details' });
+    await existing.getByRole('heading', { name: 'Existing transfer' }).waitFor();
+    await existing.getByRole('button', { name: 'Close details' }).click();
+    delete feed.torrents[hash];
 
     await openAdd();
     const metadata = name => ({ name, mimeType: 'application/x-bittorrent', buffer: Buffer.from('d4:infod6:lengthi12e4:name8:test.txtee') });
@@ -956,7 +1035,8 @@ try {
     const originalDownloadPath = page.getByLabel('Download location', { exact: true });
     await originalDownloadPath.fill('/only-for-original-daemon');
     const settingsReadStarted = new Promise(resolve => { holdSettings = resolve; });
-    const configRequest = page.waitForRequest(req => req.method() === 'POST' && req.postDataJSON()?.method === 'core.get_config');
+    const configRequest = page.waitForRequest(req => req.method() === 'POST' && req.postDataJSON()?.method === 'core.get_config_values'
+      && req.postDataJSON().params[0].includes('move_completed_path'));
     await page.getByRole('button', { name: 'Save paths', exact: true }).click();
     await settingsReadStarted;
     const originalRead = await configRequest;
@@ -981,6 +1061,37 @@ try {
     assert.equal(resumedTorrents, 0, 'a delayed Resume all must never send old hashes to a new session');
     assert.equal(savedSettings, 0, 'a delayed Preferences read must never submit an old draft to a new session');
     assert.equal(config.download_location, '/replacement-daemon');
+    await page.getByRole('button', { name: 'Open global session controls' }).click();
+    await page.getByRole('button', { name: /Connection manager/ }).click();
+    const targetHost = page.getByRole('dialog', { name: 'Connection manager' }).getByRole('button', { name: /^127\.0\.0\.1/ });
+    await targetHost.getByText('Online', { exact: true }).waitFor();
+    const switchStarted = new Promise(resolve => { holdSwitchPreflight = resolve; });
+    const statusRequest = page.waitForRequest(req => req.method() === 'POST' &&
+      req.postDataJSON()?.method === 'web.get_host_status' && req.postDataJSON().params[0] === 'host-id');
+    await targetHost.click();
+    await switchStarted;
+    const preflight = await statusRequest;
+    const preflightFinished = Promise.race(['requestfailed', 'requestfinished'].map(event =>
+      page.waitForEvent(event, req => req === preflight)));
+    outage = 'expired';
+    await wake();
+    await page.locator('#web-password').waitFor();
+    outage = '';
+    await page.locator('#web-password').fill('review-fixture');
+    await page.locator('#web-password').press('Enter');
+    await page.getByRole('checkbox', { name: 'Select Other daemon torrent', exact: true }).waitFor();
+    const followups = [];
+    const record = req => {
+      const method = req.method() === 'POST' && req.postDataJSON()?.method;
+      if (['web.connected', 'web.disconnect', 'web.connect'].includes(method)) followups.push(method);
+    };
+    page.on('request', record);
+    releaseSwitchPreflight();
+    await preflightFinished;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    page.off('request', record);
+    assert.deepEqual(followups, [], 'a delayed host preflight must not disconnect the new session');
+    assert.equal(daemon, 'other-id');
     assert.deepEqual(errors, []);
     await page.close();
     await verifyOptionalHistoryPolling(browser, `http://127.0.0.1:${server.address().port}${pathname}`, hosted);
@@ -989,6 +1100,7 @@ try {
 } finally {
   releaseAddedStatus?.();
   releaseHostStatus?.();
+  releaseSwitchPreflight?.();
   releaseSettings?.();
   releaseUpload?.();
   releaseFeed?.();

@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CookieJar } from 'tough-cookie';
-import { connectDaemonHost, connectHostedDaemon, daemonUnavailable, endWebSession, readRpcResponse, MAX_TORRENT_FILE_BYTES, UI_KEYS } from './hosted-contracts.mjs';
+import { CONNECTION_HEADER, connectDaemonHost, connectHostedDaemon, daemonUnavailable, endWebSession, readRpcResponse, MAX_TORRENT_FILE_BYTES, UI_KEYS } from './hosted-contracts.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKAGE = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
@@ -31,6 +31,17 @@ const ALLOWED_METHODS = new Set([
 ]);
 const readOnlyRpc = method => /^(?:core|web|label)\.get_/.test(method) ||
   ['web.update_ui', 'web.connected', 'auth.check_session', 'system.listMethods', 'delugedeck.get_speed_history'].includes(method);
+const daemonChanges = new Set();
+const changesDaemon = method => method === 'web.connect' || method === 'web.disconnect';
+const connectionBusy = () => Object.assign(new Error('A daemon switch is in progress. Try again when it finishes.'), { status: 503 });
+function checkConnection(req, session, client) {
+  const expected = req.headers[CONNECTION_HEADER];
+  if (!expected || !session) return;
+  if (session.client !== client || (client?.cookie && expected !== client.connectionId))
+    throw Object.assign(new Error('The Deluge connection changed. Reopen the current library to continue.'), { status: 409, connectionChanged: true });
+  if (!client?.cookie) return;
+  if (daemonChanges.has(client.baseUrl)) throw connectionBusy();
+}
 
 const json = (value) => JSON.stringify(value);
 const gzipFeed = promisify(gzip);
@@ -39,8 +50,9 @@ function send(res, status, body, headers = {}) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
   res.end(payload);
 }
-function error(res, status, message, { sessionExpired = false } = {}) {
-  send(res, status, { error: message, ...(sessionExpired && { sessionExpired: true }) });
+function error(res, status, message, { sessionExpired = false, connectionChanged = false } = {}) {
+  if (connectionChanged) res.setHeader('x-deluge-deck-connection-changed', '1');
+  send(res, status, { error: message, ...(sessionExpired && { sessionExpired: true }), ...(connectionChanged && { connectionChanged: true }) });
 }
 function cancelReadOnClose(res) {
   const controller = new AbortController();
@@ -105,6 +117,7 @@ function safeOrigin(req) {
 }
 
 class DelugeClient {
+  connectionId = randomBytes(16).toString('hex');
   baseUrl = normalizeUrl(process.env.DELUGE_URL || 'http://127.0.0.1:8112');
   cookies = new CookieJar();
   connected = false;
@@ -133,6 +146,11 @@ class DelugeClient {
   async rpc(method, params = [], signal) {
     if (!ALLOWED_METHODS.has(method) && !method.startsWith('label.')) throw new Error(`RPC method is not enabled: ${method}`);
     const writing = !readOnlyRpc(method);
+    const switching = changesDaemon(method);
+    if (switching) {
+      if (daemonChanges.has(this.baseUrl)) throw connectionBusy();
+      daemonChanges.add(this.baseUrl);
+    }
     if (writing) this.pendingFeed = null;
     let result;
     try {
@@ -142,12 +160,24 @@ class DelugeClient {
       // A refresh after an action must not reuse a snapshot started before
       // that action, including reads started while the write was in flight.
       if (writing) this.pendingFeed = null;
+      if (switching) {
+        daemonChanges.delete(this.baseUrl);
+        // Deluge Web shares its daemon connection across Web login cookies.
+        const affected = new Set([this]);
+        for (const session of sessions.values()) {
+          if (session.client.baseUrl === this.baseUrl) affected.add(session.client);
+        }
+        const verified = method === 'web.connect' && (result === true || (Array.isArray(result) && result.length > 0));
+        const [id, host, port] = verified ? this.knownHosts.find(entry => entry?.[0] === params[0]) || params : [];
+        for (const client of affected) {
+          client.connectionId = randomBytes(16).toString('hex');
+          client.pendingFeed = null;
+          if (verified) client.host = { id, host, port, status: 'Connected' };
+        }
+      }
     }
     if (method === 'web.get_hosts' && Array.isArray(result)) {
       this.knownHosts = result;
-    } else if (method === 'web.connect' && (Array.isArray(result) || result === true)) {
-      const [id, host, port] = this.knownHosts.find(entry => entry?.[0] === params[0]) || params;
-      this.host = { id, host, port, status: 'Connected' };
     }
     return result;
   }
@@ -226,8 +256,9 @@ class DelugeClient {
       throw error;
     }
   }
-  async upload(req) {
+  async upload(req, check = () => {}) {
     const raw = await bodyBuffer(req);
+    check();
     const response = await this.post('upload', req.headers['content-type'] || 'multipart/form-data', raw);
     const text = await response.text();
     if (!response.ok) throw new Error(`Deluge upload failed with HTTP ${response.status}.`);
@@ -501,7 +532,13 @@ async function route(req, res) {
     if (req.method === 'GET' && pathname === '/api/health') return send(res, 200, { ok: true, mode: DEMO ? 'demo' : 'live', version: VERSION });
     const session = !DEMO && pathname.startsWith('/api/') ? browserSession(req) : null;
     const client = session?.client;
-    if (req.method === 'GET' && pathname === '/api/session') return send(res, 200, DEMO ? demoSessionInfo() : await (client || new DelugeClient()).session());
+    if (req.method === 'GET' && pathname === '/api/session') {
+      if (DEMO) return send(res, 200, demoSessionInfo());
+      if (client && daemonChanges.has(client.baseUrl)) throw connectionBusy();
+      const result = await (client || new DelugeClient()).session();
+      if (client && session.client !== client) throw connectionBusy();
+      return send(res, 200, result, result.authenticated ? { [CONNECTION_HEADER]: client.connectionId } : {});
+    }
     if (req.method === 'POST' && pathname === '/api/session/connect') {
       if (DEMO) { demoSession = true; demoHostId ??= demoHosts.keys().next().value; return send(res, 200, demoSessionInfo()); }
       const input = await bodyJson(req);
@@ -510,12 +547,13 @@ async function route(req, res) {
       const candidate = new DelugeClient();
       candidate.baseUrl = normalizeUrl(input.url || client?.baseUrl || candidate.baseUrl);
       const result = await candidate.login(input.password, input.hostId);
-      return send(res, 200, result, signedIn(req, session, candidate));
+      return send(res, 200, result, { ...signedIn(req, session, candidate), [CONNECTION_HEADER]: candidate.connectionId });
     }
     if (req.method === 'POST' && pathname === '/api/session/disconnect') {
       if (DEMO) {
         demoSession = false;
       } else if (client?.cookie) {
+        checkConnection(req, session, client);
         await endWebSession(method => client.rpc(method));
         // In-flight RPCs can still refresh cookies on the old client, and another
         // tab can complete a new login while upstream logout is in progress.
@@ -529,9 +567,12 @@ async function route(req, res) {
     if (req.method === 'GET' && pathname === '/api/torrents') {
       if (DEMO) return await sendTorrentFeed(req, res, demoUpdate());
       if (!client?.cookie) return error(res, 401, 'Sign in to Deluge to view torrents.', { sessionExpired: true });
+      checkConnection(req, session, client);
       // Dashboard refreshes can supersede one another. Drop the upstream
       // read when that browser has left, without interrupting mutation RPCs.
-      const result = await client.torrentFeed(cancelReadOnClose(res));
+      let result;
+      try { result = await client.torrentFeed(cancelReadOnClose(res)); }
+      finally { checkConnection(req, session, client); }
       if (!res.destroyed) return await sendTorrentFeed(req, res, result);
       return;
     }
@@ -540,7 +581,17 @@ async function route(req, res) {
       if (!ALLOWED_METHODS.has(input.method) && !input.method.startsWith('label.')) return error(res, 400, `RPC method is not enabled: ${input.method}`);
       if (DEMO) return send(res, 200, { result: demoRpc(input.method, input.params) });
       if (!client?.cookie) return error(res, 401, 'Sign in to Deluge to use torrent controls.', { sessionExpired: true });
-      const result = await client.rpc(input.method, input.params, readOnlyRpc(input.method) ? cancelReadOnClose(res) : undefined);
+      checkConnection(req, session, client);
+      const readOnly = readOnlyRpc(input.method);
+      let result;
+      try {
+        result = await client.rpc(input.method, input.params, readOnly ? cancelReadOnClose(res) : undefined);
+      } finally {
+        // The tab performing the switch needs its new revision, including
+        // when Deluge rejected the target and the tab needs to restore it.
+        if (changesDaemon(input.method) && session.client === client) res.setHeader(CONNECTION_HEADER, client.connectionId);
+        if (readOnly) checkConnection(req, session, client);
+      }
       if (!res.destroyed) return send(res, 200, { result });
       return;
     }
@@ -552,8 +603,11 @@ async function route(req, res) {
         const files = form.getAll('file').filter(file => typeof file.name === 'string');
         return send(res, 200, { success: files.length > 0, files: files.map((file, index) => `/demo/${index}-${file.name}`) });
       }
+      checkConnection(req, session, client);
       if (!client || !await client.authenticated()) return error(res, 401, 'Your Deluge session expired. Sign in again.', { sessionExpired: true });
-      return send(res, 200, await client.upload(req));
+      const result = await client.upload(req, () => checkConnection(req, session, client));
+      checkConnection(req, session, client);
+      return send(res, 200, result);
     }
     if (pathname.startsWith('/api/')) return error(res, 404, 'API route not found.');
     if (req.method !== 'GET' && req.method !== 'HEAD') return error(res, 405, 'Method not allowed.');

@@ -8,6 +8,10 @@ test('move confirmation compares native paths and preserves distinct POSIX filen
   assert.equal(sameStoragePath('/store/a\\b', '/store/a/b'), false);
   assert.equal(sameStoragePath('D:\\Movies\\', 'd:/Movies'), true);
   assert.equal(sameStoragePath('\\\\server\\share\\archive', '//server/share/archive'), true);
+  assert.equal(sameStoragePath('//server/share/./archive', '\\\\server\\share\\archive'), true);
+  assert.equal(sameStoragePath('/store//releases/./movies/', '/store/releases/movies'), true);
+  assert.equal(sameStoragePath('/store/link/../archive', '/store/archive'), false);
+  assert.equal(sameStoragePath('D:\\', 'D:'), false);
   assert.equal(sameStoragePath('/', null), false);
 });
 
@@ -27,7 +31,7 @@ test('settings success requires readback from the connected daemon', async () =>
   };
   const change = { listen_ports: [50123, 50123], proxy: { type: 3, username: 'existing' } };
   assert.deepEqual(await saveDaemonConfig(rpc, change), { download_location: '/downloads', ...change });
-  assert.deepEqual(calls.map(([method]) => method), ['core.set_config', 'core.get_config']);
+  assert.deepEqual(calls.at(-1), ['core.get_config_values', [['listen_ports', 'proxy']]]);
   await assert.rejects(saveDaemonConfig(async () => config, { listen_ports: [60000, 60000] }), /did not apply: listen_ports/);
   await assert.rejects(saveDaemonConfig(async () => { throw new Error('Disconnected'); }, change), /Disconnected/);
 });

@@ -6,6 +6,7 @@ import {
   serializeRpcRequest,
   readRpcResponse,
   MAX_TORRENT_FILE_BYTES,
+  CONNECTION_HEADER,
   UI_KEYS,
 } from '../../server/hosted-contracts.mjs';
 
@@ -38,15 +39,39 @@ export const assetUrl = (resource) => {
   }
   return resource;
 };
-const request = (url, { signal, ...options } = {}) => {
+let companionConnection;
+let pendingSwitches = 0;
+let sessionAttempt = 0;
+const request = async (url, { signal, switchDaemon = false, ...options } = {}) => {
   const deadline = AbortSignal.timeout(60000);
-  return fetch(url, { ...options, signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+  const fetchOptions = { ...options, signal: signal ? AbortSignal.any([signal, deadline]) : deadline };
+  if (pluginMode()) return fetch(url, fetchOptions);
+  const establish = url === '/api/session' || url === '/api/session/connect';
+  const attempt = establish ? ++sessionAttempt : sessionAttempt;
+  const previous = companionConnection;
+  if (previous && !establish) fetchOptions.headers = { ...options.headers, [CONNECTION_HEADER]: previous };
+  if (switchDaemon) pendingSwitches++;
+  try {
+    const response = await fetch(url, fetchOptions);
+    if (attempt !== sessionAttempt || (!establish && previous !== companionConnection))
+      throw new Error('The Deluge connection changed.');
+    if (response.status === 409 && response.headers.get('x-deluge-deck-connection-changed') === '1') {
+      // A concurrent read from our own switch can arrive before its reply.
+      // The tab that initiated that switch already cleared its old dashboard.
+      if (switchDaemon || !pendingSwitches) window.dispatchEvent(new Event('deck-connection-changed'));
+      throw new Error('The Deluge connection changed.');
+    }
+    if (establish && response.ok) companionConnection = response.headers.get(CONNECTION_HEADER);
+    if (switchDaemon && response.headers.has(CONNECTION_HEADER)) companionConnection = response.headers.get(CONNECTION_HEADER);
+    return response;
+  } finally { if (switchDaemon) pendingSwitches--; }
 };
 
 export async function rpc(method, params = [], { signal } = {}) {
   const response = await request(endpoint(pluginMode() ? 'json' : '/api/rpc'), {
     method: 'POST',
     credentials: 'same-origin',
+    switchDaemon: method === 'web.connect' || method === 'web.disconnect',
     signal,
     headers: { 'content-type': 'application/json' },
     body: serializeRpcRequest({ method, params, id: Date.now() }),
@@ -134,10 +159,12 @@ export const api = {
       rememberHostedDaemon(null);
       return;
     }
+    const previous = companionConnection;
     const response = await request('/api/session/disconnect', { method: 'POST' });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.ok !== true)
       throw new Error(result?.error || 'The companion did not confirm sign-out.');
+    if (previous === companionConnection) companionConnection = null;
   },
   upload: async (files, onProgress, { signal } = {}) => {
     const paths = [];

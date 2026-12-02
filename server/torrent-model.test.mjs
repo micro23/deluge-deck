@@ -53,6 +53,14 @@ test('search can combine state, folder and title across companion and hosted sna
   assert.deepEqual(filterTorrents(library, 'all', 'Albums'), []);
 });
 
+test('choosing a complete daemon state excludes other states with the same prefix', () => {
+  const checking = { state: 'Checking' }, checkingResume = { state: 'Checking Resume Data' };
+  const library = [checking, checkingResume, { state: 'Error' }];
+  assert.deepEqual(filterTorrents(library, 'all', 'state:check'), [checking, checkingResume]);
+  assert.deepEqual(filterTorrents(library, 'all', 'state:"Checking"'), [checking]);
+  assert.deepEqual(filterTorrents(library, 'all', 'state:"Checking Resume Data"'), [checkingResume]);
+});
+
 test('queue sorting keeps unqueued torrents last in either direction and names sort naturally', () => {
   const library = [
     { queue: -1, name: 'Episode 10' }, { queue: 2, name: 'Episode 2' },

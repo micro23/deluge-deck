@@ -124,6 +124,11 @@ jobs:
       - if: runner.os != 'Linux'
         run: npx playwright install chromium
       - run: node scripts/verify-live-dashboard.mjs
+      - name: Check draft recovery and companion tabs
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/verify-reliability.mjs
+          node scripts/verify-companion-tabs.mjs
 
   publish:
     if: github.event_name == 'release'

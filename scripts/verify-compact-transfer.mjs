@@ -142,7 +142,8 @@ try {
       await page.getByRole('button', { name: 'Move storage…', exact: true }).click();
       const move = page.getByRole('dialog', { name: 'Move downloaded files' });
       const movePath = move.getByRole('textbox');
-      await movePath.fill('/new-destination');
+      const requestedFolder = '/./new-destination//';
+      await movePath.fill(requestedFolder);
       const moveButton = move.getByRole('button', { name: 'Move files', exact: true });
       await page.waitForFunction(bottom => {
         const button = document.querySelector('[aria-labelledby="move-storage-title"] button[type="submit"]');
@@ -152,7 +153,7 @@ try {
       }, keyboardBottom, { timeout: 3000 });
       await moveButton.click();
       await move.getByRole('alert').getByText(/Deluge declined the storage move/).waitFor();
-      assert.equal(await movePath.inputValue(), '/new-destination');
+      assert.equal(await movePath.inputValue(), requestedFolder);
       rejectMove = false;
       await moveButton.click();
       await move.getByRole('alert').getByText(/Current folder: \/original/).waitFor();

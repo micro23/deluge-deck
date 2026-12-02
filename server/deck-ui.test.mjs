@@ -533,7 +533,7 @@ test('top bar exposes complete global daemon operations and account controls', a
   assert.match(ui, /web\.get_hosts/);
   assert.match(ui, /web\.get_host_status/);
   assert.match(ui, /web\.disconnect/);
-  assert.match(ui, /connectDaemonHost\(rpc, target\.id\)/);
+  assert.match(ui, /connectDaemonHost\(managerRpc, target\.id\)/);
   assert.doesNotMatch(ui, /function PluginStatusModal/);
   assert.doesNotMatch(ui, /Plugin status/);
   assert.match(ui, /function AccountMenu/);
