@@ -40,7 +40,7 @@ function checkConnection(req, session, client) {
   if (session.client !== client || (client?.cookie && expected !== client.connectionId))
     throw Object.assign(new Error('The Deluge connection changed. Reopen the current library to continue.'), { status: 409, connectionChanged: true });
   if (!client?.cookie) return;
-  if (daemonChanges.has(client.baseUrl)) throw connectionBusy();
+  if (daemonChanges.has(client.switchScope)) throw connectionBusy();
 }
 
 const json = (value) => JSON.stringify(value);
@@ -103,6 +103,7 @@ function delugeEndpoint(baseUrl, resource) {
   // with URL semantics retains that base path rather than silently using /json.
   return new URL(resource, `${baseUrl}/`).toString();
 }
+const loopbackAliases = new Set(['localhost', 'localhost.', '127.0.0.1', '[::1]', '[::ffff:7f00:1]']);
 function safeOrigin(req) {
   try {
     const authority = new URL(`http://${req.headers.host || ''}`);
@@ -127,6 +128,11 @@ class DelugeClient {
   knownHosts = [];
   restoring = null;
   pendingFeed = null;
+  get switchScope() {
+    const url = new URL(this.baseUrl);
+    if (loopbackAliases.has(url.hostname)) url.hostname = 'localhost';
+    return url.href;
+  }
   get cookie() {
     return this.cookies.getCookieStringSync(delugeEndpoint(this.baseUrl, 'json'));
   }
@@ -147,9 +153,10 @@ class DelugeClient {
     if (!ALLOWED_METHODS.has(method) && !method.startsWith('label.')) throw new Error(`RPC method is not enabled: ${method}`);
     const writing = !readOnlyRpc(method);
     const switching = changesDaemon(method);
+    const scope = switching && this.switchScope;
     if (switching) {
-      if (daemonChanges.has(this.baseUrl)) throw connectionBusy();
-      daemonChanges.add(this.baseUrl);
+      if (daemonChanges.has(scope)) throw connectionBusy();
+      daemonChanges.add(scope);
     }
     if (writing) this.pendingFeed = null;
     let result;
@@ -161,18 +168,24 @@ class DelugeClient {
       // that action, including reads started while the write was in flight.
       if (writing) this.pendingFeed = null;
       if (switching) {
-        daemonChanges.delete(this.baseUrl);
+        daemonChanges.delete(scope);
         // Deluge Web shares its daemon connection across Web login cookies.
         const affected = new Set([this]);
         for (const session of sessions.values()) {
-          if (session.client.baseUrl === this.baseUrl) affected.add(session.client);
+          if (session.client.switchScope === scope) affected.add(session.client);
         }
         const verified = method === 'web.connect' && (result === true || (Array.isArray(result) && result.length > 0));
         const [id, host, port] = verified ? this.knownHosts.find(entry => entry?.[0] === params[0]) || params : [];
         for (const client of affected) {
           client.connectionId = randomBytes(16).toString('hex');
           client.pendingFeed = null;
-          if (verified) client.host = { id, host, port, status: 'Connected' };
+          if (client.baseUrl !== this.baseUrl) {
+            // IPv4 and IPv6 loopback can also serve separate WebUIs. Let the
+            // alias confirm its own connection when the user reopens it.
+            client.host = null;
+            client.connected = false;
+            client.methods = [];
+          } else if (verified) client.host = { id, host, port, status: 'Connected' };
         }
       }
     }
@@ -534,7 +547,7 @@ async function route(req, res) {
     const client = session?.client;
     if (req.method === 'GET' && pathname === '/api/session') {
       if (DEMO) return send(res, 200, demoSessionInfo());
-      if (client && daemonChanges.has(client.baseUrl)) throw connectionBusy();
+      if (client && daemonChanges.has(client.switchScope)) throw connectionBusy();
       const result = await (client || new DelugeClient()).session();
       if (client && session.client !== client) throw connectionBusy();
       return send(res, 200, result, result.authenticated ? { [CONNECTION_HEADER]: client.connectionId } : {});

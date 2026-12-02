@@ -337,10 +337,13 @@ test('a tab opened on another endpoint cannot read, alter, upload to or sign out
 });
 
 test('daemon switches guard other browser logins on that WebUI and issue the initiating tab a fresh revision', async t => {
-  const first = browser(), second = browser(), unrelated = browser();
+  const first = browser(), second = browser(), unrelated = browser(), alias = browser();
   const a = (await first.connect()).headers.get(CONNECTION_HEADER);
   const b = (await second.connect()).headers.get(CONNECTION_HEADER);
   const c = (await unrelated.connect(`${upstreamUrl}/other`)).headers.get(CONNECTION_HEADER);
+  const aliasUrl = upstreamUrl.replace('127.0.0.1', 'localhost') + '/deluge';
+  const aliasRevision = (await alias.connect(aliasUrl)).headers.get(CONNECTION_HEADER);
+  assert.ok(aliasRevision);
   let release;
   const started = new Promise(resolve => {
     heldRpc = { method: 'web.connect', respond: res => {
@@ -356,6 +359,7 @@ test('daemon switches guard other browser logins on that WebUI and issue the ini
   await started;
   assert.equal((await action(second, b, 'core.set_config', [{}])).status, 503);
   assert.equal((await action(second, b, 'web.disconnect')).status, 503);
+  assert.equal((await alias.request('/api/session')).status, 503);
   release();
   const switched = await switching;
   assert.equal(switched.status, 200);
@@ -365,9 +369,26 @@ test('daemon switches guard other browser logins on that WebUI and issue the ini
   assert.equal((await action(first, a, 'core.set_config', [{}])).status, 409);
   assert.equal((await action(first, revision, 'core.set_config', [{}])).status, 200);
   assert.equal((await action(unrelated, c, 'core.set_config', [{}])).status, 200);
+  assert.equal((await alias.request('/api/torrents', { headers: { [CONNECTION_HEADER]: aliasRevision } })).status, 409);
+  const aliasSession = await alias.request('/api/session');
+  assert.notEqual(aliasSession.headers.get(CONNECTION_HEADER), aliasRevision);
+  const restoredAlias = await aliasSession.json();
+  assert.equal(restoredAlias.delugeUrl, aliasUrl, 'the alias retains its original HTTP and cookie endpoint');
+  assert.equal(restoredAlias.host, null, 'an alias may point to a distinct listener');
   const reopened = await second.request('/api/session');
   assert.notEqual(reopened.headers.get(CONNECTION_HEADER), b);
   assert.equal((await reopened.json()).host.id, 'online');
+});
+
+test('loopback switch scope preserves scheme, port and WebUI path', () => {
+  const client = new DelugeClient();
+  const scope = url => { client.baseUrl = url; return client.switchScope; };
+  const shared = scope('http://localhost:8112/deluge');
+  for (const host of ['localhost.', '127.0.0.1', '[::1]', '[::ffff:127.0.0.1]'])
+    assert.equal(scope(`http://${host}:8112/deluge`), shared);
+  for (const distinct of ['https://localhost:8112/deluge', 'http://localhost:8113/deluge',
+    'http://localhost:8112/other', 'http://example.test:8112/deluge'])
+    assert.notEqual(scope(distinct), shared);
 });
 
 test('session expiry during daemon discovery returns a signed-out companion session', async t => {
