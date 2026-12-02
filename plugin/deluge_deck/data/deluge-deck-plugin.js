@@ -294,7 +294,10 @@ const prepareCategoryNavigation = preferences => {
 const layoutNativePreferences = (preferences) => {
   const element = preferences.getEl?.()?.dom;
   const navigation = preferences.items?.get?.(0);
-  const width = preferences.getWidth?.() || window.innerWidth;
+  // Ext can report its old desktop size during a resize, while CSS has
+  // already fitted the dialog to the phone. Use the painted width as well.
+  const width = Math.min(window.innerWidth, window.visualViewport?.width || Infinity,
+    element?.getBoundingClientRect().width || preferences.getWidth?.() || Infinity);
   prepareCategoryNavigation(preferences);
   if (width < 600 && preferences.body && navigation && preferences.configPanel) {
     element?.classList.add('deck-preferences-compact');
@@ -312,6 +315,7 @@ const layoutNativePreferences = (preferences) => {
   }
 };
 const fittedPreferences = new WeakSet();
+const observedPreferenceWindows = new WeakSet();
 let nativeOpener;
 let inertDeckRoots = [];
 const showNativePreferences = () => {
@@ -374,7 +378,7 @@ const showNativePreferences = () => {
       element.style.removeProperty('visibility');
     }
     const viewport = window.visualViewport;
-    const width = Math.min(800, (viewport?.width || window.innerWidth) - 24);
+    const width = Math.min(800, Math.min(viewport?.width || Infinity, window.innerWidth) - 24);
     const height = Math.min(720, (viewport?.height || window.innerHeight) - 24);
     // Let Ext measure the same dimensions CSS paints, including nested plugin layouts.
     const navigation = preferences.items?.get?.(0);
@@ -404,6 +408,17 @@ const showNativePreferences = () => {
     preferences.show();
   }
   fitAndReveal();
+  const element = preferences.getEl?.()?.dom;
+  if (window.ResizeObserver && element && !observedPreferenceWindows.has(element)) {
+    // CSS, Ext layout, and the visual viewport can settle on different
+    // frames. Reconcile from the actual dialog after its size changes.
+    const observer = new ResizeObserver(() => {
+      if (preferences.isVisible?.()) layoutNativePreferences(preferences);
+    });
+    observer.observe(element);
+    observedPreferenceWindows.add(element);
+    preferences.on?.('destroy', () => observer.disconnect(), null, { single: true });
+  }
   requestAnimationFrame(() => {
     if (preferences.isVisible?.()) fitAndReveal();
   });
@@ -412,8 +427,9 @@ const showNativePreferences = () => {
 window.__DELUGE_DECK_SHOW_NATIVE_PREFERENCES__ = showNativePreferences;
 let nativeResizeFrame;
 const resizeNativePreferences = () => {
-  cancelAnimationFrame(nativeResizeFrame);
+  if (nativeResizeFrame) return;
   nativeResizeFrame = requestAnimationFrame(() => {
+    nativeResizeFrame = 0;
     if (window.deluge?.preferences?.isVisible?.()) showNativePreferences();
   });
 };
