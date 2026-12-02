@@ -99,6 +99,26 @@ class HistoryTests(unittest.TestCase):
             for span in (7200000, 3 * module.DAY):
                 self.assertEqual(history.query(104000, span)['samples'], [[104000, 200, 100]])
 
+    def test_clock_rollback_across_restart_keeps_only_elapsed_samples_in_the_current_bucket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / 'history.json'
+            for future in (30000, 80000, 920000):
+                with self.subTest(future=future):
+                    history = module.SpeedHistory()
+                    history.add(1000, 1000, 100)
+                    history.add(future, 800, 80)
+                    history.save(snapshot)
+                    restored = module.SpeedHistory()
+                    restored.load(snapshot, 20000)
+                    for span in (7200000, 3 * module.DAY):
+                        self.assertEqual(restored.query(20000, span)['samples'], [[1000, 1000, 100]])
+                    restored.add(21000, 0, 0)
+                    restored.save(snapshot)
+                    again = module.SpeedHistory()
+                    again.load(snapshot, 22000)
+                    for span in (7200000, 3 * module.DAY):
+                        self.assertEqual(again.query(22000, span)['samples'], [[21000, 500, 50]])
+
     def test_full_retention_snapshot_reloads_within_file_limit(self):
         history = module.SpeedHistory()
         now = 1800000000000

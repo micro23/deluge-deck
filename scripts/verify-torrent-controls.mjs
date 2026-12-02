@@ -22,6 +22,7 @@ const reset = () => {
   torrents = Object.fromEntries(names.map((name, index) => [String(index), {
     name, state: ['Downloading', 'Seeding', 'Paused'][index],
     progress: index === 1 ? 100 : 25, total_size: 1000, queue: index,
+    ratio: [-1, 4.1, null][index], eta: [150 * 86400, 7200, 0][index],
   }]));
   calls = [];
   failNext = false;
@@ -106,6 +107,8 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}${pathname}`);
     await page.getByRole('checkbox', { name: `Select ${names[0]}`, exact: true }).waitFor();
+    assert.equal(await page.getByRole('cell', { name: 'Infinite share ratio', exact: true }).innerText(), '∞');
+    assert.equal(await page.getByRole('cell', { name: 'Share ratio unavailable', exact: true }).innerText(), '—');
     const contextMenusBlocked = await page.evaluate(() =>
       ['.app-shell', '.sidebar', '.workspace', '.search-wrap input', 'tbody tr'].map(selector => {
         const target = document.querySelector(selector);
@@ -180,6 +183,8 @@ try {
     assert.ok(await field.evaluate(input => input === document.activeElement && input.selectionStart === 0 && input.selectionEnd === input.value.length));
     await page.setViewportSize({ width: 320, height: 568 });
     await page.locator('.mobile-transfers').waitFor();
+    const phoneMetrics = page.locator('.mobile-transfer-open').first();
+    assert.match(await phoneMetrics.getAttribute('aria-description'), /Size .+\. Infinite share ratio\. ETA 150d 0h\./);
     const bounds = await fallback.boundingBox();
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 321 && bounds.y >= 0 && bounds.y + bounds.height <= 569);
     await page.keyboard.press('Escape');
@@ -203,6 +208,7 @@ try {
     assert.ok(resultBox.x >= 0 && resultBox.x + resultBox.width <= 321 && resultBox.y >= 0 && resultBox.y + resultBox.height <= 569);
     await mobileResult.click();
     await page.getByRole('dialog', { name: 'Torrent details' }).getByRole('heading', { name: names[1] }).waitFor();
+    await page.getByText('2h 0m until share ratio target', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Close details' }).click();
     assert.ok(await mobileFinderButton.evaluate(button => button === document.activeElement));
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -348,7 +354,7 @@ try {
     assert.equal(await page.getByRole('checkbox', { name: `Select ${names[2]}`, exact: true }).isChecked(), false);
 
     await page.getByRole('button', { name: /^Downloading, \d+ torrents$/ }).click();
-    await select(0);
+    assert.ok(await page.getByRole('checkbox', { name: `Select ${names[0]}`, exact: true }).isChecked(), 'A matching selection survives the status filter');
     await select(2);
     // A daemon update can remove a selected row while its actions are open.
     await page.getByRole('button', { name: `Actions for ${names[2]}`, exact: true }).click();
@@ -359,7 +365,8 @@ try {
     assert.ok(await page.getByRole('button', { name: `Actions for ${names[1]}`, exact: true }).evaluate(button => button === document.activeElement));
     assert.equal(await page.locator('.bulk-count').innerText(), '1 selected');
     await page.getByRole('button', { name: /^All torrents, \d+ torrents$/ }).click();
-    await select(0);
+    assert.ok(await page.getByRole('checkbox', { name: `Select ${names[0]}`, exact: true }).isChecked());
+    assert.equal(await page.getByRole('checkbox', { name: `Select ${names[2]}`, exact: true }).isChecked(), false, 'A previously hidden transfer stays unselected');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('.mobile-transfers').waitFor();
     const phoneActions = page.getByRole('button', { name: `Actions for ${names[0]}`, exact: true });

@@ -171,15 +171,19 @@ class SpeedHistory:
                     # Restore the accumulator and remove its compatibility snapshot.
                     rows.pop()
                     self.pending[i] = bucket
-        else:
-            # Version-1 files from before accumulator persistence contain a
-            # snapshot of the last unfinished bucket in each aggregate tier.
-            for i, (step, _) in enumerate(TIERS[1:]):
+        # A restart can move the daemon clock into a bucket that the snapshot
+        # had already closed, or before the last sample of its pending bucket.
+        # Raw retention covers every coarse bucket. Reconstruct the current
+        # one after dropping future samples, including for older snapshots.
+        for i, (step, _) in enumerate(TIERS[1:]):
+            if self.pending[i] is not None:
+                continue
+            bucket = self._raw_bucket(now // step, step)
+            if bucket:
                 rows = self.rows[i + 1]
-                bucket = self._raw_bucket(now // step, step)
-                if rows and bucket and average(rows[-1]) == average(aggregate_row(bucket)):
+                while rows and rows[-1][0] // step == bucket[0]:
                     rows.pop()
-                    self.pending[i] = bucket
+                self.pending[i] = bucket
 
     def save(self, path):
         # mkstemp creates a private file and cannot follow an attacker-made .tmp.

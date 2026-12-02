@@ -80,6 +80,27 @@ function browser() {
   };
 }
 
+test('an invalid companion default can be corrected in the sign-in form without restarting', async t => {
+  const configured = process.env.DELUGE_URL;
+  process.env.DELUGE_URL = 'http//deluge.local:8112';
+  t.after(() => {
+    if (configured === undefined) delete process.env.DELUGE_URL;
+    else process.env.DELUGE_URL = configured;
+  });
+  const user = browser();
+  const initial = await user.request('/api/session');
+  assert.equal(initial.status, 200);
+  const signedOut = await initial.json();
+  assert.equal(signedOut.authenticated, false);
+  assert.equal(signedOut.delugeUrl, '');
+  assert.match(signedOut.sessionMessage, /address/i);
+  const res = await user.connect();
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).delugeUrl, `${upstreamUrl}/deluge`);
+  assert.ok((await user.logout()).ok);
+  assert.equal((await user.session()).delugeUrl, `${upstreamUrl}/deluge`);
+});
+
 test('live companion discovers an online daemon, uses reverse-proxy paths, and isolates login cookies', async () => {
   const { connect } = browser();
   connected = false;

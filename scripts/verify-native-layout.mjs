@@ -20,6 +20,38 @@ try {
     return document.activeElement.matches('.deck-native-category') && scrollX === 0 && scrollY === 0
       && r && r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
   }, null, { timeout:3000 });
+  const pluginTitle = 'Réglages étendus';
+  const initialCategory = await page.evaluate(() => deluge.preferences.currentPage);
+  await page.evaluate(title => {
+    const preferences = deluge.preferences;
+    preferences.addPage(new Ext.Panel({ title:'Catégorie temporaire' }));
+    preferences.addPage(new Ext.Panel({ title, html:'<button type="button">Plugin action</button>' }));
+  }, pluginTitle);
+  const mobileCategory = page.getByRole('combobox', { name:'Settings category' });
+  await mobileCategory.selectOption(pluginTitle);
+  assert.equal(await page.evaluate(() => deluge.preferences.currentPage), pluginTitle);
+  await page.setViewportSize({ width:1280, height:900 });
+  const desktopCategories = page.getByRole('listbox', { name:'Settings categories' });
+  await desktopCategories.getByRole('option', { name:pluginTitle, selected:true }).waitFor();
+  await page.evaluate(() => {
+    const preferences = deluge.preferences;
+    preferences.removePage(preferences.pages['Catégorie temporaire']);
+  });
+  await desktopCategories.press('Home');
+  await desktopCategories.press('End');
+  assert.ok(await page.evaluate(title => deluge.preferences.configPanel.getLayout().activeItem === deluge.preferences.pages[title], pluginTitle),
+    'Keyboard navigation activates the plugin card after an earlier plugin is removed');
+  await page.evaluate(() => { deluge.preferences.addPage(new Ext.Panel({ title:'Catégorie suivante' })); });
+  await desktopCategories.getByRole('option', { name:'Catégorie suivante' }).waitFor();
+  const categoryIds = await desktopCategories.getByRole('option').evaluateAll(options => options.map(option => option.id));
+  assert.equal(new Set(categoryIds).size, categoryIds.length, 'New categories have distinct active-descendant IDs');
+  await page.evaluate(() => deluge.preferences.removePage(deluge.preferences.pages['Catégorie suivante']));
+  await page.getByRole('button', { name:'Plugin action', exact:true }).focus();
+  await page.evaluate(title => deluge.preferences.removePage(deluge.preferences.pages[title]), pluginTitle);
+  await desktopCategories.getByRole('option', { name:initialCategory, selected:true }).waitFor();
+  assert.ok(await desktopCategories.evaluate(control => control === document.activeElement));
+  await page.waitForFunction(title => !Array.from(document.querySelector('.deck-native-category').options)
+    .some(option => option.value === title), pluginTitle);
   let count = 0;
   for (const [width, height] of [[1280,900],[768,700],[390,844],[320,568],[844,390]]) {
     await page.setViewportSize({ width, height });

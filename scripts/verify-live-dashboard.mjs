@@ -509,6 +509,22 @@ try {
       }
       assert.deepEqual(await rpc('core.remove_torrents', [[a.hash, b.hash], false]), []);
       console.log(`${native ? 'Hosted' : 'Companion'} retained two same-name torrents, excluded their identical copy, and confirmed native priorities [0,0,4] and [7,0,7].`);
+
+      const collisionPaths = [['Café.mkv'], ['café.mkv'], ['Café.mkv'], ['Cafe\u0301.mkv'], ['book'], ['book', 'index.txt']];
+      const collisionRoot = 'deck-file-collisions';
+      const string = value => `${Buffer.byteLength(value)}:${value}`;
+      const entries = collisionPaths.map(parts => `d6:lengthi1e4:pathl${parts.map(string).join('')}ee`).join('');
+      const info = Buffer.from(`d5:filesl${entries}e4:name${string(collisionRoot)}12:piece lengthi16384e6:pieces20:${'c'.repeat(20)}e`);
+      const collisionHash = createHash('sha1').update(info).digest('hex');
+      const torrentBytes = Buffer.concat([Buffer.from('d4:info'), info, Buffer.from('e')]);
+      await addFixture(page, 'collision-paths.torrent', torrentBytes, 'Café.mkv', 'café.1.mkv', 'book.1');
+      const nativeFiles = await until(async () => {
+        const status = await rpc('core.get_torrent_status', [collisionHash, ['files', 'file_priorities']]);
+        return status.file_priorities?.join(',') === '4,0,4,4,0,4' && status;
+      }, 'native priorities for collision-resolved filenames');
+      assert.deepEqual(nativeFiles.files.map(file => file.path), ['Café.mkv', 'café.1.mkv', 'Café.2.mkv', 'Cafe\u0301.mkv', 'book.1', 'book/index.txt'].map(name => collisionRoot + '/' + name));
+      assert.deepEqual(await rpc('core.remove_torrents', [[collisionHash], false]), []);
+      console.log(`${native ? 'Hosted' : 'Companion'} previewed native Unicode collision names and confirmed the selected file indexes.`);
     }
     assert.deepEqual(errors, []);
     pages.push(page);

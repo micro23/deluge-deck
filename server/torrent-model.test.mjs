@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTorrentSorter, filterTorrents, knownEta, knownSwarmCount, mapTorrents, sortTorrents } from '../src/app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatShareRatio, knownEta, knownSwarmCount, mapTorrents, sortTorrents } from '../src/app/torrent-model.js';
 
 test('identical polling feeds preserve snapshots even when hash enumeration changes', () => {
   const torrents = { a: { queue: 0, state: 'Paused', name: 'A' }, b: { queue: 1, state: 'Seeding', name: 'B' } };
@@ -104,12 +104,19 @@ test('live sorting updates row snapshots and preserves stable ordering across qu
 
 test('unknown ETAs and tracker totals sort last in both directions, preserving a reported zero', () => {
   assert.deepEqual([-1, 0, '6', null, '', undefined].map(knownSwarmCount), [null, 0, 6, null, null, null]);
-  assert.deepEqual([-1, 0, 12, 8639999, 8640000, Infinity].map(knownEta), [null, null, 12, 8639999, null, null]);
-  for (const [key, values] of [['eta', [0, 20, 10, 8640000]], ['total_seeds', [-1, 4, 0, null]], ['total_peers', [-1, 4, 0, null]]]) {
+  assert.deepEqual([-1, 0, 12, 8640000, 31557599, 31557600, Infinity].map(knownEta), [null, null, 12, 8640000, 31557599, null, null]);
+  for (const [key, values] of [['eta', [0, 31557599, 10, 31557600]], ['total_seeds', [-1, 4, 0, null]], ['total_peers', [-1, 4, 0, null]]]) {
     const rows = values.map(value => ({ [key]: value }));
     assert.deepEqual(sortTorrents(rows, { key, direction: 1 }), [rows[2], rows[1], rows[0], rows[3]]);
     assert.deepEqual(sortTorrents(rows, { key, direction: -1 }), [rows[1], rows[2], rows[0], rows[3]]);
   }
+});
+
+test('share ratios distinguish infinity, finite zero and a missing value in both sort directions', () => {
+  const rows = [null, 0, 2.5, -1, ' ', '-2', '1.25'].map(ratio => ({ ratio }));
+  assert.deepEqual(rows.map(row => formatShareRatio(row.ratio)), ['—', '0.00', '2.50', '∞', '—', '—', '1.25']);
+  assert.deepEqual(sortTorrents(rows, { key: 'ratio', direction: 1 }).map(row => row.ratio), [0, '1.25', 2.5, -1, null, ' ', '-2']);
+  assert.deepEqual(sortTorrents(rows, { key: 'ratio', direction: -1 }).map(row => row.ratio), [-1, 2.5, '1.25', 0, null, ' ', '-2']);
 });
 
 test('a single rate update does not compare names across the library', () => {

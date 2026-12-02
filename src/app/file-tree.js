@@ -1,6 +1,7 @@
 const wanted = file => Number(file.priority ?? 4) !== 0;
 const nativeIndex = (file, position) => file.index == null || file.index === '' ? position : Number(file.index);
 const delugePriorityLevels = [0, 1, 1, 1, 4, 7, 7, 7];
+const searchKey = text => text.normalize('NFC').toLowerCase();
 
 export function displayFilePriority(priority) {
   return delugePriorityLevels[Number(priority ?? 4)] ?? 4;
@@ -28,13 +29,13 @@ export function buildFileTree(files) {
       if (wanted(file)) folder.wantedCount += 1;
       parent = folder;
     }
-    parent.children.push({ type: 'file', name, file, index, searchText: String(file.path).toLowerCase() });
+    parent.children.push({ type: 'file', name, file, index, searchText: searchKey(String(file.path)) });
   });
   return root;
 }
 
 export function browseFiles(tree, query, collapsed, priorityFilter = 'all') {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = searchKey(query.trim()).split(/\s+/).filter(Boolean);
   const filtering = terms.length || priorityFilter !== 'all';
   const rows = [];
   const indexes = [];

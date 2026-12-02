@@ -4,14 +4,16 @@ import { rpc } from './api.js';
 import { createPoller } from '../../server/polling.mjs';
 import { storage } from './storage.js';
 import { formatBytes } from '../../server/hosted-contracts.mjs';
-const rate = n => `${formatBytes(Math.max(0, Number(n) || 0))}/s`;
-const limit = n => Number(n) >= 0 ? `${n} KiB/s limit` : 'No limit';
+const reportedNumber = n => (typeof n === 'number' || typeof n === 'string' && n.trim()) && Number.isFinite(Number(n));
+const rate = n => reportedNumber(n) && Number(n) >= 0 ? `${formatBytes(n)}/s` : '—';
+const limit = n => !reportedNumber(n) ? 'Limit unavailable' : Number(n) >= 0 ? `${n} KiB/s limit` : 'No limit';
 
 export function DarkhandSwitches({ layout, setLayout }) {
   return <div className="dh-switches">{[['stats', 'Stats', ['above', 'below']], ['details', 'Details', ['right', 'bottom']]].map(([key, label, values]) => <div key={key} role="group" aria-label={`${label} placement`}><span>{label}</span><div>{values.map(value => <button key={value} aria-pressed={layout[key] === value} onClick={() => setLayout(current => ({ ...current, [key]: value }))}>{value[0].toUpperCase() + value.slice(1)}</button>)}</div></div>)}</div>;
 }
 
 const chartTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const chartTimeWithSeconds = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const chartZonedTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
 const chartDateTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const chartDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
@@ -20,11 +22,17 @@ const SpeedPlot = memo(function SpeedPlot({ samples, minutes, clock, interval })
   const id = useId().replaceAll(':', '');
   const start = clock - minutes * 60000;
   const rows = samples.filter(row => row[0] >= start && row[0] <= clock);
-  const max = Math.max(1, ...rows.flatMap(row => [row[1], row[2]])) * 1.2;
+  let peakDown = 0;
+  let peakUp = 0;
+  for (const [, down, up] of rows) {
+    peakDown = Math.max(peakDown, down);
+    peakUp = Math.max(peakUp, up);
+  }
+  const max = Math.max(1, peakDown, peakUp) * 1.2;
   const segments = [];
   let previous;
-  for (const [time, down, up] of rows) {
-    if (previous === undefined || time - previous > interval * 2.5) segments.push([]);
+  for (const [time, down, up, interrupted] of rows) {
+    if (previous === undefined || interrupted || time - previous > interval * 2.5) segments.push([]);
     previous = time;
     segments.at(-1).push([
       ((time - start) / (clock - start) * 700).toFixed(2),
@@ -37,10 +45,13 @@ const SpeedPlot = memo(function SpeedPlot({ samples, minutes, clock, interval })
     `${paths[0][i]}L${points.at(-1)[0]},110L${points[0][0]},110Z`).join(' ');
   const isolated = segments.filter(points => points.length === 1).map(points => points[0]);
   const clockChanges = new Date(start).getTimezoneOffset() !== new Date(clock).getTimezoneOffset();
-  const axis = minutes > 2880 ? chartDate : minutes >= 1440 ? chartDateTime : clockChanges ? chartZonedTime : chartTime;
+  const axis = minutes > 2880 ? chartDate : minutes >= 1440 ? chartDateTime
+    : minutes === 1 ? chartTimeWithSeconds : clockChanges ? chartZonedTime : chartTime;
   return <div className="dh-plot"><span>{rate(max)}</span>
     <svg viewBox="0 0 700 125" preserveAspectRatio="none" role="img"
-      aria-label={`${minutes} minutes of download and upload speeds; ${rows.length ? 'gaps indicate missing samples' : 'no samples in this range'}`}>
+      aria-label={`${minutes} minutes of download and upload speeds. ${rows.length
+        ? `Highest plotted download ${rate(peakDown)}, upload ${rate(peakUp)}. Gaps indicate missing samples.`
+        : 'No samples in this range.'}`}>
       <defs><linearGradient id={`${id}-fill`} x1="0" y1="0" x2="0" y2="1">
         <stop stopColor="#3ecf8e" stopOpacity=".15" /><stop offset="1" stopColor="#3ecf8e" stopOpacity="0" />
       </linearGradient></defs>
@@ -57,29 +68,17 @@ const SpeedPlot = memo(function SpeedPlot({ samples, minutes, clock, interval })
   </div>;
 });
 
-export function DarkhandOverview({ stats, counts, onPreferences, fresh, sourceKey, daemonConnected }) {
+export function DarkhandOverview({ stats, counts, browserSamples, onPreferences, fresh, sourceKey, daemonConnected }) {
   const [minutes, setMinutes] = useState(() => {
     const n = Number(storage.getItem('deck-darkhand-chart-minutes'));
     return Number.isInteger(n) && n >= 1 && n <= 129600 ? n : 5;
   });
-  const [samples, setSamples] = useState([]);
-  const [interval, setIntervalValue] = useState(2000);
-  const [clock, setClock] = useState(Date.now());
+  const [recording, setRecording] = useState(null);
   const [historySource, setHistorySource] = useState('browser');
-  const session = useRef([]);
   useEffect(() => { storage.setItem('deck-darkhand-chart-minutes', minutes); }, [minutes]);
-  useEffect(() => { session.current = []; setSamples([]); }, [sourceKey]);
-  useEffect(() => {
-    if (!fresh || !Number.isFinite(stats.download_rate) || !Number.isFinite(stats.upload_rate)) return;
-    const now = Date.now();
-    session.current = [...session.current, [now, Number(stats.download_rate) || 0, Number(stats.upload_rate) || 0]].filter(row => row[0] >= now - 3600000).slice(-2400);
-    if (historySource === 'browser') { setSamples(session.current); setClock(now); }
-  }, [stats, fresh]);
   useEffect(() => {
     setHistorySource('browser');
-    setSamples(session.current);
-    setClock(Date.now());
-    setIntervalValue(15000);
+    setRecording(null);
     if (!daemonConnected) return undefined;
     const controller = new AbortController();
     const regularDelay = minutes > 60 ? 60000 : 5000;
@@ -92,10 +91,9 @@ export function DarkhandOverview({ stats, counts, onPreferences, fresh, sourceKe
             !Number.isFinite(new Date(result.now).getTime()) || !Number.isFinite(result.interval) || result.interval <= 0)
           throw new Error('History unavailable');
         if (controller.signal.aborted) return;
-        setSamples(result.samples.filter(row => Array.isArray(row) && row.length === 3 &&
-          row.every(value => Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER)).slice(-1200));
-        setIntervalValue(Math.max(2000, result.interval));
-        setClock(result.now);
+        const samples = result.samples.filter(row => Array.isArray(row) && row.length === 3 &&
+          row.every(value => Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER)).slice(-1200);
+        setRecording({ samples, interval: Math.max(2000, result.interval), clock: result.now });
         received = true;
         retryDelay = regularDelay;
         setHistorySource('daemon');
@@ -103,7 +101,14 @@ export function DarkhandOverview({ stats, counts, onPreferences, fresh, sourceKe
         if (controller.signal.aborted) return;
         // Deluge Web reports "Unknown method" when the optional core plugin
         // is disabled. A range change or a returning tab can recheck sooner.
-        retryDelay = error.message === 'Unknown method' ? 300000 : Math.min(60000, retryDelay * 2);
+        if (error.message === 'Unknown method') {
+          received = false;
+          retryDelay = 300000;
+          setRecording(null);
+          setHistorySource('browser');
+          return;
+        }
+        retryDelay = Math.min(60000, retryDelay * 2);
         // Keep the graph and its timestamp for this daemon and range during
         // a transient read failure. A later successful poll replaces both.
         if (received) setHistorySource('stale');
@@ -115,9 +120,12 @@ export function DarkhandOverview({ stats, counts, onPreferences, fresh, sourceKe
     document.addEventListener('visibilitychange', wake);
     return () => { controller.abort(); poller.stop(); document.removeEventListener('visibilitychange', wake); };
   }, [minutes, sourceKey, daemonConnected]);
+  const samples = recording?.samples ?? browserSamples;
+  const clock = recording?.clock ?? browserSamples.at(-1)?.[0] ?? Date.now();
+  const interval = recording?.interval ?? 15000;
   const historyNote = historySource === 'stale' ? 'Daemon history · update interrupted, retrying'
     : historySource === 'daemon' ? 'Daemon history · recorded while your browser is closed'
-    : 'Browser history · recorded in this tab';
+    : 'Browser history · recorded in this tab' + (minutes > 60 ? ' · latest hour only' : '');
   const fields = [
     [ArrowDown, 'Download', rate(stats.download_rate), limit(stats.max_download), 'down'],
     [ArrowUp, 'Upload', rate(stats.upload_rate), limit(stats.max_upload), 'up'],

@@ -177,11 +177,19 @@ async function verifyOptionalHistoryPolling(browser, url, hosted) {
   const page = await browser.newPage();
   try {
     await page.clock.install();
-    await page.addInitScript(() => localStorage.setItem('deck-theme', 'darkhand'));
+    await page.addInitScript(() => localStorage.setItem('deck-theme', 'forest'));
+    const measuredFeed = { ...feed, stats: { download_rate: 4096, upload_rate: 128 } };
+    let interrupted = false;
+    const sendFeed = route => interrupted
+      ? route.fulfill({ status:503, json:{ error:'Chart fixture temporarily offline' } })
+      : route.fulfill({ json: hosted ? { result: measuredFeed } : measuredFeed });
+    if (!hosted) await page.route('**/api/torrents', sendFeed);
     let historyCalls = 0;
     let installed = false;
     await page.route(hosted ? '**/deluge/json' : '**/api/rpc', async route => {
-      if (route.request().postDataJSON().method !== 'delugedeck.get_speed_history') return route.continue();
+      const method = route.request().postDataJSON().method;
+      if (hosted && method === 'web.update_ui') return sendFeed(route);
+      if (method !== 'delugedeck.get_speed_history') return route.continue();
       historyCalls++;
       if (installed) return route.fulfill({ json: { result: { now: Date.now(), interval: 2000, samples: [] } } });
       return route.fulfill(hosted ? { json: { error: { code: 2, message: 'Unknown method' } } }
@@ -190,8 +198,21 @@ async function verifyOptionalHistoryPolling(browser, url, hosted) {
     const missing = page.waitForResponse(response => response.request().method() === 'POST' &&
       response.request().postDataJSON()?.method === 'delugedeck.get_speed_history');
     await page.goto(url);
+    await page.locator('tr[data-virtual-index]').first().waitFor();
+    for (let i = 0; i < 3; i++) {
+      const update = page.waitForResponse(response => hosted
+        ? response.request().method() === 'POST' && response.request().postDataJSON()?.method === 'web.update_ui'
+        : response.url().endsWith('/api/torrents'));
+      await page.clock.fastForward(6000);
+      await (await update).finished();
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    }
+    await page.keyboard.press('d');
     await (await missing).finished();
     await page.getByText(/Browser history · recorded in this tab/).waitFor();
+    const line = page.locator('.dh-plot path[stroke="#3ecf8e"]');
+    assert.ok(((await line.getAttribute('d')).match(/[ML]/g) || []).length >= 3,
+      'the chart includes samples collected in another theme');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
     await page.clock.fastForward(65000);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
@@ -200,7 +221,64 @@ async function verifyOptionalHistoryPolling(browser, url, hosted) {
     await page.clock.fastForward(300000);
     await page.getByText(/Daemon history · recorded while your browser is closed/).waitFor();
     assert.equal(historyCalls, 2, 'the recorder is discovered automatically after enabling the plugin');
+    installed = false;
+    await page.clock.fastForward(6000);
+    await page.getByText(/Browser history · recorded in this tab/).waitFor();
+    assert.ok((await line.getAttribute('d')).length > 0, 'disabling the recorder returns to live browser samples');
+    const beforeGap = ((await line.getAttribute('d')).match(/M/g) || []).length;
+    const wake = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    interrupted = true;
+    await wake();
+    await page.getByText(/Reconnecting to Deluge/).waitFor();
+    interrupted = false;
+    await page.clock.fastForward(2000);
+    await wake();
+    await page.waitForFunction(previous => {
+      const path = document.querySelector('.dh-plot path[stroke="#3ecf8e"]').getAttribute('d');
+      return (path.match(/M/g) || []).length > previous;
+    }, beforeGap);
+    await page.locator('.dh-chart summary').click();
+    await page.getByRole('spinbutton', { name:'Minutes (up to 90 days)' }).fill('1');
+    await page.locator('.dh-chart').getByRole('button', { name:'Apply' }).click();
+    assert.equal(new Set(await page.locator('.dh-axis span').allTextContents()).size, 3, 'one-minute ticks include seconds');
   } finally { await page.close(); }
+}
+async function verifyRollbackHistory(browser, url) {
+  const page = await browser.newPage({ viewport:{ width:1440, height:900 } });
+  const originalStats = [feed.stats, otherFeed.stats];
+  try {
+    daemon = 'host-id';
+    blockPreviousHost = false;
+    rejectedTransport = false;
+    feed.stats = { download_rate:8192, upload_rate:0 };
+    otherFeed.stats = { download_rate:4096, upload_rate:0 };
+    await page.addInitScript(() => localStorage.setItem('deck-theme', 'darkhand'));
+    await page.goto(url);
+    const chart = peak => page.getByRole('img', { name:new RegExp('Highest plotted download ' + peak) });
+    const manager = page.getByRole('dialog', { name:'Connection manager' });
+    const open = async () => {
+      await page.getByRole('button', { name:'Open global session controls' }).click();
+      await page.getByRole('button', { name:/Connection manager/ }).click();
+    };
+    await chart('8.0 KB/s').waitFor();
+    await open();
+    await manager.getByRole('button', { name:/^other\.test.*Online/ }).click();
+    await chart('4.0 KB/s').waitFor();
+    assert.equal(await chart('8.0 KB/s').count(), 0, 'A successful switch clears the previous daemon’s peak');
+    await open();
+    await manager.getByRole('button', { name:/^other\.test.*Connected/ }).waitFor();
+    otherFeed.stats = { download_rate:512, upload_rate:0 };
+    await manager.getByRole('button', { name:/^failed\.test.*Online/ }).click();
+    await manager.getByText(/could not connect.*Connected to username@other\.test/).waitFor();
+    await manager.getByRole('button', { name:'Close connection manager' }).click();
+    await page.locator('.dh-chart-legend').getByText('512 B/s', { exact:true }).waitFor();
+    await chart('4.0 KB/s').waitFor();
+    const line = await page.locator('.dh-plot path[stroke="#3ecf8e"]').getAttribute('d');
+    assert.ok((line.match(/M/g) || []).length >= 2, 'The restored history marks the switch interruption');
+  } finally {
+    [feed.stats, otherFeed.stats] = originalStats;
+    await page.close();
+  }
 }
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
@@ -544,6 +622,7 @@ try {
     for (const [filename, bytes, error] of [
       ['unordered.torrent', 'd4:infod9:file treed1:z' + v2Leaf + '1:a' + v2Leaf + 'e12:meta versioni2e4:name4:root12:piece lengthi16384eee', /out-of-order metadata keys/],
       ['padding.torrent', 'd4:infod6:lengthi1e4:name19:_____padding_file_0ee', /only padding files/],
+      ['missing-piece.torrent', 'd4:infod6:lengthi5e4:name3:set12:piece lengthi4e6:pieces20:' + 'x'.repeat(20) + 'ee', /piece hashes do not match/],
     ]) {
       await page.getByRole('button', { name: 'Add torrent', exact: true }).first().click();
       await page.locator('input[type="file"]').setInputFiles({ name: filename, mimeType: 'application/x-bittorrent', buffer: Buffer.from(bytes) });
@@ -692,12 +771,17 @@ try {
     // Review a large payload in the small layout and submit only a searched match.
     await openAdd();
     const fileNames = Array.from({ length: 154 }, (_, index) => `track-${String(index).padStart(3, '0')}.flac`);
-    const payload = `d4:infod5:filesl${fileNames.map(name => `d6:lengthi1e4:pathl${name.length}:${name}ee`).join('')}eee`;
+    fileNames[7] = 'Café.flac';
+    fileNames[8] = 'Cafe\u0301.flac';
+    const payload = `d4:infod5:filesl${fileNames.map(name => `d6:lengthi1e4:pathl${Buffer.byteLength(name)}:${name}ee`).join('')}eee`;
     await page.locator('input[type="file"]').setInputFiles({ name: 'album.torrent',
       mimeType: 'application/x-bittorrent', buffer: Buffer.from(payload) });
     const review = page.getByRole('region', { name: 'Files to download' });
     const payloadSearch = review.getByRole('searchbox');
     await payloadSearch.waitFor();
+    await payloadSearch.fill('CAFÉ');
+    assert.equal(await review.getByRole('checkbox').count(), 2, 'Composed and decomposed native filenames can both be found');
+    await payloadSearch.clear();
     assert.equal(await review.getByRole('checkbox').count(), 80);
     await review.getByRole('button', { name: 'Next files', exact: true }).click();
     assert.equal(await review.getByRole('checkbox').count(), 74);
@@ -1095,6 +1179,7 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
     await verifyOptionalHistoryPolling(browser, `http://127.0.0.1:${server.address().port}${pathname}`, hosted);
+    await verifyRollbackHistory(browser, `http://127.0.0.1:${server.address().port}${pathname}`);
     console.log(`Verified ${pathname === '/' ? 'companion' : 'hosted'} reliability, including mobile payload review, priority vectors and stale daemon isolation.`);
   }
 } finally {

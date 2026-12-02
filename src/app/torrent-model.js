@@ -13,19 +13,35 @@ export function knownSwarmCount(value) {
 
 export function knownEta(value) {
   const n = Number(value);
-  return n > 0 && n < 8640000 ? n : null;
+  // Deluge caps its ETA at one Julian year and reports -1 beyond that.
+  return Number.isInteger(n) && n > 0 && n < 31557600 ? n : null;
+}
+
+function shareRatio(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const n = Number(value);
+  // Deluge's get_ratio returns -1.0 for an infinite share ratio.
+  if (n === -1) return Infinity;
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export function formatShareRatio(value) {
+  const ratio = shareRatio(value);
+  if (ratio === null) return '—';
+  return ratio === Infinity ? '∞' : ratio.toFixed(2);
 }
 
 export function sortTorrents(torrents, { key, direction }) {
-  const unknown = Number.MAX_SAFE_INTEGER;
+  const unknown = key === 'queue' ? Number.MAX_SAFE_INTEGER : null;
   const rank = key === 'queue' ? queueRank
-    : key === 'eta' ? torrent => knownEta(torrent.eta) ?? unknown
-    : key === 'total_seeds' || key === 'total_peers' ? torrent => knownSwarmCount(torrent[key]) ?? unknown
+    : key === 'eta' ? torrent => knownEta(torrent.eta)
+    : key === 'ratio' ? torrent => shareRatio(torrent.ratio)
+    : key === 'total_seeds' || key === 'total_peers' ? torrent => knownSwarmCount(torrent[key])
     : null;
   return [...torrents].sort((left, right) => {
     if (rank) {
       const a = rank(left), b = rank(right);
-      // Unknown tracker totals, ETAs, and queue positions follow known values.
+      // Unavailable values follow known values in either direction.
       if (a === b) return 0;
       if (a === unknown) return 1;
       if (b === unknown) return -1;

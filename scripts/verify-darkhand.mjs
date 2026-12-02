@@ -34,6 +34,7 @@ try {
   assert.equal(await page.locator('.dh-stat').count(), 6);
   if (width === 1920) {
     await page.getByText('Daemon history · recorded while your browser is closed').waitFor();
+    assert.match(await page.locator('.dh-plot svg').getAttribute('aria-label'), /Highest plotted download 2\.0 KB\/s, upload 1\.0 KB\/s/);
     assert.ok(await page.locator('.dh-plot svg path[stroke="#3ecf8e"]').evaluate(n => (n.getAttribute('d').match(/M/g) || []).length === 2), 'Daemon downtime must break chart lines');
   }
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}: viewport overflow`);

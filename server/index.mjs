@@ -103,6 +103,14 @@ function delugeEndpoint(baseUrl, resource) {
   // with URL semantics retains that base path rather than silently using /json.
   return new URL(resource, `${baseUrl}/`).toString();
 }
+const signedOutSession = delugeUrl => ({ mode: 'live', authenticated: false, connected: false, delugeUrl });
+function initialSession() {
+  try {
+    return signedOutSession(normalizeUrl(process.env.DELUGE_URL));
+  } catch {
+    return { ...signedOutSession(''), sessionMessage: 'The configured Deluge Web address is invalid. Enter the correct address to sign in.' };
+  }
+}
 const loopbackAliases = new Set(['localhost', 'localhost.', '127.0.0.1', '[::1]', '[::ffff:7f00:1]']);
 function safeOrigin(req) {
   try {
@@ -119,7 +127,9 @@ function safeOrigin(req) {
 
 class DelugeClient {
   connectionId = randomBytes(16).toString('hex');
-  baseUrl = normalizeUrl(process.env.DELUGE_URL || 'http://127.0.0.1:8112');
+  constructor(baseUrl = process.env.DELUGE_URL) {
+    this.baseUrl = normalizeUrl(baseUrl);
+  }
   cookies = new CookieJar();
   connected = false;
   host = null;
@@ -257,7 +267,7 @@ class DelugeClient {
     return this.restoring;
   }
   async restoreSession() {
-    const signedOut = { mode: 'live', authenticated: false, connected: false, delugeUrl: this.baseUrl };
+    const signedOut = signedOutSession(this.baseUrl);
     if (!await this.authenticated()) return signedOut;
     try {
       const connected = await connectHostedDaemon((method, params) => this.rpc(method, params), this.host?.id).catch(daemonUnavailable);
@@ -547,9 +557,10 @@ async function route(req, res) {
     const client = session?.client;
     if (req.method === 'GET' && pathname === '/api/session') {
       if (DEMO) return send(res, 200, demoSessionInfo());
-      if (client && daemonChanges.has(client.switchScope)) throw connectionBusy();
-      const result = await (client || new DelugeClient()).session();
-      if (client && session.client !== client) throw connectionBusy();
+      if (!client) return send(res, 200, initialSession());
+      if (daemonChanges.has(client.switchScope)) throw connectionBusy();
+      const result = await client.session();
+      if (session.client !== client) throw connectionBusy();
       return send(res, 200, result, result.authenticated ? { [CONNECTION_HEADER]: client.connectionId } : {});
     }
     if (req.method === 'POST' && pathname === '/api/session/connect') {
@@ -557,8 +568,7 @@ async function route(req, res) {
       const input = await bodyJson(req);
       if (!input || typeof input !== 'object' || Array.isArray(input)) return error(res, 400, 'Connection settings must be an object.');
       // Authenticate a fresh client so a changed endpoint never receives the old cookie.
-      const candidate = new DelugeClient();
-      candidate.baseUrl = normalizeUrl(input.url || client?.baseUrl || candidate.baseUrl);
+      const candidate = new DelugeClient(input.url || client?.baseUrl);
       const result = await candidate.login(input.password, input.hostId);
       return send(res, 200, result, { ...signedIn(req, session, candidate), [CONNECTION_HEADER]: candidate.connectionId });
     }
@@ -571,8 +581,7 @@ async function route(req, res) {
         // In-flight RPCs can still refresh cookies on the old client, and another
         // tab can complete a new login while upstream logout is in progress.
         if (session.client === client) {
-          session.client = new DelugeClient();
-          session.client.baseUrl = client.baseUrl;
+          session.client = new DelugeClient(client.baseUrl);
         }
       }
       return send(res, 200, { ok: true });

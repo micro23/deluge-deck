@@ -39,6 +39,7 @@ const listen = async server => {
 };
 let browser;
 try {
+  process.env.DELUGE_URL = 'http//deluge.local:8112';
   const origin = await listen(companion);
   const deluge = await listen(upstream);
   const engine = { chromium, firefox, webkit }[process.env.DECK_BROWSER || 'chromium'];
@@ -59,7 +60,18 @@ try {
     await page.getByRole('checkbox', { name: 'Select ' + endpoint + ' library' }).waitFor();
   };
   await firstTab.goto(origin);
+  await firstTab.getByRole('alert').getByText(/configured Deluge Web address is invalid/).waitFor();
+  assert.equal(await firstTab.getByLabel('Deluge Web address').inputValue(), '');
   await login(firstTab, 'first');
+  await context.setOffline(true);
+  await firstTab.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const interruption = firstTab.getByText('Reconnecting to Deluge', { exact:true });
+  await interruption.waitFor();
+  const reconnectedAt = Date.now();
+  await context.setOffline(false);
+  await interruption.waitFor({ state:'hidden', timeout:3000 });
+  console.log(`The visible library recovered ${Date.now() - reconnectedAt} ms after returning online.`);
+  assert.ok(await firstTab.getByRole('checkbox', { name:'Select first library' }).isVisible());
   await secondTab.goto(origin);
   await secondTab.getByRole('checkbox', { name: 'Select first library' }).waitFor();
   await firstTab.getByRole('button', { name: 'Open Deluge Preferences' }).click();
@@ -75,7 +87,13 @@ try {
   await firstTab.getByRole('button', { name: 'Save paths', exact: true }).click();
   await firstTab.getByRole('heading', { name: 'Deluge connection changed' }).waitFor();
   assert.deepEqual(writes, []);
-  await firstTab.evaluate(() => { delete document.hidden; });
+  await firstTab.evaluate(async () => {
+    delete document.hidden;
+    window.dispatchEvent(new Event('online'));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.ok(await firstTab.getByRole('heading', { name:'Deluge connection changed' }).isVisible(),
+    'Returning online leaves the decision to reopen a replacement library with the user');
   await firstTab.getByRole('button', { name: /Retry connection|Reopen current library/ }).click();
   await firstTab.getByRole('checkbox', { name: 'Select replacement library' }).waitFor();
   await firstTab.getByRole('button', { name: 'Open Deluge Preferences' }).click();

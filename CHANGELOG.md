@@ -1,3 +1,11 @@
+## 1.0.117 — live history, file previews, and connection recovery
+
+- Darkhand shows browser speed samples collected while using other themes. Disabling the daemon recorder returns the chart to live browser data. Confirmed outages break the line, and one-minute charts label seconds. If the daemon restarts after a clock correction, its long-range history retains the samples from the elapsed part of the bucket.
+- Add Torrent previews the distinct filenames Deluge assigns when names collide. File priorities still target the original indexes, and Unicode searches match equivalent spellings while displaying the original names.
+- Switching library filters keeps selected torrents that remain visible. Infinite share ratios display as ∞, and long ETAs supplied by Deluge stay visible.
+- A companion with an invalid default Web address lets you correct it on the sign-in screen. Returning online refreshes the visible library immediately and preserves the choice to review a connection changed by another tab. If a daemon switch fails and Deck confirms it has reconnected to the original daemon, the browser speed chart retains its history and marks the interruption.
+- Native Preferences updates its category list when plugins are enabled or disabled. Removing the category you are editing returns keyboard focus to a remaining category.
+
 ## 1.0.116 — torrent intake, library continuity, and speed history
 
 - Add different torrents that share a filename together. In a 64-file batch, identifying duplicates read 16 MiB, down from 756 MiB. Deck excludes legacy BitComet padding from file selection and disk estimates and explains invalid v2 metadata before upload.

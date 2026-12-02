@@ -253,6 +253,7 @@ const prepareCategoryNavigation = preferences => {
   picker.setAttribute('aria-label', 'Settings category');
   nav.appendChild(picker);
   picker.addEventListener('change', () => list.select(picker.selectedIndex));
+  let nextCategoryId = 0;
   const sync = () => {
     const body = nav.querySelector('.x-list-body-inner');
     if (!body) return;
@@ -267,7 +268,7 @@ const prepareCategoryNavigation = preferences => {
     body.tabIndex = 0;
     body.removeAttribute('aria-activedescendant');
     rows.forEach((row, index) => {
-      row.id ||= list.id + '-category-' + index;
+      row.id ||= list.id + '-category-' + nextCategoryId++;
       const selected = names[index] === picker.value;
       row.setAttribute('role', 'option');
       row.querySelector('dt')?.setAttribute('role', 'presentation');
@@ -287,7 +288,24 @@ const prepareCategoryNavigation = preferences => {
     list.getNode(position)?.scrollIntoView({ block: 'nearest' });
   });
   list.on('selectionchange', sync);
-  list.getStore().on('datachanged', () => requestAnimationFrame(sync));
+  const store = list.getStore();
+  for (const event of ['add', 'remove', 'datachanged']) store.on(event, () => requestAnimationFrame(sync));
+  // Ext deselects a removed row before Deluge can activate another card.
+  // Deluge 2.1 and 2.2 both expect a selected record in that callback.
+  const removePage = preferences.removePage;
+  preferences.removePage = function (page) {
+    if (this.currentPage === page.title && store.getCount() > 1) {
+      if (page.el?.dom?.contains(document.activeElement)) {
+        const category = picker.getClientRects().length ? picker : nav.querySelector('[role="listbox"]');
+        category?.focus({ preventScroll:true });
+      }
+      list.select(store.getAt(0).get('name') === page.title ? 1 : 0);
+    }
+    const result = removePage.call(this, page);
+    // Deluge caches card positions. Removing a plugin shifts every later card.
+    for (const remaining of Object.values(this.pages)) remaining.index = -1;
+    return result;
+  };
   sync();
 };
 

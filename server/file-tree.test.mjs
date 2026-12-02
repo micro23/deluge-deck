@@ -9,6 +9,16 @@ const files = [
   { path: 'readme.txt', index: 3, priority: 4 },
 ];
 
+test('file searches match equivalent Unicode spellings and keep each original native name', () => {
+  const paths = ['Café/épisode.txt', 'Cafe\u0301/e\u0301pisode.txt'];
+  const tree = buildFileTree(paths.map((path, index) => ({ path, index, priority: 4 })));
+  for (const query of ['CAFÉ ÉPISODE', 'Cafe\u0301 e\u0301pisode']) {
+    const { rows, indexes } = browseFiles(tree, query, new Set());
+    assert.deepEqual(indexes, [0, 1]);
+    assert.deepEqual(rows.filter(row => row.type === 'file').map(row => row.file.path), paths);
+  }
+});
+
 test('real folder paths group their files without capturing root files or sibling folders', () => {
   const tree = buildFileTree(files);
   const [folder, other, rootFile] = tree.children;

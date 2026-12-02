@@ -15,6 +15,35 @@ const encode = (value) => {
 };
 const decode = (value, version = '2.0.13.0') => decodeTorrentMetadata(Buffer.from(value), () => version);
 
+test('v1 review uses native collision names and keeps file indexes across folders and padding', async () => {
+  const payload = [['Clip.mp4'], ['clip.mp4'], ['Clip.mp4'], ['clip.1.mp4'], ['a'], ['A', 'b'],
+    ['pad.bin'], ['pad.bin'], ['PAD.bin'], ['Café.txt'], ['CAFÉ.txt'], ['café.TXT'], ['\ufeff中文.txt'],
+    ['.', 'dir/name', 'x\u202ey.txt'], [''], ['_']];
+  const files = payload.map((path, index) => ({ path, length: 1, ...([6, 7].includes(index) ? { attr: 'p' } : {}) }));
+  const rows = await decode(encode({ info: { files } }));
+  assert.deepEqual(rows.map(row => row.path ?? 'padding'), ['Clip.mp4', 'clip.1.mp4', 'Clip.2.mp4', 'clip.1.1.mp4',
+    'a.1', 'A/b', 'padding', 'padding', 'PAD.1.bin', 'Café.txt', 'CAFÉ.txt', 'café.1.TXT', '\ufeff中文.txt',
+    '_/dirname/xy.txt', '_.1', '_.2']);
+  assert.deepEqual(rows.map(row => row.index), files.map((_, index) => index));
+});
+
+test('v1 ignores UTF-8 extension fields of the wrong type just as the native reader does', async () => {
+  const single = { name: 'good.txt', 'name.utf-8': [], length: 1 };
+  const multi = { files: [{ path: ['good.txt'], 'path.utf-8': 'not a list', length: 1 }] };
+  for (const info of [single, multi]) {
+    assert.deepEqual(await decode(encode({ info })), [{ index: 0, path: 'good.txt', size: 1 }]);
+  }
+});
+
+test('pure v2 previews disambiguate file paths without changing native padding slots', async () => {
+  const leaf = size => ({ '': { length: size, 'pieces root': 'a'.repeat(32) } });
+  const tree = { 'Clip.mp4': leaf(1), 'clip.mp4': leaf(2) };
+  const info = { 'file tree': tree, 'meta version': 2, name: 'Set', 'piece length': 16384 };
+  const rows = await decode(encode({ info }));
+  assert.deepEqual(rows.map(row => [row.index, row.path || 'padding']), [[0, 'Clip.mp4'], [1, 'padding'],
+    [2, 'clip.1.mp4'], [3, 'padding']]);
+});
+
 test('torrent review reads single and multi-file metadata with UTF-8 names and byte lengths', async () => {
   assert.deepEqual(await decode(encode({ info: { name: 'café.txt', length: 12 } })), [{ index: 0, path: 'café.txt', size: 12 }]);
   assert.deepEqual(await decode(encode({ info: { files: [
@@ -42,6 +71,17 @@ test('v1 symlinks retain their file indexes and use no disk space', async () => 
   ] };
   assert.deepEqual(await decode(encode({ info })), [{ index: 0, path: 'file.txt', size: 12 },
     { index: 1, path: 'link', size: 0 }, { index: 2, path: 'alias', size: 0 }]);
+});
+
+test('damaged v1 piece tables are rejected before upload, counting explicit padding', async () => {
+  const info = { name: 'set', 'piece length': 4, pieces: 'h'.repeat(40),
+    files: [{ length: 1, path: ['file'] }, { attr: 'p', length: 4 }] };
+  assert.equal((await decode(encode({ info }))).length, 2);
+  for (const count of [20, 60]) {
+    await assert.rejects(decode(encode({ info: { ...info, pieces: 'h'.repeat(count) } })), /do not match its file sizes/);
+  }
+  await assert.rejects(decode(encode({ info: { ...info, pieces: 'h'.repeat(39) } })), /incomplete BitTorrent v1 piece hash/);
+  await assert.rejects(decode(encode({ info: { name: '.', length: 1 } })), /invalid/);
 });
 
 test('BEP 47 padding keeps its original slot and a .pad directory alone does not mark it', async () => {

@@ -59,7 +59,7 @@ import {
 } from '../server/hosted-contracts.mjs';
 import { rowControlSelector, useWindowedRows } from './app/useWindowedRows.js';
 import { prepareTheme, activateTheme, loadThemeGallery, activateBaseStyles } from './app/theme-loader.js';
-import { createTorrentSorter, filterTorrents, knownEta, knownSwarmCount, mapTorrents, queueRank } from './app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatShareRatio, knownEta, knownSwarmCount, mapTorrents, queueRank } from './app/torrent-model.js';
 import { api, pluginMode, rememberHostedDaemon, rpc } from './app/api.js';
 import { readDroppedTransferLink, readTransferLink } from './app/transfer-link.js';
 import { browseFiles, buildFileTree, filesFromSnapshot, changeFilePriorities, displayFilePriority, isEntryName, planFileRename, reconcileFilePriorities, topLevelRenameTarget } from './app/file-tree.js';
@@ -85,6 +85,7 @@ import { ForestIdentity, ForestProgress, ForestStatIcon } from './app/ForestThem
 import { terminalColumnWidths, terminalColumnLabels, tableStorageKey } from './app/terminal-theme.js';
 import { TorrentNetworkDetails } from './app/TorrentNetworkDetails.jsx';
 import { DarkhandOverview, DarkhandSwitches, DarkhandDetails } from './app/Darkhand.jsx';
+import { appendSpeedSample } from './app/browser-speed-history.js';
 import { ThemeDetail } from './app/ThemeDetail.jsx';
 import './styles.css';
 import './theme-gallery.css';
@@ -145,11 +146,13 @@ const rate = (value = 0) => (value ? `${formatBytes(value)}/s` : '0');
 const eta = (value = 0) => {
   const n = knownEta(value);
   if (n === null) return '—';
-  if (n < 60) return '<1m';
-  return n < 3600
-    ? `${Math.floor(n / 60)}m`
-    : `${Math.floor(n / 3600)}h ${Math.floor((n % 3600) / 60)}m`;
+  return n < 60 ? '<1m' : elapsedTime(n);
 };
+function describeShareRatio(formatted) {
+  if (formatted === '∞') return 'Infinite share ratio';
+  if (formatted === '—') return 'Share ratio unavailable';
+  return `Share ratio ${formatted}`;
+}
 
 // Google S2 serves a generic globe whenever it cannot find an icon, which made
 // unrelated trackers appear to have the same fake favicon.  Prefer each
@@ -318,7 +321,7 @@ function Brand() {
   );
 }
 function Login({ onConnect, mode, delugeUrl, sessionMessage = '' }) {
-  const [url, setUrl] = useState(delugeUrl || 'http://127.0.0.1:8112');
+  const [url, setUrl] = useState(delugeUrl ?? 'http://127.0.0.1:8112');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1182,6 +1185,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
     setError('');
     let switching = false;
     let previous;
+    let restoreBrowserHistory;
     const connectTo = async target => {
       if (!await connectDaemonHost(managerRpc, target.id))
         throw new Error(`Deluge could not connect to ${hostAddress(target)}.`);
@@ -1201,7 +1205,7 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
         if (current && await hostStatus(current.id) === 'Connected') previous = current;
       }
       switching = true;
-      onChanging();
+      restoreBrowserHistory = onChanging(previous);
       if (connected) await managerRpc('web.disconnect');
       await connectTo(host);
       onChanged({ ...host, status: 'Connected' });
@@ -1220,7 +1224,10 @@ function ConnectionManagerModal({ onClose, onChanging, onChanged }) {
           } catch { /* Keep the switch failure visible and refresh the host list. */ }
         }
         if (statusChecks.current.signal.aborted) return;
-        if (restored) message += ` Connected to ${hostAddress(restored)}.`;
+        if (restored) {
+          restoreBrowserHistory?.(restored.id);
+          message += ` Connected to ${hostAddress(restored)}.`;
+        }
         onChanged(restored);
         setLoadAttempt(attempt => attempt + 1);
       }
@@ -2135,14 +2142,17 @@ function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, 
           const index = slot.index, t = torrents[index];
           const downloadRate = rate(t.download_payload_rate);
           const uploadRate = rate(t.upload_payload_rate);
+          const size = formatBytes(t.total_size);
+          const ratio = formatShareRatio(t.ratio);
+          const remaining = eta(t.eta);
           const progress = Number(t.progress || 0).toFixed(t.progress % 1 ? 1 : 0);
           return <li data-virtual-index={index} data-virtual-hash={t.hash} key={t.hash} aria-posinset={index + 1} aria-setsize={torrents.length} onKeyDown={event => rows.handleRowKey(event, index, '.mobile-transfer-open', extendRange)} className={`mobile-transfer ${selected.has(t.hash) ? 'selected' : ''}`}>
           <label className="mobile-row-select"><input type="checkbox" aria-label={`Select ${t.name}`} aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End" checked={selected.has(t.hash)} onChange={event => selectRow(index, event)} /></label>
-          <button className="mobile-transfer-open" aria-haspopup="dialog" aria-label={`Open details for ${t.name}`} aria-description={`${t.state}, ${progress}% complete. Download ${downloadRate}. Upload ${uploadRate}.`} onClick={() => onOpen(t)}>
+          <button className="mobile-transfer-open" aria-haspopup="dialog" aria-label={`Open details for ${t.name}`} aria-description={`${t.state}, ${progress}% complete. Size ${size}. ${describeShareRatio(ratio)}. ETA ${remaining === '—' ? 'unavailable' : remaining}. Download ${downloadRate}. Upload ${uploadRate}.`} onClick={() => onOpen(t)}>
             <strong className="mobile-transfer-name" dir="auto">{t.name}</strong>
-            <span className="mobile-transfer-meta"><span className={`state-badge ${stateKey(t.state)}`}><i />{t.state}</span><span>{formatBytes(t.total_size)}</span><span>Ratio {Number(t.ratio || 0).toFixed(2)}</span></span>
+            <span className="mobile-transfer-meta"><span className={`state-badge ${stateKey(t.state)}`}><i />{t.state}</span><span>{size}</span><span>Ratio {ratio}</span></span>
             <Progress value={t.progress} state={t.state} theme={theme} />
-            <span className="mobile-transfer-rates"><span title="Download rate"><ArrowDown size={12} />{downloadRate}</span><span title="Upload rate"><ArrowUp size={12} />{uploadRate}</span><span>ETA {eta(t.eta)}</span></span>
+            <span className="mobile-transfer-rates"><span title="Download rate"><ArrowDown size={12} />{downloadRate}</span><span title="Upload rate"><ArrowUp size={12} />{uploadRate}</span><span>ETA {remaining}</span></span>
           </button>
           <button className="row-menu mobile-row-menu" aria-haspopup="dialog" aria-expanded={menuHash === t.hash} aria-label={`Actions for ${t.name}`} onClick={event => onMenu(t, event)}><MoreHorizontal size={19} /></button>
         </li>; })}
@@ -2160,7 +2170,7 @@ const measurementText = {
   download: torrent => rate(torrent.download_payload_rate),
   upload: torrent => rate(torrent.upload_payload_rate),
   eta: torrent => eta(torrent.eta),
-  ratio: torrent => Number(torrent.ratio || 0).toFixed(2),
+  ratio: torrent => formatShareRatio(torrent.ratio),
   seeds: torrent => swarmCount(torrent.num_seeds, torrent.total_seeds, true),
   peers: torrent => swarmCount(torrent.num_peers, torrent.total_peers, true),
   added: torrent => torrent.time_added ? '00 September 0000, 00:00' : '—',
@@ -2547,12 +2557,10 @@ function TorrentTable({
         </td>
       );
     if (key === 'eta') return <td key={key} data-column={key}>{eta(torrent.eta)}</td>;
-    if (key === 'ratio')
-      return (
-        <td key={key} className="ratio-cell" data-column={key}>
-          {Number(torrent.ratio || 0).toFixed(2)}
-        </td>
-      );
+    if (key === 'ratio') {
+      const ratio = formatShareRatio(torrent.ratio);
+      return <td key={key} className="ratio-cell" data-column={key} aria-label={describeShareRatio(ratio)}>{ratio}</td>;
+    }
     if (key === 'seeds')
       return (
         <td
@@ -3075,7 +3083,8 @@ function InlineRename({ initialName, onSave, onCancel, busy = false, error }) {
 }
 function TorrentProgressSummary({ torrent }) {
   const progress = Math.max(0, Math.min(100, Number(torrent.progress) || 0));
-  const remaining = torrent.state === 'Downloading' ? eta(torrent.eta) : '—';
+  const seeding = torrent.state === 'Seeding';
+  const remaining = seeding || torrent.state === 'Downloading' ? eta(torrent.eta) : '—';
   return (
     <section className="torrent-progress-summary" aria-label="Transfer status">
       <div className="torrent-progress-heading">
@@ -3086,7 +3095,7 @@ function TorrentProgressSummary({ torrent }) {
       <div className="torrent-progress-meta">
         {torrent.total_done != null && <span>{formatBytes(torrent.total_done)} downloaded</span>}
         {torrent.total_size > 0 && <span>{formatBytes(torrent.total_size)} total</span>}
-        {remaining !== '—' && <span>{remaining} left</span>}
+        {remaining !== '—' && <span>{remaining} {seeding ? 'until share ratio target' : 'left'}</span>}
       </div>
     </section>
   );
@@ -4316,6 +4325,7 @@ function PreferencesModal({
   const dialogRef = useRef(null);
   const backdropRef = useRef(null);
   const [exitTarget, setExitTarget] = useState(null);
+  const [problemToFocus, focusProblem] = useState(null);
   useTransferViewport(backdropRef, true, true);
   useModalFocus(dialogRef);
   const saving = savingAll || pathsBusy || networkBusy || proxyBusy || cacheBusy;
@@ -4340,16 +4350,19 @@ function PreferencesModal({
   </>;
   const nativeAvailable =
     pluginMode() && typeof window.deluge?.preferences?.show === 'function';
-  const focusProblem = problem => {
-    if (!problem) return;
-    requestAnimationFrame(() => {
-      const input = problem.field && dialogRef.current?.querySelector(`[name="${problem.field}"]`);
-      const target = input || dialogRef.current?.querySelector(`#preference-feedback-${problem.section}`);
-      if (!target) return jumpToSection(problem.section);
+  useLayoutEffect(() => {
+    // A completed batch save enables its fields in React's next commit.
+    // Focusing a disabled field earlier silently fails in WebKit.
+    if (!problemToFocus || saving || exitTarget) return;
+    const { section, field } = problemToFocus;
+    const input = field && dialogRef.current?.querySelector(`[name="${field}"]:enabled`);
+    const target = input || dialogRef.current?.querySelector(`#preference-feedback-${section}`);
+    if (target) {
       target.focus({ preventScroll:true });
       target.scrollIntoView({ block:'center', behavior:'instant' });
-    });
-  };
+    } else jumpToSection(section);
+    focusProblem(null);
+  }, [problemToFocus, saving, exitTarget]);
   return (
     <div className="modal-backdrop preferences-backdrop" ref={backdropRef}>
       <section
@@ -6109,7 +6122,7 @@ function App({ pendingStartupTheme }) {
   const [celebration, setCelebration] = useState('');
   const [lastSync, setLastSync] = useState(null);
   const [telemetryHistory, setTelemetryHistory] = useState({
-    download: [], upload: [], connections: [], library: [],
+    download: [], upload: [], connections: [], library: [], browser: [],
   });
   const changingDaemon = useRef(false);
   const daemonGeneration = useRef(0);
@@ -6136,7 +6149,7 @@ function App({ pendingStartupTheme }) {
     setCopied('');
     setManualMagnet(null);
     setCelebration('');
-    setTelemetryHistory({ download: [], upload: [], connections: [], library: [] });
+    setTelemetryHistory({ download: [], upload: [], connections: [], library: [], browser: [] });
   };
   const closeSession = (sessionMessage = '') => {
     resetDaemonView();
@@ -6185,6 +6198,7 @@ function App({ pendingStartupTheme }) {
     try {
       const data = await api.torrents({ signal: controller.signal });
       if (!refreshGate.current.isCurrent(token)) return;
+      const interrupted = refreshFailures.current > 0;
       refreshFailures.current = 0;
       const previous = pollState.current?.torrents;
       const next = mapTorrents(data, previous);
@@ -6203,9 +6217,11 @@ function App({ pendingStartupTheme }) {
       setMenuTorrent(current => current && (next.find(torrent => torrent.hash === current.hash) || current));
       setStats(nextStats);
       if (Object.hasOwn(nextStats, 'download_rate') || Object.hasOwn(nextStats, 'upload_rate')) {
+        const sampleTime = Date.now();
         const appendSample = (series, value) => Number.isFinite(value) && value >= 0
           ? [...series, value].slice(-14) : series;
         setTelemetryHistory(current => ({
+          browser: appendSpeedSample(current.browser, sampleTime, nextStats.download_rate, nextStats.upload_rate, interrupted),
           download: appendSample(current.download, nextStats.download_rate),
           upload: appendSample(current.upload, nextStats.upload_rate),
           connections: appendSample(current.connections, nextStats.num_connections),
@@ -6249,12 +6265,12 @@ function App({ pendingStartupTheme }) {
     return () => { active = false; };
   }, [restoreAttempt]);
   useEffect(() => {
-    if (!restoreError) return undefined;
+    if (!restoreError || restoreError === 'connection-changed') return undefined;
     window.addEventListener('online', retrySession);
     return () => window.removeEventListener('online', retrySession);
   }, [restoreError]);
   const pollState = useRef(null);
-  pollState.current = { refresh, torrents };
+  pollState.current = { refresh, torrents, browserSamples: telemetryHistory.browser };
   useEffect(() => {
     if (!connected) return undefined;
     const poller = createPoller({
@@ -6267,12 +6283,14 @@ function App({ pendingStartupTheme }) {
         return refreshFailures.current ? Math.min(base * 2 ** refreshFailures.current, 30000) : base;
       },
     });
-    const onVisibility = () => { void poller.wake(); };
-    void poller.wake();
-    document.addEventListener('visibilitychange', onVisibility);
+    const wake = () => { void poller.wake(); };
+    wake();
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
     return () => {
       poller.stop();
-      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('online', wake);
     };
   }, [connected, refreshMs]);
   useEffect(() => {
@@ -6287,7 +6305,6 @@ function App({ pendingStartupTheme }) {
   }, []);
   useEffect(() => {
     localStorage.setItem('deck-filter', filter);
-    setSelected(new Set());
   }, [filter]);
   useEffect(() => {
     if (!copied) return undefined;
@@ -6637,11 +6654,20 @@ function App({ pendingStartupTheme }) {
           session={sessionData}
           onPreferences={openPreferences}
           onRefresh={refresh}
-          onConnectionChanging={() => {
+          onConnectionChanging={previous => {
+            const samples = pollState.current.browserSamples;
             changingDaemon.current = true;
             resetDaemonView();
+            const generation = daemonGeneration.current;
             setLoading(true);
             setSessionData(current => ({ ...current, connected: false, host: null }));
+            if (previous && samples.length && (!sessionData?.host || sessionData.host.id === previous.id)) {
+              return restoredId => {
+                if (restoredId !== previous.id || generation !== daemonGeneration.current) return;
+                setTelemetryHistory(current => ({ ...current, browser: samples }));
+                refreshFailures.current = 1;
+              };
+            }
           }}
           onConnectionChanged={host => {
             changingDaemon.current = false;
@@ -6818,7 +6844,7 @@ function App({ pendingStartupTheme }) {
               />}
             />
             {theme === 'darkhand' && <>
-              <DarkhandOverview stats={stats} counts={torrentCounts} onPreferences={openPreferences} fresh={Boolean(lastSync) && !refreshError} daemonConnected={sessionData?.connected === true} sourceKey={sessionData?.host?.id || sessionData?.delugeUrl || 'default'} />
+              <DarkhandOverview stats={stats} counts={torrentCounts} browserSamples={telemetryHistory.browser} onPreferences={openPreferences} fresh={Boolean(lastSync) && !refreshError} daemonConnected={sessionData?.connected === true} sourceKey={sessionData?.host?.id || sessionData?.delugeUrl || 'default'} />
               {!mobileLayout && <DarkhandDetails layout={darkhandLayout} setLayout={setDarkhandLayout} torrentHash={detail?.hash}>
                 {detail && <DetailDrawer key={detail.hash} torrent={detail} selectedTab={detailTab} onTabChange={setDetailTab}
                   inline onClose={() => setDetail(null)} onAction={action => act(action, [detail.hash])} />}
