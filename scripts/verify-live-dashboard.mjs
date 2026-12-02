@@ -155,12 +155,14 @@ try {
     page.on('worker', worker => workers.push(new URL(worker.url()).pathname));
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(url);
     if (native) {
+      // The default-password prompt is asynchronous. On slower machines it
+      // can legitimately open after Deck is ready and block the next click.
       const prompt = page.locator('.x-window').filter({ hasText: 'Change Default Password' });
-      await prompt.waitFor({ timeout: 1800 }).catch(() => {});
-      if (await prompt.isVisible()) await prompt.getByRole('button', { name: 'No', exact: true }).click();
-    } else {
+      await page.addLocatorHandler(prompt, dialog => dialog.getByRole('button', { name: 'No', exact: true }).click());
+    }
+    await page.goto(url);
+    if (!native) {
       await page.getByLabel('Web password', { exact: true }).fill('deluge');
       await page.getByRole('button', { name: 'Connect to Deluge' }).click();
     }

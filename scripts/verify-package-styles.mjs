@@ -23,17 +23,28 @@ try {
       const page = await browser.newPage({ viewport:{width,height:900}, reducedMotion:'reduce' });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
-      // The layout fixture advertises this synthetic tracker. Its lazy icon
-      // must finish painting before both screenshots, without a public lookup.
-      await page.route('https://fixture.local/favicon.ico', route => route.fulfill({
+      // Playwright aborts /favicon.ico before page routes run. Serve the
+      // fixture's fallback locally too, including when testing offline.
+      const trackerIcons = ['https://fixture.local/favicon.ico', 'https://icons.duckduckgo.com/ip3/fixture.local.ico'];
+      await page.route(url => trackerIcons.includes(url.href), route => route.fulfill({
         contentType:'image/svg+xml',
         body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#4589ad"/><path d="M4 8h8M8 4v8" stroke="white"/></svg>',
       }));
       await page.addInitScript(value => localStorage.setItem('deck-theme', value), theme);
       await page.goto(origin);
+      await page.waitForFunction(key => document.documentElement.dataset.theme === key, theme);
       await page.locator(primaryMetric[theme] || '.stat-card').first().waitFor();
       await page.locator('.torrent-open:visible,.mobile-transfer-open:visible').first().waitFor();
-      await page.locator('.tracker-favicon-controlled:visible').evaluateAll(images => Promise.all(images.map(image => image.decode())));
+      const favicons = page.locator('.tracker-favicon-controlled:visible');
+      if (await favicons.count()) {
+        // The first candidate can fail between mounting the row and decode().
+        // Wait for actual pixels from the replacement before comparing images.
+        await page.waitForFunction(() => {
+          const icons = [...document.querySelectorAll('.tracker-favicon-controlled')].filter(image => image.getClientRects().length);
+          return icons.length > 0 && icons.every(image => image.complete && image.naturalWidth > 0);
+        });
+        await favicons.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+      }
       await page.evaluate(() => document.fonts.ready);
       if (theme === 'darkhand') assert.ok(await page.evaluate(async () => (await document.fonts.load('12px "Deck Inter"')).some(font => font.status === 'loaded')), 'Hosted Darkhand font must load from the egg');
       if (SPORTS_CLUBS[theme]) {
