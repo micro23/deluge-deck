@@ -229,7 +229,22 @@ try {
 
       await page.setViewportSize({ width: 390, height: 690 });
       const picker = nativePreferences.getByRole('combobox', { name: 'Settings category', exact: true });
-      await picker.waitFor();
+      try {
+        await picker.waitFor();
+      } catch (error) {
+        const layout = await page.evaluate(() => {
+          const dialog = document.querySelector('.deck-preferences-window');
+          const picker = dialog?.querySelector('.deck-native-category');
+          const box = el => el && [el.clientWidth, el.clientHeight, getComputedStyle(el).display, getComputedStyle(el).visibility];
+          return { viewport: [innerWidth, innerHeight], visual: [visualViewport?.width, visualViewport?.height],
+            page: document.visibilityState, compact: dialog?.classList.contains('deck-preferences-compact'),
+            nativeVisible: window.deluge?.preferences?.isVisible?.(), nativeWidth: window.deluge?.preferences?.getWidth?.(),
+            dialog: box(dialog), picker: box(picker), nav: box(picker?.parentElement),
+            focus: document.activeElement?.getAttribute('role'), dialogs: document.querySelectorAll('.x-window:not([hidden])').length };
+        });
+        console.error('Native Preferences after viewport resize', JSON.stringify(layout), errors);
+        throw error;
+      }
       assert.equal(await picker.inputValue(), names[1], 'The phone picker retains the desktop selection');
       await picker.selectOption('Downloads');
       await nativePreferences.locator('input[name="download_location"]').waitFor();
