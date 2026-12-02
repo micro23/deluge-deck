@@ -113,6 +113,7 @@ jobs:
           name: DelugeDeck-egg
           path: plugin/dist
       - run: npm ci
+      - run: npm run verify:release
       - run: npm test
       - run: npm run build
       # Deluge 2.2 generates its temporary RPC certificate with X509Req.

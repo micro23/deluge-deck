@@ -1,0 +1,3 @@
+# Release verification compares the checked-out plugin with the published egg.
+plugin/deluge_deck/*.py text eol=lf
+plugin/deluge_deck/data/** -text
