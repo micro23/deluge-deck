@@ -98,7 +98,8 @@ try {
             return {width:box.width,height:box.height,fits:box.left>=badge.left && box.right<=badge.right && box.top>=badge.top && box.bottom<=badge.bottom,color:getComputedStyle(node).color,background:getComputedStyle(node.parentElement).backgroundColor};
           }));
           assert.equal(icons.length,4);
-          assert.ok(icons.every(icon => icon.width >= 28 && icon.height >= 28 && icon.fits), `${theme} icons are visible and contained`);
+          const iconSize = width <= 900 ? 16 : width <= 1280 ? 21 : 28;
+          assert.ok(icons.every(icon => icon.width >= iconSize && icon.height >= iconSize && icon.fits), `${theme} icons are visible and contained`);
           const hex = color => '#' + color.match(/\d+/g).slice(0,3).map(v => Number(v).toString(16).padStart(2,'0')).join('');
           assert.ok(icons.every(icon => contrastRatio(hex(icon.color),hex(icon.background)) >= 3), `${theme} icon contrast meets 3:1`);
         }
@@ -118,7 +119,9 @@ try {
           const r=el.getBoundingClientRect();
           return !r.width || (r.left >= box.left && r.right <= box.right && el.scrollWidth <= el.clientWidth+1 && (!isNewSports || (r.top >= box.top + 3 && r.bottom <= box.bottom - 3)));
         }),
-          seals:logos.length === 2 && logos.every(r => r.left >= box.left && r.right <= box.right && r.bottom <= box.bottom),
+          seals:logos.length === 2 && logos.every(r => innerWidth > 760 && innerWidth <= 1280
+            ? r.width === 0 && r.height === 0
+            : r.left >= box.left && r.right <= box.right && r.bottom <= box.bottom),
           matched:logos.length === 2 && Math.abs(logos[0].width-logos[1].width)<1,
           font:parseFloat(getComputedStyle(text.querySelector('span')).fontSize)};
       }), Boolean(SPORTS_CLUBS[theme]?.material));

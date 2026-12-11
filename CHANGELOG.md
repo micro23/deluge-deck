@@ -1,3 +1,9 @@
+## 1.0.118 — readable transfer lists across themes
+
+- Keep enabled columns in view on narrow screens. A torrent name spans its rows of metrics, and the sticky headings follow the same layout. Dragging a divider resizes the fields that share it.
+- Give running transfers more room on tablets and short laptop screens. Live rates and progress use larger text, and the column menu lines up with row actions.
+- Long names use up to three lines. Hover over a desktop name or open its details to see the full title. On phones, the rates, progress bar and ETA use the full card width.
+
 ## 1.0.117 — live history, file previews, and connection recovery
 
 - Darkhand shows browser speed samples collected while using other themes. Disabling the daemon recorder returns the chart to live browser data. Confirmed outages break the line, and one-minute charts label seconds. If the daemon restarts after a clock correction, its long-range history retains the samples from the elapsed part of the bucket.

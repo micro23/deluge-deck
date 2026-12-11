@@ -1,7 +1,7 @@
-/* A short desktop window keeps the full table and the theme's own materials.
-   Reduce the height of the framing and instruments before taking rows away. */
-@media (min-width:761px) and (min-height:541px) and (max-height:760px),
-       (min-width:951px) and (max-height:760px) {
+/* Keep telemetry on one line when the default two-row grid would crowd out
+   the queue. Use the same compact layout for short laptop windows. */
+@media (min-width:761px) and (max-width:1280px) and (min-height:541px),
+       (min-width:951px) and (max-height:840px) {
   :root[data-theme][data-theme] body .workspace > .stats-grid {
     grid-template-columns:repeat(4,minmax(0,1fr))!important;
     flex:none!important;
@@ -79,6 +79,7 @@
     inset:auto 9px 4px!important;
     height:9px!important;
   }
+  :root[data-theme="matrix"] body .workspace > .stats-grid .stat-card strong { padding-right:0; }
   :root[data-theme="terminal"][data-theme] body .workspace > .stats-grid .stat-card:nth-child(n) { height:65px!important; }
   :root[data-theme="terminal"][data-theme] body .workspace > .stats-grid .stat-card > div:nth-child(2) { align-items:center!important; }
   :root[data-theme="terminal"][data-theme] body .workspace > .stats-grid .stat-card span { font-size:13px!important; }
@@ -96,7 +97,7 @@
   :root[data-theme="sunset"][data-theme] body .sunset-ticket-strip .stat-card :is(small,.stat-spark) { display:none!important; }
 }
 
-@media (min-width:761px) and (min-height:541px) and (max-height:760px) and (max-width:900px) {
+@media (min-width:761px) and (min-height:541px) and (max-width:900px) {
   :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card:nth-child(n) { gap:5px!important; }
   :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > .stat-icon { width:21px!important; height:21px!important; }
   :root[data-theme][data-theme] body .workspace > .stats-grid .stat-card > .stat-icon svg { width:16px!important; height:16px!important; }
@@ -113,9 +114,11 @@
   :root[data-theme="terminal"][data-theme] body .topbar .search-wrap input::placeholder { color:var(--muted); opacity:1; }
 }
 
-@media (min-width:761px) and (min-height:541px) and (max-height:760px) and (max-width:980px) {
-  :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]):not([data-theme="light"]):not([data-theme="darkhand"]) .app-shell { --deck-sidebar-size:152px; }
+@media (min-width:761px) and (min-height:541px) and (max-width:980px) {
+  :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]):not([data-theme="light"]):not([data-theme="darkhand"]) .app-shell:not(.sidebar-collapsed) { --deck-sidebar-size:166px; }
   :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]):not([data-theme="light"]):not([data-theme="darkhand"]) .app-shell.sidebar-collapsed { --deck-sidebar-size:74px; }
+}
+@media (min-width:761px) and (min-height:541px) and (max-width:1280px) {
   :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]) body .sidebar:not(.collapsed) > nav .nav-item {
     grid-template-columns:15px minmax(0,1fr) 20px;
     gap:5px;
@@ -125,22 +128,38 @@
   :root[data-theme]:not([data-theme="sunset"]):not([data-theme="terminal"]):not([data-theme="darkhand"]) body .sidebar-bottom .nav-item { width:auto; }
 }
 
-/* Keep every enabled column and supply the full state when text wraps. */
-@media (min-width:761px) and (max-width:1200px) {
-  :root[data-theme][data-theme] body .table-shell .table-state-label {
-    min-width:0;
-    white-space:normal!important;
-    overflow-wrap:anywhere;
-    overflow:visible;
-  }
-}
-
 @media (min-width:1201px) {
   :root[data-theme="forest"][data-theme] .table-shell .state-badge.downloading { color:#b9f5b6!important; }
   :root[data-theme="forest"][data-theme] .table-shell .state-badge.seeding { color:#b6eaf7!important; }
   :root[data-theme="forest"][data-theme] .table-shell .state-badge.paused { color:#f8d5a6!important; }
 }
 
-@media (min-width:761px) and (min-height:541px) and (max-height:760px) and (max-width:980px) {
+@media (min-width:761px) and (min-height:541px) and (max-width:1000px) {
   :root[data-theme][data-theme] body .deck-status-rail > .status-ip { display:none!important; }
+  :root[data-theme][data-theme] body .deck-status-rail { gap:10px; padding-inline:8px!important; }
+  :root[data-theme="light"] body .sidebar:not(.collapsed) > nav .nav-item {
+    grid-template-columns:minmax(0,1fr) auto!important;
+    gap:3px!important;
+  }
+  :root[data-theme="light"] body .sidebar:not(.collapsed) > nav .nav-item > svg { display:none!important; }
+}
+
+/* The base tablet rail otherwise takes precedence over Terminal's narrow
+   frame. Keep labels in flow so they can't overlap the live rates. */
+@media (min-width:761px) and (min-height:541px) {
+  :root[data-theme="terminal"] body .app-shell:not(.sidebar-collapsed) { --deck-sidebar-size:clamp(142px,15vw,156px); }
+  :root[data-theme="terminal"] body .workspace > .stats-grid .stat-card > div:nth-child(2) {
+    width:100%!important;
+    align-items:center!important;
+  }
+  :root[data-theme="terminal"] body .workspace > .stats-grid .stat-card span {
+    position:static!important;
+    transform:none!important;
+  }
+  :root[data-theme="terminal"] body .workspace > .stats-grid .stat-card:nth-child(n) { padding-block:5px!important; gap:2px!important; }
+}
+@media (min-width:981px) and (min-height:541px) {
+  :root[data-theme]:not([data-theme="sunset"],[data-theme="terminal"],[data-theme="light"],[data-theme="darkhand"],[data-theme="dark"],[data-theme="ocean"]) .app-shell:not(.sidebar-collapsed) {
+    --deck-sidebar-size:clamp(192px,15vw,230px);
+  }
 }

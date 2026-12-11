@@ -1,4 +1,4 @@
-import { columnWidthFloors, fitColumnWidths, resizeColumnWidths } from './app/fit-column-widths.js';
+import { transferLayout } from './app/fit-column-widths.js';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -1905,26 +1905,9 @@ const MAX_COLUMN_WIDTHS = {
   queue: 92,
   uploaded: 160,
 };
-const TABLE_FIXED_CHROME_WIDTH = 75;
-const COMPACT_TABLE_FIXED_CHROME_WIDTH = 59;
-const TERMINAL_TABLE_FIXED_CHROME_WIDTH = 45;
-const TABLE_COLUMN_FLOORS = {
-  name: 120,
-  state: 98,
-  size: 50,
-  progress: 57,
-  download: 55,
-  upload: 55,
-  eta: 36,
-  ratio: 49,
-  seeds: 54,
-  peers: 54,
-  added: 61,
-  seedingTime: 62,
-  uploaded: 61,
-  tracker: 71,
-  queue: 32,
-};
+// The checkbox and actions tracks use the same dimensions in both layouts.
+const CHECK_WIDTH = 32;
+const ACTIONS_WIDTH = 36;
 const clampColumnWidth = (key, width) =>
   Math.min(
     MAX_COLUMN_WIDTHS[key],
@@ -1952,7 +1935,7 @@ const TABLE_COLUMN_LABELS = {
   uploaded: 'Uploaded',
 };
 const COMPACT_COLUMN_LABELS = {
-  progress: '%',
+  progress: 'Done',
   download: 'Down',
   upload: 'Up',
   seedingTime: 'Seed time',
@@ -2396,38 +2379,38 @@ function TorrentTable({
     });
   };
   const rows = useWindowedRows(sortedTorrents, { listRef: bodyRef, scrollRef, restoreFocus, firstResult, enabled: !loading && !mobile, resetKey: `${theme}:${sort.key}:${sort.direction}` });
-  const preferredColumnWidths = useMemo(
-    () => ({ ...(theme === 'terminal' ? terminalColumnWidths : autoColumnWidths), ...columnWidths }),
-    [autoColumnWidths, columnWidths, theme],
-  );
   const [tableAvailableWidth, setTableAvailableWidth] = useState(0);
   useLayoutEffect(() => {
     const container = scrollRef.current;
     if (!container) return;
-    const measure = () => setTableAvailableWidth(container.clientWidth);
+    const measure = () => {
+      const style = getComputedStyle(container);
+      setTableAvailableWidth(container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(container);
     measure();
     return () => observer.disconnect();
   }, [mobile, theme]);
-  const fixedChrome = theme === 'terminal' ? TERMINAL_TABLE_FIXED_CHROME_WIDTH : TABLE_FIXED_CHROME_WIDTH;
-  const compactColumns = (tableAvailableWidth - fixedChrome) / visibleColumns.length < 72;
-  const tableDataWidth = Math.max(0, tableAvailableWidth - (compactColumns && theme !== 'terminal' ? COMPACT_TABLE_FIXED_CHROME_WIDTH : fixedChrome));
+  const tableDataWidth = Math.max(0, tableAvailableWidth - CHECK_WIDTH - ACTIONS_WIDTH);
+  const { bands, widths, resolvedColumnWidths, floors, resizeRoom, resizeColumn, resetColumn } = useMemo(
+    () => transferLayout(visibleColumns, tableDataWidth, theme === 'terminal' ? terminalColumnWidths : autoColumnWidths, columnWidths),
+    [visibleColumns, tableDataWidth, theme, autoColumnWidths, columnWidths],
+  );
+  const compactColumns = bands > 1 || tableDataWidth < 96 * visibleColumns.length;
   const themeLabels = theme === 'terminal' ? terminalColumnLabels : theme === 'darkhand' ? DARKHAND_COLUMN_LABELS : {};
   const columnHeading = (key) => {
-    if (compactColumns && theme !== 'terminal' && COMPACT_COLUMN_LABELS[key]) return COMPACT_COLUMN_LABELS[key];
-    return themeLabels[key] || (compactColumns && COMPACT_COLUMN_LABELS[key]) || RATE_COLUMN_LABELS[key] || TABLE_COLUMN_LABELS[key];
-  };
-  const minimums = useMemo(() => visibleColumns.map(key => TABLE_COLUMN_FLOORS[key]), [visibleColumns]);
-  const floors = useMemo(() => columnWidthFloors(minimums, tableDataWidth), [minimums, tableDataWidth]);
-  const resizeRoom = tableDataWidth - floors.reduce((sum, width) => sum + width, 0);
-  const resolvedColumnWidths = useMemo(() => {
-    const widths = fitColumnWidths(visibleColumns.map(key => preferredColumnWidths[key]), tableDataWidth, minimums);
-    return Object.fromEntries(visibleColumns.map((key, index) => [key, widths[index]]));
-  }, [preferredColumnWidths, visibleColumns, tableDataWidth, minimums]);
-  const resizeColumn = (index, width) => {
-    const next = resizeColumnWidths(visibleColumns.map(key => resolvedColumnWidths[key]), floors, index, width);
-    return Object.fromEntries(visibleColumns.map((key, position) => [key, next[position]]));
+    const width = resolvedColumnWidths[key];
+    if (theme === 'terminal' && themeLabels[key]) return themeLabels[key];
+    if (key === 'progress' && width < 58) return '%';
+    if (key === 'queue' && width < 58) return '#';
+    if (key === 'seedingTime' && width < 78) return 'Seeded';
+    if (key === 'download' || key === 'upload') {
+      const shortRates = Math.min(resolvedColumnWidths.download ?? Infinity, resolvedColumnWidths.upload ?? Infinity) < 102;
+      if (shortRates) return COMPACT_COLUMN_LABELS[key];
+    }
+    if (COMPACT_COLUMN_LABELS[key] && width < (key === 'progress' ? 80 : 100)) return COMPACT_COLUMN_LABELS[key];
+    return themeLabels[key] || RATE_COLUMN_LABELS[key] || TABLE_COLUMN_LABELS[key];
   };
 
   const measureKey = useMemo(
@@ -2508,9 +2491,11 @@ function TorrentTable({
       return (
         <td key={key} className="name-cell" data-column={key}>
           <div className="name-content">
-            <div className={`state-icon ${stateKey(torrent.state)}`}>
-              <Icon size={15} />
-            </div>
+            {(!columnVisibility.state || resolvedColumnWidths.name >= 185) && (
+              <div className={`state-icon ${stateKey(torrent.state)}`}>
+                <Icon size={15} />
+              </div>
+            )}
             {torrent.tracker_host && <TrackerFavicon host={torrent.tracker_host} />}
             <div className="torrent-name">
               <button
@@ -2536,7 +2521,7 @@ function TorrentTable({
       );
     if (key === 'progress')
       return (
-        <td key={key} data-column={key} className={resolvedColumnWidths.progress < (theme === 'darkhand' ? 52 : 104) ? 'stacked-progress' : undefined}>
+        <td key={key} data-column={key} className={resolvedColumnWidths.progress < (theme === 'darkhand' ? 52 : 90) ? 'stacked-progress' : undefined}>
           <Progress value={torrent.progress} state={torrent.state} theme={theme} />
         </td>
       );
@@ -2599,7 +2584,13 @@ function TorrentTable({
     );
   };
   return (
-    <div className={`table-shell${compactColumns ? ' compact-columns' : ''}${resolvedColumnWidths.name < 180 ? ' compact-name' : ''}`} ref={scrollRef} onKeyDown={handleSelectionKey}>
+    <div className={`table-shell${compactColumns ? ' compact-columns' : ''}${resolvedColumnWidths.name < 320 ? ' compact-name' : ''}${bands > 1 ? ' banded-columns' : ''}`}
+      style={{
+        '--check-width': `${CHECK_WIDTH}px`, '--actions-width': `${ACTIONS_WIDTH}px`,
+        '--table-bands': bands,
+        '--table-tracks': widths.map(width => `minmax(0,${width}fr)`).join(' '),
+      }}
+      ref={scrollRef} onKeyDown={handleSelectionKey}>
       <div className="table-tools">
         <span className="sort-announcement" role="status" aria-live="polite">
           Sorted by {sortLabel},{' '}
@@ -2727,11 +2718,7 @@ function TorrentTable({
                   }}
                   onDoubleClick={(event) => {
                     event.stopPropagation();
-                    setColumnWidths((current) => {
-                      const next = { ...current };
-                      delete next[key];
-                      return next;
-                    });
+                    setColumnWidths(current => resetColumn(index, current));
                   }}
                   onKeyDown={(event) => {
                     if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key))
@@ -2739,11 +2726,7 @@ function TorrentTable({
                     event.preventDefault();
                     event.stopPropagation();
                     if (event.key === 'Home') {
-                      setColumnWidths((current) => {
-                        const next = { ...current };
-                        delete next[key];
-                        return next;
-                      });
+                      setColumnWidths(current => resetColumn(index, current));
                       return;
                     }
                     const delta = (event.shiftKey ? 24 : 8) *

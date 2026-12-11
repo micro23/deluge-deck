@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { columnWidthFloors, fitColumnWidths, resizeColumnWidths } from '../src/app/fit-column-widths.js';
+import { columnWidthFloors, fitColumnWidths, resizeColumnWidths, transferLayout } from '../src/app/fit-column-widths.js';
 test('column preferences fit any pane, including stale oversized saved widths', () => {
   for (const space of [0, 280, 640, 1024, 2560]) {
     const fitted = fitColumnWidths([9000, 70, 180, 300], space);
@@ -39,4 +39,37 @@ test('narrow saved columns yield to readable widths before distributing remainin
   const tight = fitColumnWidths([800, 24, 24], 240, [120, 90, 60]);
   assert.equal(Math.round(tight.reduce((sum, width) => sum + width, 0)), 240);
   assert.ok(tight[1] >= 73 && tight[2] >= 49, 'a cramped pane still reserves room for both undersized columns');
+});
+
+const defaults = ['name', 'state', 'size', 'progress', 'download', 'upload', 'eta', 'ratio', 'seeds', 'peers', 'seedingTime'];
+const all = [...defaults, 'tracker', 'queue', 'added', 'uploaded'];
+const preferred = Object.fromEntries(all.map(key => [key, key === 'name' ? 450 : 105]));
+
+test('narrow panes preserve reading order and align fields under a shared divider', () => {
+  const layout = transferLayout(defaults, 530, preferred, {});
+  assert.equal(layout.bands, 2);
+  assert.equal(layout.widths.length, 6);
+  assert.equal(layout.resolvedColumnWidths.state, layout.resolvedColumnWidths.eta);
+  const larger = layout.resizeColumn(6, layout.resolvedColumnWidths.eta + 16);
+  assert.equal(larger.state, larger.eta);
+  assert.equal(larger.state, layout.resolvedColumnWidths.state + 16);
+  const restored = transferLayout(defaults, 530, preferred, larger);
+  assert.deepEqual(restored.widths.map(Math.round), [larger.name, larger.state, larger.size, larger.progress, larger.download, larger.upload].map(Math.round));
+  const reset = restored.resetColumn(1, larger);
+  assert.ok(!('eta' in reset) && !('state' in reset));
+  assert.equal(reset.name, larger.name);
+  assert.equal(transferLayout(defaults, 1100, preferred, larger).bands, 1);
+});
+
+test('every enabled field fits after resizing, reordering, or hiding columns', () => {
+  for (const keys of [all, defaults, ['name'], ['name', 'tracker', 'state'], ['name', 'queue', 'state', 'size', 'progress']]) {
+    for (const space of [0, 410, 440, 500, 700, 880, 910, 1100, 1800]) {
+      const layout = transferLayout(keys, space, preferred, {name:9000, progress:12});
+      assert.deepEqual(Object.keys(layout.resolvedColumnWidths), keys);
+      assert.ok(Math.abs(layout.widths.reduce((a,b) => a+b, 0) - space) < 1e-6);
+      assert.ok(layout.widths.every(width => Number.isFinite(width) && width >= 0));
+      assert.ok((layout.widths.length - 1) * layout.bands >= keys.length - 1);
+      if (space >= 440 && keys === defaults) assert.ok(layout.resolvedColumnWidths.state >= 80);
+    }
+  }
 });

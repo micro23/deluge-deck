@@ -49,7 +49,7 @@
   color:#c5d0df; font:700 8px/1.5 'DM Mono',monospace; letter-spacing:.13em;
 }
 :root[data-theme="yankees"] .yankees-wordmark {
-  margin:1px 0 2px; color:#fff!important; font:bold italic 43px/.98 Georgia,serif!important;
+  margin:1px 0 2px; color:#fff!important; font:bold italic clamp(32px,calc(var(--deck-sidebar-size, 220px) * .21),43px)/.98 Georgia,serif!important;
   letter-spacing:-.075em!important; text-shadow:0 3px 0 #263c60,0 8px 20px #000a;
 }
 :root[data-theme="yankees"] .yankees-identity-caption { color:#fff; letter-spacing:.08em; }

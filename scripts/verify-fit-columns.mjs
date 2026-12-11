@@ -11,11 +11,14 @@ try {
     if (requested && !requested.includes(theme)) continue;
     const page = await browser.newPage();
     await page.addInitScript(theme => localStorage.setItem('deck-theme', theme), theme);
-    for (const width of [1600, 900]) {
+    for (const width of [1600, 1200, 761, 900]) {
       await page.setViewportSize({width, height:1000});
-      await page.goto(preview);
-      await page.locator('.auto-sized-table').waitFor();
-      await page.waitForTimeout(200);
+      if (page.url() === 'about:blank') await page.goto(preview);
+      await page.locator('.auto-sized-table tr[data-virtual-index]').first().waitFor();
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
       const bounds = await page.locator('.table-shell').evaluate(shell => ({
         available:shell.clientWidth, scroll:shell.scrollWidth,
         table:shell.querySelector('table').getBoundingClientRect().width,
@@ -23,6 +26,38 @@ try {
       }));
       assert.ok(bounds.scroll <= bounds.available + 1, `${theme} ${width}: horizontal overflow ${JSON.stringify(bounds)}`);
       assert.equal(bounds.hidden,0,`${theme}: no enabled columns hidden`);
+      const issues = await page.locator('.table-shell').evaluate(shell => {
+        const problems = [];
+        const table = shell.querySelector('table:not(.column-measure-table)');
+        const row = table.querySelector('tr[data-virtual-index]');
+        for (const header of table.querySelectorAll('th[data-column]')) {
+          const key = header.dataset.column;
+          const rect = header.getBoundingClientRect();
+          const cell = row.querySelector(`td[data-column="${key}"]`).getBoundingClientRect();
+          if (Math.abs(rect.left - cell.left) > 1 || Math.abs(rect.right - cell.right) > 1)
+            problems.push(`${key} header out of alignment`);
+          const range = document.createRange();
+          range.selectNodeContents(header.querySelector('.sort-button'));
+          if (range.getClientRects().length > 1) problems.push(`${key} header wraps`);
+        }
+        for (const label of table.querySelectorAll('.table-state-label,.progress-wrap > span')) {
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          if (label.scrollWidth > label.clientWidth + 1 || new Set([...range.getClientRects()].map(r => Math.round(r.top))).size > 1)
+            problems.push(`${label.textContent} clipped or split`);
+        }
+        const title = row.querySelector('.torrent-name strong');
+        const original = title.textContent;
+        title.textContent = 'Long.Unbroken.Release.Name.'.repeat(12);
+        const titleBox = title.getBoundingClientRect();
+        const nameCell = title.closest('td').getBoundingClientRect();
+        if (titleBox.height > 3 * parseFloat(getComputedStyle(title).lineHeight) + 1 ||
+            titleBox.right > nameCell.right + 1 || title.scrollWidth > title.clientWidth + 1)
+          problems.push('long name escapes its three-line slot');
+        title.textContent = original;
+        return problems;
+      });
+      assert.deepEqual(issues, [], `${theme} ${width}: ${issues.join(', ')}`);
     }
     const nameLayout = await page.locator('.torrent-name').first().evaluate(name => {
       const box = name.getBoundingClientRect();

@@ -39,3 +39,57 @@ export function resizeColumnWidths(widths, floors, index, requested) {
   next.splice(index, 0, width);
   return next;
 }
+
+// Keep the user's reading order. On narrow panes the name spans the row and
+// the remaining fields flow left to right in bands beneath matching headers.
+// Fields sharing a divider resize together, including keyboard resizes.
+const readableWidths = {
+  name: 214, state: 98, size: 70, progress: 84, download: 82, upload: 82,
+  eta: 44, ratio: 46, seeds: 56, peers: 56, added: 86, seedingTime: 68,
+  uploaded: 74, tracker: 110, queue: 42,
+};
+
+export function transferLayout(columns, space, preferred, saved) {
+  const count = columns.length - 1;
+  const single = columns.reduce((sum, key) => sum + readableWidths[key], 0);
+  const stacked = count > 2 && space < single;
+  const across = stacked ? Math.min(Math.ceil(count / 2), Math.max(2, Math.floor((space - 100) / 66))) : count;
+  const bands = stacked ? Math.ceil(count / across) : 1;
+  const groups = Array.from({ length: across + 1 }, () => []);
+  const positions = columns.map((key, index) => {
+    const position = index ? 1 + (index - 1) % across : 0;
+    groups[position].push(key);
+    return position;
+  });
+  const minimums = groups.map((keys, index) => {
+    if (index === 0) return stacked ? 128 : 164;
+    const width = Math.max(...keys.map(key => readableWidths[key]));
+    if (!stacked) return width;
+    // Allow for shrinking floors on the tightest tablet panes without
+    // splitting "Downloading" or reducing the percentage to a sliver.
+    if (keys.includes('state')) return space < 500 ? 116 : 98;
+    return Math.min(width, 86);
+  });
+  const weights = groups.map((keys, index) => {
+    const custom = keys.find(key => saved[key]);
+    if (custom) return saved[custom];
+    // Limit the influence of decorative meters and long names on live data.
+    if (index === 0) return Math.max(340, Math.min(preferred.name, stacked ? 360 : 490));
+    return Math.max(...keys.map(key => Math.min(preferred[key], readableWidths[key] * 1.4)));
+  });
+  const widths = fitColumnWidths(weights, space, minimums);
+  const limits = columnWidthFloors(minimums, space);
+  const byKey = values => Object.fromEntries(columns.map((key, i) => [key, values[positions[i]]]));
+  return {
+    bands, widths,
+    resolvedColumnWidths: byKey(widths),
+    floors: positions.map(i => limits[i]),
+    resizeRoom: space - limits.reduce((sum, width) => sum + width, 0),
+    resizeColumn: (index, width) => byKey(resizeColumnWidths(widths, limits, positions[index], width)),
+    resetColumn: (index, current) => {
+      const next = { ...current };
+      for (const key of groups[positions[index]]) delete next[key];
+      return next;
+    },
+  };
+}

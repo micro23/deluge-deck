@@ -4,11 +4,11 @@ Deluge Deck is a keyboard-friendly WebUI for Deluge 2.1 and 2.2. It gives you a 
 
 [Download the latest Deluge Deck plugin](https://github.com/micro23/deluge-deck/releases/latest) · [Release history](CHANGELOG.md) · [Release and build guide](docs/RELEASE.md)
 
-This checkout builds **1.0.117**.
+This checkout builds **1.0.118**.
 
 ## Features
 
-- **Torrent library** shows live transfer rates and daemon status on desktop and phone. Search by name, hash, or tracker and narrow results with `state:queued` or `path:"My Downloads"`. Use the state filters and sortable, resizable, reorderable columns to organize the list.
+- **Torrent library** shows live transfer rates and daemon status on desktop and phone. Search by name, hash, or tracker and narrow results with `state:queued` or `path:"My Downloads"`. Use the state filters and sortable, resizable, reorderable columns to organize the list. Narrow tables keep the name on the left and wrap enabled columns into matching rows of headings and values. Drag a shared divider to adjust the fields above and below it together.
 - **Find torrents and commands** with the keyboard button in the search field or Ctrl+K (⌘K on Mac). Open a matching torrent from anywhere in the library, or run a command on the current selection.
 - **Torrent actions** are available from the row’s Actions button, right-click, or Shift+F10. Press ↓ in the search field to reach the results. Use the arrow keys to move between rows and hold Shift to select a range. With a row focused, Ctrl+A (⌘A on Mac) selects every filtered torrent and Esc clears the selection. Removing opens an explicit choice to keep or delete downloaded data.
 - Use **Add Torrent** to choose `.torrent` files or paste a magnet link or torrent URL. You can also drop files or a single link onto the dashboard. Deck recognizes saved torrents from their magnet hashes and lets you open their details. Deluge 2.1 and 2.2 accept magnets with a v1 hash, including hybrid magnets. Use a `.torrent` file and libtorrent 2 for a pure v2 transfer. Search large batches by filename, select matching torrents, and review their contents on a phone. New transfers inherit the daemon’s defaults until you change an option.
