@@ -1,6 +1,6 @@
 {
   "name": "deluge-deck",
-  "version": "1.0.118",
+  "version": "1.0.119",
   "private": true,
   "type": "module",
   "scripts": {
@@ -19,6 +19,8 @@
     "release:check": "npm test && npm run check && npm run verify:release",
     "test": "node --test",
     "check": "vite build && node --check server/index.mjs && node --check server/hosted-layout-fixture.mjs",
+    "verify:ui": "node scripts/verify-ui.mjs",
+    "verify:layouts": "node scripts/verify-ui.mjs --layouts",
     "verify:performance": "node scripts/verify-performance.mjs",
     "verify:windowing": "node scripts/verify-windowing-and-themes.mjs",
     "verify:theme-shortcuts": "node scripts/verify-theme-shortcuts.mjs"

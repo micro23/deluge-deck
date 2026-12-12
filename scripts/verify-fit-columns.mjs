@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { chromiumOptions } from './chromium-options.mjs';
+import { settleLibrary } from './settle-library.mjs';
 import { THEMES } from '../src/app/themes.js';
 import { tableStorageKey } from '../src/app/terminal-theme.js';
 
 const preview = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 const requested = process.env.DECK_VERIFY_THEMES?.split(',');
-const browser = await chromium.launch({channel:'chrome',headless:true});
+const browser = await chromium.launch(chromiumOptions);
 try {
   for (const [theme] of THEMES) {
     if (requested && !requested.includes(theme)) continue;
@@ -15,10 +17,7 @@ try {
       await page.setViewportSize({width, height:1000});
       if (page.url() === 'about:blank') await page.goto(preview);
       await page.locator('.auto-sized-table tr[data-virtual-index]').first().waitFor();
-      await page.evaluate(async () => {
-        await document.fonts.ready;
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      });
+      await settleLibrary(page);
       const bounds = await page.locator('.table-shell').evaluate(shell => ({
         available:shell.clientWidth, scroll:shell.scrollWidth,
         table:shell.querySelector('table').getBoundingClientRect().width,

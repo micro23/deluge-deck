@@ -29,6 +29,7 @@ export function rowControlSelector(control) {
 export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, firstResult, enabled = true, estimate = 48, resetKey = '' }) {
   const active = enabled && items.length > 200;
   const heights = useRef(new Map());
+  const rowObserver = useRef(null);
   const scroller = useRef(null);
   const pendingFocus = useRef(null);
   const lastRowFocus = useRef(null);
@@ -96,15 +97,19 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, first
     };
   }, [active, listRef, scrollRef, resetKey]);
 
+  // Polling changes the snapshots even when all visible elements stay put.
+  // Reconnecting the observer would request a fresh measurement of every row.
   useLayoutEffect(() => {
-    if (!active || !listRef.current) return;
-    const list = listRef.current;
+    if (!active) {
+      heights.current.clear();
+      return;
+    }
     let frame = 0;
     const observer = new ResizeObserver(entries => {
       let changed = false;
-      for (const { target } of entries) {
-        const hash = target.dataset.virtualHash;
-        const height = target.getBoundingClientRect().height;
+      for (const entry of entries) {
+        const hash = entry.target.dataset.virtualHash;
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
         if (hash && height > 0 && Math.abs((heights.current.get(hash) || 0) - height) > .5) {
           heights.current.set(hash, height);
           changed = true;
@@ -115,9 +120,28 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, first
         setVersion(value => value + 1);
       });
     });
-    list.querySelectorAll('[data-virtual-index]').forEach(row => observer.observe(row));
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); };
-  }, [active, slots, listRef]);
+    rowObserver.current = { observer, mounted: new Set() };
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      rowObserver.current = null;
+    };
+  }, [active, resetKey, estimate]);
+  useLayoutEffect(() => {
+    const state = rowObserver.current;
+    if (!state || !listRef.current) return;
+    const next = new Set(listRef.current.querySelectorAll('[data-virtual-index]'));
+    for (const row of state.mounted) if (!next.has(row)) state.observer.unobserve(row);
+    for (const row of next) if (!state.mounted.has(row)) state.observer.observe(row, { box: 'border-box' });
+    state.mounted = next;
+  }, [active, slots, listRef, resetKey, estimate]);
+  useLayoutEffect(() => {
+    // Bound stale measurements on long-running queues without scanning
+    // thousands of hashes on every poll or keystroke.
+    if (heights.current.size <= 2 * items.length) return;
+    const current = new Set(items.map(item => item.hash));
+    for (const hash of heights.current.keys()) if (!current.has(hash)) heights.current.delete(hash);
+  }, [items]);
 
   const focusInRow = (list, row, selector) => {
     const control = selector ? row.querySelector(selector) : row;

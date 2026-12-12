@@ -727,9 +727,8 @@ test('torrent detail files and folders support inline rename controls', async ()
 
 test('torrent detail files show completion and availability', async () => {
   const ui = await source();
-  assert.match(ui, /% complete/);
+  assert.match(ui, /fileProgressLabel\(entry\.file\.progress\)/);
   assert.match(ui, /Availability/);
-  assert.match(ui, /entry\.file\.progress/);
   assert.match(ui, /entry\.file\.availability/);
 });
 
@@ -830,8 +829,11 @@ test('torrent table persists resized column widths', async () => {
   assert.match(ui, /localStorage\.getItem\(('deck-column-widths'|tableStorageKey\(theme, 'widths'\))/);
   assert.match(ui, /localStorage\.setItem\(('deck-column-widths'|tableStorageKey\(theme, 'widths'\)), JSON\.stringify\(columnWidths\)\)/);
   assert.match(ui, /return savedColumnWidths\(JSON\.parse\(localStorage\.getItem/);
-  assert.match(ui, /window\.addEventListener\('pointermove', updateManualResize\)/);
-  assert.match(ui, /window\.addEventListener\('pointerup', finishManualResize\)/);
+  assert.match(ui, /useColumnResize\(columnWidths, setColumnWidths\)/);
+  const resize = await readFile(path.join(root, 'src/app/useColumnResize.js'), 'utf8');
+  assert.match(resize, /window\.addEventListener\('pointermove', move\)/);
+  assert.match(resize, /window\.addEventListener\('pointerup', finish\)/);
+  assert.match(resize, /window\.addEventListener\('pointercancel', cancel\)/);
   assert.match(ui, /width: `\$\{resolvedColumnWidths\[key\]\}px`/);
   assert.match(ui.slice(ui.indexOf('function TorrentTable')), /new ResizeObserver/);
 });
@@ -915,14 +917,13 @@ test('torrent table exposes seed peer added and tracker columns', async () => {
   assert.match(ui, /torrent\.tracker_host/);
 });
 
-test('torrent table supports tracker favicons, compact swarm counts, and seeding time', async () => {
+test('torrent table defaults to local tracker badges and supports compact swarm counts and seeding time', async () => {
   const ui = await source();
-  assert.match(ui, /const trackerFavicon/);
-  assert.match(ui, /TRACKER_FAVICON_CATALOG/);
-  assert.match(ui, /torrentleech\.org/);
-  assert.match(ui, /funfile\.org/);
-  assert.doesNotMatch(ui, /google\.com\/s2\/favicons/);
-  assert.match(ui, /icons\.duckduckgo\.com\/ip3/);
+  const icons = await readFile(path.join(root, 'src/app/tracker-icons.js'), 'utf8');
+  assert.doesNotMatch(ui + icons, /google\.com\/s2\/favicons|icons\.duckduckgo\.com|TRACKER_FAVICON_CATALOG/);
+  assert.match(ui, /aria-label="Fetch tracker icons"/);
+  assert.match(ui, /localStorage\.getItem\(trackerIconPreference\) === 'true'/);
+  assert.match(ui, /if \(!fetchIcons \|\| !badge\.icon/);
   assert.match(ui, /className="tracker-favicon-small tracker-favicon-controlled"/);
   assert.match(ui, /className="tracker-favicon-small tracker-favicon-fallback"/);
   assert.match(ui, /seedingTime: 'Seeding time'/);

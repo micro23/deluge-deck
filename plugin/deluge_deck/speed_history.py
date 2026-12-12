@@ -2,11 +2,13 @@
 import json
 import math
 import os
+import stat
 import tempfile
 from collections import deque
 
 DAY = 86400000
 TIERS = ((2000, 3600000), (60000, 2 * DAY), (900000, 90 * DAY))
+MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 
 
 def number(value, low, high):
@@ -57,6 +59,18 @@ class SpeedHistory:
             count += 1
         return [key, down_total, up_total, count, rows[-1][0]]
 
+    def _reopen_bucket(self, index, key, step):
+        # Prefer raw observations, especially in older snapshots which only
+        # stored rounded averages. If the raw hour expired, a closed bucket
+        # ending before the corrected time can still supply its saved totals.
+        bucket = self._raw_bucket(key, step)
+        rows = self.rows[index + 1]
+        while rows and rows[-1][0] // step == key:
+            end, down, up, count = rows.pop()
+            if bucket is None:
+                bucket = [key, down, up, count, end]
+        self.pending[index] = bucket
+
     def add(self, timestamp, down, up):
         t = number(timestamp, -1, 2**53 - 1)
         if t < 0:
@@ -64,21 +78,21 @@ class SpeedHistory:
         down, up = number(down, -1, 2**53 - 1), number(up, -1, 2**53 - 1)
         if down < 0 or up < 0:
             return
-        if self.rows[0]:
-            latest = self.rows[0][-1][0]
-            if t == latest:
-                return
-            if t < latest:
-                # These timestamps come from the daemon wall clock. Once it
-                # moves back, resume sampling on the corrected timeline.
-                while self.rows[0] and self.rows[0][-1][0] >= t:
-                    self.rows[0].pop()
-                for i, (step, _) in enumerate(TIERS[1:]):
-                    key = t // step
-                    rows = self.rows[i + 1]
-                    while rows and rows[-1][0] // step >= key:
-                        rows.pop()
-                    self.pending[i] = self._raw_bucket(key, step)
+        # The raw hour can expire during a sampling pause. A clock correction
+        # must still discard future readings from the two longer-lived tiers.
+        latest = max([rows[-1][0] for rows in self.rows if rows] +
+                     [bucket[4] for bucket in self.pending if bucket], default=-1)
+        if t == latest:
+            return
+        if t < latest:
+            while self.rows[0] and self.rows[0][-1][0] >= t:
+                self.rows[0].pop()
+            for i, (step, _) in enumerate(TIERS[1:]):
+                key = t // step
+                rows = self.rows[i + 1]
+                while rows and rows[-1][0] >= t:
+                    rows.pop()
+                self._reopen_bucket(i, key, step)
         self.rows[0].append([t, down, up])
         for i, (step, _) in enumerate(TIERS[1:]):
             key = t // step
@@ -129,14 +143,25 @@ class SpeedHistory:
         return {'now': now, 'interval': step, 'samples': samples}
 
     def load(self, path, now):
-        # Do not follow symlinks or allocate unbounded memory from a corrupt file.
-        if os.path.islink(path):
+        # Reading a pipe can block the daemon's event loop during startup.
+        if not stat.S_ISREG(os.lstat(path).st_mode):
             return
-        with open(path, 'r', encoding='utf8') as source:
-            data = source.read(2 * 1024 * 1024 + 1)
-        if len(data) > 2 * 1024 * 1024:
+
+        def open_snapshot(name, flags):
+            # Guard against replacement between the metadata check and open.
+            return os.open(name, flags | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+
+        with open(path, 'rb', opener=open_snapshot) as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return
+            data = source.read(MAX_SNAPSHOT_BYTES + 1)
+        if len(data) > MAX_SNAPSHOT_BYTES:
             raise ValueError('Speed history file is too large')
-        data = json.loads(data)
+        try:
+            data = json.loads(data.decode('utf8'))
+        except RecursionError as error:
+            # Core.enable recovers from malformed snapshots via ValueError.
+            raise ValueError('Speed history file is nested too deeply') from error
         if not isinstance(data, dict) or data.get('version') != 1:
             return
         tiers = data.get('tiers')
@@ -173,19 +198,21 @@ class SpeedHistory:
                     self.pending[i] = bucket
         # A restart can move the daemon clock into a bucket that the snapshot
         # had already closed, or before the last sample of its pending bucket.
-        # Raw retention covers every coarse bucket. Reconstruct the current
-        # one after dropping future samples, including for older snapshots.
+        # Reconstruct the current bucket after dropping future samples.
         for i, (step, _) in enumerate(TIERS[1:]):
-            if self.pending[i] is not None:
-                continue
-            bucket = self._raw_bucket(now // step, step)
-            if bucket:
-                rows = self.rows[i + 1]
-                while rows and rows[-1][0] // step == bucket[0]:
-                    rows.pop()
-                self.pending[i] = bucket
+            if self.pending[i] is None:
+                self._reopen_bucket(i, now // step, step)
 
     def save(self, path):
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            # Atomic replacement safely replaces a link without following it.
+            # Do not overwrite a pipe or device skipped during startup.
+            if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+                raise OSError('Not a regular speed history file')
         # mkstemp creates a private file and cannot follow an attacker-made .tmp.
         fd, temporary = tempfile.mkstemp(prefix='.deck-history-', dir=os.path.dirname(path))
         try:

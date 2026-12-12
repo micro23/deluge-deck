@@ -1,3 +1,5 @@
+import { readTorrentBytes } from './torrent-reader.js';
+
 export function reviewTorrentFiles(items, queuedNames = []) {
   const names = new Set(queuedNames);
   const nextNumber = new Map();
@@ -23,10 +25,13 @@ const fullHashes = new WeakMap();
 // authoritative, including in browsers on HTTP LAN hosts without Web Crypto.
 async function fingerprint(file, length, cache, signal) {
   if (cache.has(file)) return cache.get(file);
-  let hash = 2166136261;
-  for (let offset = 0; offset < length; offset += chunk) {
+  // FNV-1a is incremental. Continue from the prefix on a possible match.
+  const prefix = cache === fullHashes ? prefixHashes.get(file) : undefined;
+  let hash = prefix ?? 2166136261;
+  for (let offset = prefix === undefined ? 0 : chunk; offset < length; offset += chunk) {
     signal.throwIfAborted();
-    const bytes = new Uint8Array(await file.slice(offset, Math.min(offset + chunk, length)).arrayBuffer());
+    const bytes = new Uint8Array(await readTorrentBytes(file.slice(offset, Math.min(offset + chunk, length)), signal));
+    signal.throwIfAborted();
     for (const byte of bytes) hash = Math.imul(hash ^ byte, 16777619);
   }
   cache.set(file, hash);
@@ -45,7 +50,8 @@ export async function sameTorrentFile(left, right, signal) {
   if (left.size > chunk && !await matches(left.size, fullHashes)) return false;
   for (let offset = 0; offset < left.size; offset += chunk) {
     signal.throwIfAborted();
-    const [a, b] = await Promise.all([left, right].map(file => file.slice(offset, offset + chunk).arrayBuffer()));
+    const [a, b] = await Promise.all([left, right].map(file => readTorrentBytes(file.slice(offset, offset + chunk), signal)));
+    signal.throwIfAborted();
     const bytes = new Uint8Array(b);
     if (!new Uint8Array(a).every((value, index) => value === bytes[index])) return false;
   }

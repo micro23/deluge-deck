@@ -62,7 +62,7 @@ export function CoreProgress({ theme, progress, state, id }) {
     forest:<><path d="M0 10h24" stroke="currentColor" strokeWidth="2" /><path d="M7 10C0 9 0 3 2 2c5 0 8 3 5 8ZM17 10c7 1 7 7 5 8-5 0-8-3-5-8Z" fill="currentColor" /></>,
     sunset:<><rect width="40" height="20" fill={`url(#${id}-dusk)`} /><path d="M0 4h40M0 8h40M0 12h40M0 16h40" stroke="#311409" strokeOpacity=".28" /></>,
   }[theme];
-  return <svg className={`core-progress ${state}${progress >= 99.95 ? ' complete' : ''}`} aria-hidden="true">
+  return <svg className={`core-progress ${state}${progress >= 100 ? ' complete' : ''}`} aria-hidden="true">
     <defs><linearGradient id={`${id}-dusk`} x2="0" y2="1"><stop stopColor="#ffe4b0" /><stop offset="1" stopColor="#e598bf" /></linearGradient><pattern id={`${id}-meter`} width={theme === 'forest' ? 24 : ['ocean','sunset'].includes(theme) ? 40 : 10} height="20" patternUnits="userSpaceOnUse">{pattern}</pattern><clipPath id={`${id}-clip`}><rect width={`${progress}%`} height="100%" /></clipPath></defs>
     <g clipPath={`url(#${id}-clip)`}><rect width="100%" height="100%" fill={`url(#${id}-meter)`} /></g>
   </svg>;

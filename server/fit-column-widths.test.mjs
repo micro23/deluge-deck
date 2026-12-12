@@ -73,3 +73,12 @@ test('every enabled field fits after resizing, reordering, or hiding columns', (
     }
   }
 });
+
+test('all-column views balance narrow bands without stranding two fields on a third line', () => {
+  const layout = transferLayout(all, 510, preferred, {});
+  assert.equal(layout.bands, 3);
+  assert.equal(layout.widths.length, 6);
+  assert.equal(layout.resolvedColumnWidths.state, layout.resolvedColumnWidths.eta);
+  assert.equal(layout.resolvedColumnWidths.state, layout.resolvedColumnWidths.tracker);
+  assert.ok(transferLayout(all, 570, preferred, {}).resolvedColumnWidths.ratio > 42);
+});

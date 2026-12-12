@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTorrentSorter, filterTorrents, formatShareRatio, knownEta, knownSwarmCount, mapTorrents, sortTorrents } from '../src/app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownSwarmCount, mapTorrents, sortTorrents } from '../src/app/torrent-model.js';
 
 test('identical polling feeds preserve snapshots even when hash enumeration changes', () => {
   const torrents = { a: { queue: 0, state: 'Paused', name: 'A' }, b: { queue: 1, state: 'Seeding', name: 'B' } };
@@ -133,4 +133,71 @@ test('a single rate update does not compare names across the library', () => {
   nameReads = 0;
   assert.ok(sort(updated, byName).includes(updated[17]));
   assert.ok(nameReads <= 2, `unexpected sort-key reads after one rate update: ${nameReads}`);
+});
+
+test('library search supports quoted phrases, exclusions and scoped names without searching private paths by default', () => {
+  const episode = { name: 'Live album two', tracker_host: 'archive.test', hash: 'AA01', save_path: 'D:\\My Music' };
+  const other = { name: 'Album live two', tracker_host: 'live.test', hash: 'bb10' };
+  const all = [episode, other];
+  assert.deepEqual(filterTorrents(all, 'all', '"live album"'), [episode]);
+  assert.deepEqual(filterTorrents(all, 'all', 'name:"album two" tracker:ARCHIVE hash:aa'), [episode]);
+  assert.deepEqual(filterTorrents(all, 'all', 'album -tracker:live -name:"live two"'), [episode]);
+  assert.deepEqual(filterTorrents(all, 'all', '-path:"my music"'), [other]);
+  assert.deepEqual(filterTorrents(all, 'all', 'music'), []);
+  assert.deepEqual(filterTorrents(all, 'all', '"album live'), [other]);
+  assert.deepEqual(filterTorrents([{name:'-test'}], 'all', '"-test"'), [{name:'-test'}]);
+});
+
+test('live filters use Deluge units, actual payload traffic and known values', () => {
+  const downloading = { state: 'Downloading', total_size: 1.5 * 1024 ** 3, progress: 99.9, download_payload_rate: 1024, total_seeds: 0, ratio: .75 };
+  const seeding = { state: 'Seeding', total_size: 1024, upload_payload_rate: 1, progress: 100, ratio: -1, total_peers: 5 };
+  const idle = { state: 'Downloading', progress: 14, download_payload_rate: 0, total_seeds: -1 };
+  const all = [downloading, seeding, idle, {}];
+  const find = query => filterTorrents(all, 'all', query);
+  assert.deepEqual(find('is:transferring'), [downloading, seeding]);
+  assert.deepEqual(find('state:"Downloading" down:0'), [idle]);
+  assert.deepEqual(find('progress:>=90% progress:<100'), [downloading]);
+  assert.deepEqual(find('size:>=1.5GiB down:=1KB/s ratio:<1'), [downloading]);
+  assert.deepEqual(find('size:<1GB up:>0 ratio:>=2'), [seeding]);
+  assert.deepEqual(find('seeds:0'), [downloading]);
+  assert.deepEqual(find('peers:<=5'), [seeding]);
+  assert.deepEqual(find('seeds:<=0 -is:transferring'), []);
+  assert.deepEqual(find('progress:>10MB'), []);
+  assert.deepEqual(find('size:12MB/s'), []);
+  assert.deepEqual(filterTorrents([{ name: 'sample:2026' }], 'all', 'sample:2026'), [{ name: 'sample:2026' }]);
+});
+
+test('progress labels, numeric filters and sorting reserve completion for exactly 100%', () => {
+  const rows = [null, 99.99, '100', 0, 0.001, '99.90', 'bad', 101, -1, Infinity].map(progress => ({ progress }));
+  assert.deepEqual(rows.map(t => formatProgress(t.progress)), ['—', '>99.9%', '100%', '0%', '<0.1%', '99.9%', '—', '—', '—', '—']);
+  assert.deepEqual(filterTorrents(rows, 'all', 'progress:>=100%'), [rows[2]]);
+  assert.deepEqual(filterTorrents(rows, 'all', 'progress:>99.9% progress:<100%'), [rows[1]]);
+  assert.equal(knownProgress(false), null);
+  for (const direction of [-1, 1]) {
+    const ordered = sortTorrents(rows, { key: 'progress', direction });
+    assert.equal(ordered[0].progress, direction === 1 ? 0 : '100');
+    assert.equal(ordered[5].progress, null);
+  }
+});
+
+test('unknown rates sort last, while a reported zero matches the idle filter', () => {
+  for (const key of ['download_payload_rate', 'upload_payload_rate']) {
+    const rows = [null, '0', -1, '3.2', 20, Infinity, true, ''].map(value => ({ [key]: value }));
+    const invalid = [rows[0], rows[2], rows[5], rows[6], rows[7]];
+    assert.deepEqual(sortTorrents(rows, { key, direction: 1 }), [rows[1], rows[3], rows[4], ...invalid]);
+    assert.deepEqual(sortTorrents(rows, { key, direction: -1 }), [rows[4], rows[3], rows[1], ...invalid]);
+    assert.deepEqual(filterTorrents(rows, 'all', 'is:transferring'), [rows[3], rows[4]]);
+    assert.deepEqual(filterTorrents(rows, 'all', key.startsWith('download') ? 'down:0' : 'up:0'), [rows[1]]);
+  }
+});
+
+test('duration filters use seconds and exclude unavailable ETAs', () => {
+  const rows = [0, 14, 900, -1, 31557600, null, true, '7200'].map(eta => ({ eta }));
+  assert.deepEqual(filterTorrents(rows, 'all', 'eta:<15m'), [rows[1]]);
+  assert.deepEqual(filterTorrents(rows, 'all', 'eta:>=900s eta:<=2H'), [rows[2], rows[7]]);
+  const active = { seeding_time: 604801, total_uploaded: 2 ** 30 };
+  for (const term of ['seeded:>7d uploaded:1GiB','seeded:604801 uploaded:>=1024MB'])
+    assert.deepEqual(filterTorrents([active, {}], 'all', term), [active]);
+  for (const term of ['seeded:1MB','uploaded:1GB/s','eta:15%','down:3h'])
+    assert.deepEqual(filterTorrents([active, {}], 'all', term), []);
 });

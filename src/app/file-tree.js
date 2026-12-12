@@ -3,6 +3,48 @@ const nativeIndex = (file, position) => file.index == null || file.index === '' 
 const delugePriorityLevels = [0, 1, 1, 1, 4, 7, 7, 7];
 const searchKey = text => text.normalize('NFC').toLowerCase();
 
+function fileProgress(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return null;
+  const fraction = Number(value);
+  return Number.isFinite(fraction) && fraction >= 0 && fraction <= 1 ? fraction : null;
+}
+
+export function fileProgressLabel(value) {
+  const fraction = fileProgress(value);
+  if (fraction === null) return 'Progress unknown';
+  if (fraction > 0 && fraction < 0.01) return '<1% complete';
+  if (fraction > 0.99 && fraction < 1) return '>99% complete';
+  return `${Math.round(fraction * 100)}% complete`;
+}
+
+export function matchesFileFilter(file, filter) {
+  if (filter === 'wanted') return wanted(file);
+  if (filter === 'skipped') return !wanted(file);
+  if (filter === 'complete') return fileProgress(file.progress) === 1;
+  if (filter === 'incomplete') {
+    const fraction = fileProgress(file.progress);
+    return fraction !== null && fraction < 1;
+  }
+  return true;
+}
+
+// The display order of a refreshed snapshot can change. Match by native slot
+// and path so a selection never moves to an unrelated or newly hidden file.
+export function refreshedSelection(previous, files, selected, filter) {
+  const paths = new Map();
+  for (const position of selected) {
+    const file = previous[position];
+    if (file) paths.set(file.index, file.path);
+  }
+  const next = new Set();
+  if (!paths.size) return next;
+  files.forEach((file, position) => {
+    if (!file.padding && paths.get(file.index) === file.path && matchesFileFilter(file, filter))
+      next.add(position);
+  });
+  return next;
+}
+
 export function displayFilePriority(priority) {
   return delugePriorityLevels[Number(priority ?? 4)] ?? 4;
 }
@@ -43,8 +85,7 @@ export function browseFiles(tree, query, collapsed, priorityFilter = 'all') {
   function visit(parent, depth) {
     for (const entry of parent.children) {
       if (entry.type === 'file') {
-        const matchesPriority = priorityFilter === 'all' || wanted(entry.file) === (priorityFilter === 'wanted');
-        if (matchesPriority && terms.every(term => entry.searchText.includes(term))) {
+        if (matchesFileFilter(entry.file, priorityFilter) && terms.every(term => entry.searchText.includes(term))) {
           rows.push({ ...entry, depth });
           indexes.push(entry.index);
           if (wanted(entry.file)) wantedMatches += 1;

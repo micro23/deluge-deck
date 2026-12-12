@@ -18,9 +18,13 @@ Run from a clean checkout:
 npm ci
 npm test
 npm run check
+npm run verify:ui
+npm run verify:layouts
 npm run verify:release
 git diff --check
 ```
+
+The UI and layout checks serve the production build from a temporary loopback demo. Use installed Chrome, set `CHROME_PATH`, or install Chromium with `npx playwright install chromium`. The layout pass exercises toolbar breakpoints, wide live values and all optional columns. To reproduce a failure, set `DECK_VERIFY_THEMES` to a comma-separated list of theme IDs and run `npm run verify:layouts` again.
 
 For a plugin release, build the single source-only egg with Python 3.14:
 

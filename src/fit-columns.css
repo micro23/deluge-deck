@@ -250,3 +250,20 @@
 :root[data-theme][data-theme] body .workspace .table-shell.banded-columns .table-tools .column-menu-trigger {
   top:calc(14px * var(--table-bands) - 13px)!important;
 }
+
+/* A tracker can include an entire daemon error message. Bound both lines
+   independently and keep the full text in the tooltip and transfer details. */
+:root[data-theme][data-theme] body .table-shell table.auto-sized-table tr[data-virtual-index] td[data-column="tracker"] :is(.tracker-host,.tracker-status) {
+  display:block;
+  width:100%;
+  min-width:0;
+  overflow:hidden;
+  white-space:nowrap!important;
+  text-overflow:ellipsis;
+  font:inherit;
+  line-height:1.3;
+}
+:root[data-theme][data-theme] body .table-shell tr[data-virtual-index] .tracker-host {
+  margin-top:1px;
+  color:var(--muted);
+}

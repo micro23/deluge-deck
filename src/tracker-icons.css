@@ -1,0 +1,42 @@
+.table-shell .name-content .tracker-favicon-fallback {
+  position:relative;
+  background:hsl(var(--badge-hue) 53% 27%);
+  border:0;
+  box-shadow:inset 0 0 0 1px rgb(255 255 255 / 25%);
+}
+.table-shell .name-content .tracker-favicon-fallback > span {
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-items:center;
+  color:white;
+  font:700 10px/1 system-ui,sans-serif;
+  letter-spacing:-.04em;
+}
+.column-chooser-modal .tracker-icon-option {
+  display:flex;
+  align-items:center;
+  gap:11px;
+  margin-top:12px;
+  padding:10px 10px 0;
+  border-top:1px solid var(--line);
+  color:var(--text);
+  font-size:13px;
+  cursor:pointer;
+}
+.column-chooser-modal .tracker-icon-option input[type="checkbox"] {
+  flex:none;
+  width:17px;
+  height:17px;
+  margin:0;
+}
+.column-chooser-modal .tracker-icon-option input:not(:checked) {
+  background:transparent !important;
+  border-color:var(--muted) !important;
+}
+.column-chooser-modal .tracker-icon-option small {
+  display:block;
+  margin-top:3px;
+  color:var(--muted);
+  font:400 12px/1.4 system-ui,sans-serif;
+}

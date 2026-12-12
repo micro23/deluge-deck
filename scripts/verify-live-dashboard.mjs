@@ -559,7 +559,12 @@ try {
   // This is the desktop viewport. Ext can briefly show the old phone picker
   // while reopening the window and measuring it for the current viewport.
   await categoryList.getByRole('option', { name:'Plugins', exact:true }).click();
-  await settings.getByRole('checkbox', { name:'DelugeDeck', exact:true }).press('Space');
+  // The native list may still contain the old disabled record while
+  // web.get_plugins refreshes after a remote re-enable. Toggle exactly once.
+  const enabledDeck = settings.getByRole('checkbox', { name:'DelugeDeck', exact:true, checked:true });
+  await enabledDeck.waitFor();
+  await enabledDeck.press('Space');
+  await until(async () => !(await rpc('web.get_plugins')).enabled_plugins.includes('DelugeDeck'), 'local plugin disable');
   await native.locator('#mainPanel').waitFor({ state:'visible' });
   assert.equal(await native.locator('.app-shell').count(), 0, 'Disabling in this tab restores stock Deluge');
   assert.equal((await rpc('web.get_plugins')).enabled_plugins.includes('DelugeDeck'), false);

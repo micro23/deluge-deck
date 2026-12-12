@@ -1,3 +1,4 @@
+import { formatProgress, knownProgress } from './torrent-model.js';
 import React from 'react';
 import { ArrowDown, ChevronRight, Clock3 } from 'lucide-react';
 
@@ -142,7 +143,7 @@ export function ForestStatIcon({ label }) {
 }
 
 export function ForestProgress({ progress, state, id }) {
-  const isComplete = progress >= 99.95;
+  const isComplete = progress >= 100;
   const clamped = Math.max(0, Math.min(100, progress));
 
   return (
@@ -183,7 +184,7 @@ export function ForestProgress({ progress, state, id }) {
       </g>
 
       {/* Sprout runner at the leading edge */}
-      {clamped > 2 && clamped < 99.95 && (
+      {clamped > 2 && clamped < 100 && (
         <g transform={`translate(${clamped * 2}, 10)`} className="forest-runner">
           <circle r="3" fill="#efffba" className="forest-bud-glow" />
           <path d="M0 0 L-4 -5 L0 -2 L4 -5 Z" fill="#efffba" />
@@ -240,7 +241,7 @@ export function ForestMasthead({ torrents, onOpen, loading, refreshError }) {
   const featured = current || torrents.reduce((latest, torrent) =>
     !latest || torrent.time_added > latest.time_added ? torrent : latest, null);
   const Icon = current ? ArrowDown : Clock3;
-  const progress = Number(featured?.progress);
+  const progress = knownProgress(featured?.progress);
   const label = refreshError ? 'Last synced transfer' : current ? 'Downloading now' : 'Recently added';
   return (
     <header className="forest-masthead">
@@ -252,8 +253,8 @@ export function ForestMasthead({ torrents, onOpen, loading, refreshError }) {
             {featured.name}<ChevronRight size={21} aria-hidden="true" />
           </button></h2>
           {Number.isFinite(progress) && <div className="forest-feature-progress">
-            <progress value={progress} max="100" aria-label="Transfer progress" />
-            <span>{Number(progress.toFixed(1))}% complete</span>
+            <progress value={progress} max="100" aria-label="Transfer progress" aria-valuetext={formatProgress(progress)} />
+            <span>{formatProgress(progress)} complete</span>
           </div>}
         </> : <h2>{loading ? 'Loading your library…' : 'Torrent library'}</h2>}
       </div>

@@ -32,6 +32,7 @@ const ALLOWED_METHODS = new Set([
 const readOnlyRpc = method => /^(?:core|web|label)\.get_/.test(method) ||
   ['web.update_ui', 'web.connected', 'auth.check_session', 'system.listMethods', 'delugedeck.get_speed_history'].includes(method);
 const daemonChanges = new Set();
+const discoveries = new Set();
 const changesDaemon = method => method === 'web.connect' || method === 'web.disconnect';
 const connectionBusy = () => Object.assign(new Error('A daemon switch is in progress. Try again when it finishes.'), { status: 503 });
 function checkConnection(req, session, client) {
@@ -60,17 +61,27 @@ function cancelReadOnClose(res) {
   else res.once('close', () => controller.abort());
   return controller.signal;
 }
-async function sendTorrentFeed(req, res, result) {
+// All subscribers to one upstream poll receive the same timestamp and bytes.
+// Do not retain the encoded snapshot once those responses have finished.
+function prepareTorrentFeed(result) {
   const payload = json({ ...result, fetchedAt: Date.now() });
-  const size = Buffer.byteLength(payload);
+  let compressed;
+  return {
+    payload, size: Buffer.byteLength(payload),
+    gzip: () => compressed ??= gzipFeed(payload, { level: zlib.Z_BEST_SPEED }),
+  };
+}
+async function sendTorrentFeed(req, res, feed, check = () => {}) {
+  const { payload, size } = feed;
   const accepted = acceptedEncodings(req.headers['accept-encoding']);
   const encoding = accepted.find(name => name === 'identity' ||
     (name === 'gzip' && (size >= 4096 || !accepted.includes('identity'))));
   res.setHeader('vary', 'Accept-Encoding');
   if (!encoding) return error(res, 406, 'No acceptable content encoding.');
   if (encoding === 'identity') return send(res, 200, payload, { 'content-length': size });
-  const body = await gzipFeed(payload, { level: zlib.Z_BEST_SPEED });
+  const body = await feed.gzip();
   if (res.destroyed) return;
+  check(); // A switch can finish while the compression worker is busy.
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
     'content-encoding': 'gzip', 'content-length': body.length,
@@ -133,7 +144,7 @@ class DelugeClient {
   cookies = new CookieJar();
   connected = false;
   host = null;
-  methods = [];
+  methods = null;
   requestId = 1;
   knownHosts = [];
   restoring = null;
@@ -159,7 +170,7 @@ class DelugeClient {
     }
     return response;
   }
-  async rpc(method, params = [], signal) {
+  async rpc(method, params = [], signal, discovery) {
     if (!ALLOWED_METHODS.has(method) && !method.startsWith('label.')) throw new Error(`RPC method is not enabled: ${method}`);
     const writing = !readOnlyRpc(method);
     const switching = changesDaemon(method);
@@ -167,6 +178,12 @@ class DelugeClient {
     if (switching) {
       if (daemonChanges.has(scope)) throw connectionBusy();
       daemonChanges.add(scope);
+      // A host status check that started before this switch must not resume
+      // afterwards and reconnect its old daemon. Include pending logins,
+      // which have no browser session or connection header yet.
+      for (const pending of discoveries) {
+        if (pending.scope === scope && pending !== discovery) pending.controller.abort(connectionBusy());
+      }
     }
     if (writing) this.pendingFeed = null;
     let result;
@@ -189,12 +206,12 @@ class DelugeClient {
         for (const client of affected) {
           client.connectionId = randomBytes(16).toString('hex');
           client.pendingFeed = null;
+          client.connected = false;
+          client.methods = null;
           if (client.baseUrl !== this.baseUrl) {
             // IPv4 and IPv6 loopback can also serve separate WebUIs. Let the
             // alias confirm its own connection when the user reopens it.
             client.host = null;
-            client.connected = false;
-            client.methods = [];
           } else if (verified) client.host = { id, host, port, status: 'Connected' };
         }
       }
@@ -208,7 +225,7 @@ class DelugeClient {
     signal.throwIfAborted();
     if (!this.pendingFeed) {
       const read = { controller: new AbortController(), subscribers: 0 };
-      read.promise = this.rpc('web.update_ui', [UI_KEYS, {}], read.controller.signal).finally(() => {
+      read.promise = this.rpc('web.update_ui', [UI_KEYS, {}], read.controller.signal).then(prepareTorrentFeed).finally(() => {
         if (this.pendingFeed === read) this.pendingFeed = null;
       });
       this.pendingFeed = read;
@@ -230,26 +247,50 @@ class DelugeClient {
       }
     }
   }
-  async login(password, hostId) {
+  async login(password, hostId, isCurrent) {
     if (!password || typeof password !== 'string') throw Object.assign(new Error('Enter your Deluge Web password.'), { status: 400 });
     const ok = await this.rpc('auth.login', [password]).catch((e) => { throw new Error(`Could not reach Deluge Web: ${e.message}`); });
     if (typeof ok !== 'boolean') throw new Error('Deluge Web returned an invalid login response.');
     if (!ok) throw Object.assign(new Error('Deluge rejected that password.'), { status: 401 });
     if (!this.cookie) throw new Error('Deluge did not create a Web session.');
-    if (hostId) {
-      const hosts = await this.rpc('web.get_hosts');
-      const host = hosts?.find((item) => item[0] === hostId);
-      if (!host) throw Object.assign(new Error('The selected Deluge daemon host is not configured.'), { status: 400 });
-      if (await this.rpc('web.connected')) await this.rpc('web.disconnect');
-      if (!await connectDaemonHost((method, params) => this.rpc(method, params), hostId))
-        throw new Error('Deluge Web could not connect to the selected daemon host.');
-      this.host = { id: host[0], host: host[1], port: host[2], status: 'Connected' };
-      this.connected = true;
-    } else {
-      this.connected = await connectHostedDaemon((method, params) => this.rpc(method, params)).catch(daemonUnavailable);
+    return this.discover(hostId, isCurrent);
+  }
+  async discover(hostId, isCurrent = () => true) {
+    const pending = { scope: this.switchScope, controller: new AbortController() };
+    const { signal } = pending.controller;
+    const check = () => {
+      signal.throwIfAborted();
+      if (daemonChanges.has(pending.scope) || !isCurrent()) throw connectionBusy();
+    };
+    const call = async (method, params) => {
+      check();
+      return this.rpc(method, params, readOnlyRpc(method) ? signal : undefined, pending);
+    };
+    discoveries.add(pending);
+    try {
+      let connected;
+      if (hostId) {
+        const hosts = await call('web.get_hosts');
+        const host = hosts?.find((item) => item[0] === hostId);
+        if (!host) throw Object.assign(new Error('The selected Deluge daemon host is not configured.'), { status: 400 });
+        if (await call('web.connected')) await call('web.disconnect');
+        if (!await connectDaemonHost(call, hostId))
+          throw new Error('Deluge Web could not connect to the selected daemon host.');
+        connected = true;
+      } else {
+        connected = await connectHostedDaemon(call, this.host?.id).catch(daemonUnavailable);
+      }
+      // Discovery treats unavailable hosts as offline. Recheck our own
+      // revision before committing a result, even when those reads failed.
+      check();
+      const methods = connected ? this.methods ?? await call('system.listMethods').catch(daemonUnavailable) : null;
+      check();
+      this.connected = connected;
+      this.methods = Array.isArray(methods) ? methods : null;
+      return { mode: 'live', authenticated: true, connected, delugeUrl: this.baseUrl, host: connected ? this.host : null, methods: this.methods ?? [] };
+    } finally {
+      discoveries.delete(pending);
     }
-    if (this.connected) this.methods = await this.rpc('system.listMethods', []).catch(() => []);
-    return { mode: 'live', authenticated: true, connected: this.connected, delugeUrl: this.baseUrl, host: this.host, methods: this.methods };
   }
   async authenticated() {
     if (!this.cookie) return false;
@@ -260,20 +301,17 @@ class DelugeClient {
     if (typeof authenticated !== 'boolean') throw new Error('Deluge Web returned an invalid session check.');
     return authenticated;
   }
-  session() {
+  session(isCurrent) {
     // Multiple tabs can restore the same browser session at once. Share the
     // handshake so they cannot issue competing web.connect calls.
-    this.restoring ??= this.restoreSession().finally(() => { this.restoring = null; });
+    this.restoring ??= this.restoreSession(isCurrent).finally(() => { this.restoring = null; });
     return this.restoring;
   }
-  async restoreSession() {
+  async restoreSession(isCurrent) {
     const signedOut = signedOutSession(this.baseUrl);
     if (!await this.authenticated()) return signedOut;
     try {
-      const connected = await connectHostedDaemon((method, params) => this.rpc(method, params), this.host?.id).catch(daemonUnavailable);
-      if (connected && !this.connected) this.methods = await this.rpc('system.listMethods').catch(() => []);
-      this.connected = connected;
-      return { mode: 'live', authenticated: true, connected, delugeUrl: this.baseUrl, host: connected ? this.host : null, methods: connected ? this.methods : [] };
+      return await this.discover(undefined, isCurrent);
     } catch (error) {
       if (error.sessionExpired) return signedOut;
       throw error;
@@ -555,12 +593,13 @@ async function route(req, res) {
     if (req.method === 'GET' && pathname === '/api/health') return send(res, 200, { ok: true, mode: DEMO ? 'demo' : 'live', version: VERSION });
     const session = !DEMO && pathname.startsWith('/api/') ? browserSession(req) : null;
     const client = session?.client;
+    const isCurrent = () => !session || (sessions.get(session.token) === session && session.client === client);
     if (req.method === 'GET' && pathname === '/api/session') {
       if (DEMO) return send(res, 200, demoSessionInfo());
       if (!client) return send(res, 200, initialSession());
       if (daemonChanges.has(client.switchScope)) throw connectionBusy();
-      const result = await client.session();
-      if (session.client !== client) throw connectionBusy();
+      const result = await client.session(isCurrent);
+      if (!isCurrent() || daemonChanges.has(client.switchScope)) throw connectionBusy();
       return send(res, 200, result, result.authenticated ? { [CONNECTION_HEADER]: client.connectionId } : {});
     }
     if (req.method === 'POST' && pathname === '/api/session/connect') {
@@ -569,7 +608,8 @@ async function route(req, res) {
       if (!input || typeof input !== 'object' || Array.isArray(input)) return error(res, 400, 'Connection settings must be an object.');
       // Authenticate a fresh client so a changed endpoint never receives the old cookie.
       const candidate = new DelugeClient(input.url || client?.baseUrl);
-      const result = await candidate.login(input.password, input.hostId);
+      const result = await candidate.login(input.password, input.hostId, isCurrent);
+      if (!isCurrent()) throw connectionBusy();
       return send(res, 200, result, { ...signedIn(req, session, candidate), [CONNECTION_HEADER]: candidate.connectionId });
     }
     if (req.method === 'POST' && pathname === '/api/session/disconnect') {
@@ -587,15 +627,15 @@ async function route(req, res) {
       return send(res, 200, { ok: true });
     }
     if (req.method === 'GET' && pathname === '/api/torrents') {
-      if (DEMO) return await sendTorrentFeed(req, res, demoUpdate());
+      if (DEMO) return await sendTorrentFeed(req, res, prepareTorrentFeed(demoUpdate()));
       if (!client?.cookie) return error(res, 401, 'Sign in to Deluge to view torrents.', { sessionExpired: true });
       checkConnection(req, session, client);
       // Dashboard refreshes can supersede one another. Drop the upstream
       // read when that browser has left, without interrupting mutation RPCs.
-      let result;
-      try { result = await client.torrentFeed(cancelReadOnClose(res)); }
+      let feed;
+      try { feed = await client.torrentFeed(cancelReadOnClose(res)); }
       finally { checkConnection(req, session, client); }
-      if (!res.destroyed) return await sendTorrentFeed(req, res, result);
+      if (!res.destroyed) return await sendTorrentFeed(req, res, feed, () => checkConnection(req, session, client));
       return;
     }
     if (req.method === 'POST' && pathname === '/api/rpc') {

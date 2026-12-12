@@ -45,7 +45,7 @@ export function resizeColumnWidths(widths, floors, index, requested) {
 // Fields sharing a divider resize together, including keyboard resizes.
 const readableWidths = {
   name: 214, state: 98, size: 70, progress: 84, download: 82, upload: 82,
-  eta: 44, ratio: 46, seeds: 56, peers: 56, added: 86, seedingTime: 68,
+  eta: 44, ratio: 60, seeds: 56, peers: 56, added: 86, seedingTime: 68,
   uploaded: 74, tracker: 110, queue: 42,
 };
 
@@ -53,8 +53,11 @@ export function transferLayout(columns, space, preferred, saved) {
   const count = columns.length - 1;
   const single = columns.reduce((sum, key) => sum + readableWidths[key], 0);
   const stacked = count > 2 && space < single;
-  const across = stacked ? Math.min(Math.ceil(count / 2), Math.max(2, Math.floor((space - 100) / 66))) : count;
-  const bands = stacked ? Math.ceil(count / across) : 1;
+  // Balance partial bands. For example, 14 fields across three lines use
+  // 5 + 5 + 4, leaving room for headings instead of squeezing in 6 + 6 + 2.
+  const capacity = Math.max(2, Math.floor((space - 100) / 66));
+  const bands = stacked ? Math.max(2, Math.ceil(count / capacity)) : 1;
+  const across = Math.ceil(count / bands);
   const groups = Array.from({ length: across + 1 }, () => []);
   const positions = columns.map((key, index) => {
     const position = index ? 1 + (index - 1) % across : 0;

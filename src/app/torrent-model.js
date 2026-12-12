@@ -5,14 +5,34 @@ export function queueRank({ queue }) {
 
 const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-export function knownSwarmCount(value) {
-  if (value == null || value === '') return null;
+export function knownQuantity(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
   const n = Number(value);
-  return Number.isInteger(n) && n >= 0 ? n : null;
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export function knownProgress(value) {
+  const n = knownQuantity(value);
+  return n !== null && n <= 100 ? n : null;
+}
+
+// Keep the two endpoints reserved for actual zero and completion. Deluge
+// reports percentages for torrents, unlike the fractions it uses for peers.
+export function formatProgress(value) {
+  const n = knownProgress(value);
+  if (n === null) return '—';
+  if (n > 0 && n < 0.1) return '<0.1%';
+  if (n > 99.9 && n < 100) return '>99.9%';
+  return `${Number(n.toFixed(1))}%`;
+}
+
+export function knownSwarmCount(value) {
+  const n = knownQuantity(value);
+  return Number.isInteger(n) ? n : null;
 }
 
 export function knownEta(value) {
-  const n = Number(value);
+  const n = knownQuantity(value);
   // Deluge caps its ETA at one Julian year and reports -1 beyond that.
   return Number.isInteger(n) && n > 0 && n < 31557600 ? n : null;
 }
@@ -35,6 +55,9 @@ export function sortTorrents(torrents, { key, direction }) {
   const unknown = key === 'queue' ? Number.MAX_SAFE_INTEGER : null;
   const rank = key === 'queue' ? queueRank
     : key === 'eta' ? torrent => knownEta(torrent.eta)
+    : ['download_payload_rate', 'upload_payload_rate', 'total_size', 'total_uploaded', 'seeding_time'].includes(key)
+      ? torrent => knownQuantity(torrent[key])
+    : key === 'progress' ? torrent => knownProgress(torrent.progress)
     : key === 'ratio' ? torrent => shareRatio(torrent.ratio)
     : key === 'total_seeds' || key === 'total_peers' ? torrent => knownSwarmCount(torrent[key])
     : null;
@@ -85,29 +108,81 @@ export function createTorrentSorter() {
   };
 }
 
-const searchForm = value => value.toLowerCase().normalize('NFC');
+const searchForm = value => String(value ?? '').toLowerCase().normalize('NFC');
+
+const comparisons = {
+  '>': (a, b) => a > b,
+  '>=': (a, b) => a >= b,
+  '<': (a, b) => a < b,
+  '<=': (a, b) => a <= b,
+  '=': (a, b) => a === b,
+};
+const byteUnits = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3, tb: 1024 ** 4 };
+const timeUnits = { s: 1, m: 60, h: 3600, d: 86400 };
+const numericFields = {
+  eta: 'eta', seeded: 'seeding_time', uploaded: 'total_uploaded',
+  size: 'total_size', down: 'download_payload_rate', up: 'upload_payload_rate',
+  progress: 'progress', seeds: 'total_seeds', peers: 'total_peers', ratio: 'ratio',
+};
+const textFields = { name: 'name', tracker: 'tracker_host', hash: 'hash', state: 'state' };
+
+function numericTerm(token) {
+  const match = /^(size|down|up|progress|seeds|peers|ratio|uploaded|eta|seeded):(>=?|<=?|=)?(\d+(?:\.\d+)?|\.\d+)(%|[smhd]|(?:[kmgt]i?)?b(?:\/s)?)?$/.exec(token);
+  if (!match) return null;
+  const [, field, operator = '=', amount, suffix = ''] = match;
+  const unit = suffix.replace('ib', 'b').replace('/s', '');
+  const speed = field === 'down' || field === 'up';
+  const bytes = speed || field === 'size' || field === 'uploaded';
+  const duration = field === 'eta' || field === 'seeded';
+  if (suffix.endsWith('/s') && !speed) return null;
+  if (suffix && !(duration && timeUnits[unit]) && !(bytes && byteUnits[unit]) && !(field === 'progress' && suffix === '%')) return null;
+  const threshold = Number(amount) * (byteUnits[unit] || timeUnits[unit] || 1);
+  if (!Number.isFinite(threshold)) return null;
+  const key = numericFields[field];
+  const compare = comparisons[operator];
+  const read = field === 'ratio' ? shareRatio
+    : field === 'eta' ? knownEta
+    : field === 'progress' ? knownProgress
+    : field === 'seeds' || field === 'peers' ? knownSwarmCount : knownQuantity;
+  return torrent => {
+    const value = read(torrent[key]);
+    return value !== null && compare(value, threshold);
+  };
+}
+
+// Parse once per query. Unknown qualifiers remain literal text, so names
+// containing colons and paths still work. An open quote is valid while typing.
+function searchTerm(token) {
+  if (token === 'is:transferring') return t => knownQuantity(t.download_payload_rate) > 0 || knownQuantity(t.upload_payload_rate) > 0;
+  const numeric = numericTerm(token);
+  if (numeric) return numeric;
+  const field = /^(name|tracker|hash|state|path):(.+)$/.exec(token);
+  const raw = field ? field[2] : token;
+  const value = raw.replace(/^"|"$/g, '');
+  if (!field) return (torrent, text) => text().includes(value);
+  const key = field[1];
+  if (key === 'path') return t => searchForm(t.save_path || t.download_location).includes(value);
+  if (key === 'state' && /^".+"$/.test(raw)) return t => searchForm(t.state) === value;
+  return t => searchForm(t[textFields[key]]).includes(value);
+}
 
 export function filterTorrents(torrents, filter, search) {
-  const tokens = searchForm(search).match(/(?:state|path):"[^"]*"?|\S+/g) || [];
+  const tokens = searchForm(search).match(/-?(?:(?:name|tracker|hash|state|path):)?"[^"]*"?|\S+/gu) || [];
   if (filter === 'all' && !tokens.length) return torrents;
   const terms = tokens.map(token => {
-    const field = /^(state|path):(.+)$/.exec(token);
-    if (!field) return { key: 'text', value: token };
-    return { key: field[1], value: field[2].replace(/^"|"$/g, ''), exactState: field[1] === 'state' && /^".+"$/.test(field[2]) };
+    const exclude = token.length > 1 && token.startsWith('-');
+    const match = searchTerm(exclude ? token.slice(1) : token);
+    return exclude ? (torrent, text) => !match(torrent, text) : match;
   });
   return torrents.filter(torrent => {
-    const state = (torrent.state || '').toLowerCase();
-    const matchesState = filter === 'all' || (filter === 'active'
-      ? state === 'downloading' || state === 'seeding'
-      : state === filter);
-    if (!matchesState) return false;
+    if (filter !== 'all') {
+      const state = searchForm(torrent.state);
+      if (filter === 'active' ? state !== 'downloading' && state !== 'seeding' : state !== filter) return false;
+    }
     if (!terms.length) return true;
-    let text, path;
-    return terms.every(({ key, value, exactState }) => {
-      if (key === 'state') return exactState ? state === value : state.includes(value);
-      if (key === 'path') return (path ??= searchForm(torrent.save_path || torrent.download_location || '')).includes(value);
-      return (text ??= searchForm([torrent.name, torrent.hash, torrent.tracker_host].join(' '))).includes(value);
-    });
+    let combined;
+    const text = () => combined ??= searchForm([torrent.name, torrent.hash, torrent.tracker_host].join(' '));
+    return terms.every(match => match(torrent, text));
   });
 }
 

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('speed_history', Path(__file__).resolve().parents[1] / 'plugin/deluge_deck/speed_history.py')
 module = importlib.util.module_from_spec(spec)
@@ -86,6 +87,45 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(history.query(902000, 3 * module.DAY)['samples'],
                          [[122000, 250, 125]])
 
+    def test_rollback_after_raw_history_expires_discards_future_buckets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'history.json'
+            for restart in (False, True):
+                with self.subTest(restart=restart):
+                    history = module.SpeedHistory()
+                    history.add(500000, 1, 1)
+                    history.add(2000000, 10, 1)
+                    history.add(3000000, 12, 3)
+                    # A query during a long sampling pause trims all raw
+                    # points. Closed and pending coarse buckets still exist.
+                    history.query(10000000)
+                    self.assertFalse(history.rows[0])
+                    if restart:
+                        history.save(path)
+                        history = module.SpeedHistory()
+                        history.load(path, 10000000)
+                    history.add(1000000, 255, 60)
+                    history.add(1002000, 245, 40)
+                    for span in (7200000, 3 * module.DAY):
+                        self.assertEqual(history.query(3200000, span)['samples'],
+                                         [[500000, 1, 1], [1002000, 250, 50]])
+
+    def test_rollback_reopens_elapsed_bucket_even_without_its_raw_samples(self):
+        history = module.SpeedHistory()
+        history.add(1000000, 80, 40)
+        history.add(1002000, 100, 50)
+        history.add(3000000, 255, 60)
+        history.query(10000000)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'history.json'
+            history.save(path)
+            restored = module.SpeedHistory()
+            restored.load(path, 1004000)
+            for recorder in (history, restored):
+                recorder.add(1004000, 120, 60)
+                for span in (7200000, 3 * module.DAY):
+                    self.assertEqual(recorder.query(3200000, span)['samples'], [[1004000, 100, 50]])
+
     def test_older_history_file_resumes_its_partial_buckets(self):
         # Older version-1 snapshots only stored tiers, including the average
         # of the last unfinished bucket as the last row of each coarse tier.
@@ -162,6 +202,33 @@ class HistoryTests(unittest.TestCase):
             Path(link).write_text('x' * (2 * 1024 * 1024 + 1))
             with self.assertRaises(ValueError):
                 other.load(link, 2000)
+
+    def test_unreadable_snapshots_do_not_prevent_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'history.json'
+            history = module.SpeedHistory()
+            # Core.enable handles ValueError and OSError for broken snapshots.
+            for payload in ('[' * 10000, '"' + 'é' * 1100000 + '"'):
+                path.write_text(payload, encoding='utf8')
+                with self.assertRaises(ValueError):
+                    history.load(path, 1000)
+            history.add(2000, 300, 400)
+            history.save(path)
+            restored = module.SpeedHistory()
+            restored.load(path, 2200)
+            self.assertEqual(restored.query(2200)['samples'], [[2000, 300, 400]])
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'Named pipes are not available')
+    def test_non_regular_snapshot_does_not_block_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'history.json'
+            os.mkfifo(path)
+            history = module.SpeedHistory()
+            with patch('builtins.open', side_effect=AssertionError('Opening a pipe can block the daemon')):
+                history.load(path, 1000)
+            with self.assertRaises(OSError):
+                history.save(path)
+            self.assertTrue(path.is_fifo())
 
 
 if __name__ == '__main__':

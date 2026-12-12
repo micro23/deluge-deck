@@ -14,7 +14,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   page.on('request', r => {
     const url = r.url();
-    if (/^https?:/.test(url) && !url.startsWith(origin) && !url.includes('favicon.ico') && !url.includes('icons.duckduckgo.com')) {
+    if (/^https?:/.test(url) && new URL(url).origin !== new URL(origin).origin) {
       external.push(url);
     }
   });

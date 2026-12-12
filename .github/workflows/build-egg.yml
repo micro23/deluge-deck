@@ -124,6 +124,9 @@ jobs:
       - if: runner.os != 'Linux'
         run: npx playwright install chromium
       - run: node scripts/verify-live-dashboard.mjs
+      - name: Check library, intake, details and settings with fictional transfers
+        if: runner.os == 'Linux'
+        run: npm run verify:ui
       - name: Check draft recovery and companion tabs
         if: runner.os == 'Linux'
         run: |

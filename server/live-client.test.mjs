@@ -541,3 +541,164 @@ test('loopback origin validation rejects unrelated ports, hostile hosts, and cro
   const response = await fetch(`${base}/api/health`, { headers: { origin: 'http://127.0.0.1:9999' } });
   assert.equal(response.status, 403);
 });
+
+test('a stale restore cannot reconnect the previous daemon after another tab selects a new one', { timeout: 5000 }, async t => {
+  const first = browser(), second = browser();
+  connected = false;
+  await first.connect();
+  const revision = (await second.connect()).headers.get(CONNECTION_HEADER);
+  connected = false;
+  let release, onClose;
+  const closed = new Promise(resolve => { onClose = resolve; });
+  const checking = new Promise(resolve => {
+    heldRpc = { method: 'web.get_host_status', respond: res => {
+      res.once('close', () => onClose(res.writableEnded));
+      release = () => res.end(JSON.stringify({ result: ['online', 'Online', '2.2'] }));
+      resolve();
+    } };
+  });
+  t.after(() => { heldRpc = undefined; release?.(); });
+  const restoring = first.request('/api/session');
+  await checking;
+  calls.length = 0;
+  const switched = await second.request('/api/rpc', {
+    method: 'POST', headers: { [CONNECTION_HEADER]: revision },
+    body: JSON.stringify({ method: 'web.connect', params: ['offline'] }),
+  });
+  assert.equal(switched.status, 200);
+  assert.equal((await restoring).status, 503);
+  assert.equal(await closed, false, 'the outdated probe closes without waiting for its upstream timeout');
+  assert.deepEqual(calls.filter(call => call.method === 'web.connect').map(call => call.params), [['offline']]);
+  assert.equal((await first.session()).host.id, 'offline');
+  const current = await second.request('/api/torrents', {
+    headers: { [CONNECTION_HEADER]: switched.headers.get(CONNECTION_HEADER) },
+  });
+  assert.equal(current.status, 200, 'the manual switch remains current');
+});
+
+test('switching daemons reloads capabilities for all sessions and retries a failed lookup', async t => {
+  connected = true;
+  const first = browser(), second = browser();
+  t.after(() => { heldRpc = undefined; });
+  let methods = ['old.plugin'];
+  heldRpc = { method: 'system.listMethods', respond: res => {
+    res.end(JSON.stringify(methods ? { result: methods } : { error: { message: 'Transient error' } }));
+  } };
+  assert.deepEqual((await (await first.connect()).json()).methods, methods);
+  assert.deepEqual((await (await second.connect()).json()).methods, methods);
+  const switched = await first.request('/api/rpc', {
+    method: 'POST', body: JSON.stringify({ method: 'web.connect', params: ['online'] }),
+  });
+  assert.ok(switched.ok);
+  methods = null;
+  assert.deepEqual((await first.session()).methods, []);
+  methods = ['new.plugin'];
+  assert.deepEqual((await first.session()).methods, methods);
+  assert.deepEqual((await second.session()).methods, methods);
+  calls.length = 0;
+  await first.session();
+  assert.ok(!calls.some(call => call.method === 'system.listMethods'), 'successful lookups are reused');
+});
+
+test('a signed-out session cannot resume an unfinished daemon discovery', { timeout: 5000 }, async t => {
+  const user = browser();
+  connected = false;
+  await user.connect();
+  connected = false;
+  let release;
+  const checking = new Promise(resolve => {
+    heldRpc = { method: 'web.get_host_status', respond: res => {
+      release = () => res.end(JSON.stringify({ result: ['online', 'Online', '2.2'] }));
+      resolve();
+    } };
+  });
+  t.after(() => { heldRpc = undefined; release?.(); });
+  const restoring = user.request('/api/session');
+  await checking;
+  assert.ok((await user.logout()).ok);
+  calls.length = 0;
+  release();
+  assert.equal((await restoring).status, 503);
+  assert.ok(!calls.some(call => call.method === 'web.connect'));
+  assert.equal((await user.session()).authenticated, false);
+});
+
+test('overlapping subscribers share serialization and gzip without caching the next poll', async t => {
+  const client = new DelugeClient('http://127.0.0.1:8112');
+  let reads = 0;
+  t.mock.method(client, 'rpc', async () => ({
+    connected: true,
+    torrents: { sample: { name: 'Unicode fixture 🌊'.repeat(500) } },
+    stats: { sequence: ++reads },
+  }));
+  const subscribe = () => client.torrentFeed(new AbortController().signal);
+  const [first, second] = await Promise.all([subscribe(), subscribe()]);
+  assert.equal(reads, 1);
+  assert.equal(first, second);
+  assert.equal(first.size, Buffer.byteLength(first.payload));
+  assert.equal(JSON.parse(first.payload).stats.sequence, 1);
+  assert.equal(first.gzip(), second.gzip(), 'compression work is shared even before it completes');
+  assert.ok((await first.gzip()).length < first.size);
+  const next = await subscribe();
+  assert.equal(JSON.parse(next.payload).stats.sequence, 2, 'a subsequent poll gets a fresh snapshot');
+});
+
+test('a delayed login cannot replace a session signed out in another tab', { timeout: 5000 }, async t => {
+  const user = browser();
+  assert.ok((await user.connect()).ok);
+  let release;
+  const checking = new Promise(resolve => {
+    heldRpc = { method: 'auth.login', respond: res => {
+      release = () => {
+        res.setHeader('set-cookie', 'session=fixture; Path=/');
+        res.end(JSON.stringify({ result: true }));
+      };
+      resolve();
+    } };
+  });
+  t.after(() => { heldRpc = undefined; release?.(); });
+  const delayed = user.connect(`${upstreamUrl}/replacement`);
+  await checking;
+  assert.ok((await user.logout()).ok);
+  calls.length = 0;
+  release();
+  release = null;
+  assert.equal((await delayed).status, 503);
+  assert.equal((await user.session()).authenticated, false);
+  assert.equal(calls.length, 0, 'no daemon probes or changes follow the stale login');
+});
+
+test('expiry during capability discovery does not return a signed-in session', async t => {
+  const user = browser();
+  assert.ok((await user.connect()).ok);
+  t.after(() => { expiredAt = undefined; });
+  const switched = await user.request('/api/rpc', {
+    method: 'POST', body: JSON.stringify({ method: 'web.connect', params: ['online'] }),
+  });
+  assert.ok(switched.ok);
+  expiredAt = 'system.listMethods';
+  assert.equal((await user.session()).authenticated, false);
+});
+
+test('a compressed response checks the connection again before delivering the library', { timeout: 5000 }, async t => {
+  const user = browser();
+  const revision = (await user.connect()).headers.get(CONNECTION_HEADER);
+  let release, started;
+  const held = new Promise(resolve => { release = resolve; });
+  const compressing = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  const original = DelugeClient.prototype.torrentFeed;
+  t.mock.method(DelugeClient.prototype, 'torrentFeed', async function (signal) {
+    const feed = await original.call(this, signal);
+    return { ...feed, gzip: async () => { started(); await held; return feed.gzip(); } };
+  });
+  const old = user.request('/api/torrents', {
+    headers: { [CONNECTION_HEADER]: revision, 'accept-encoding': 'gzip, identity;q=0' },
+  });
+  await compressing;
+  assert.ok((await user.connect(`${upstreamUrl}/other`)).ok);
+  release();
+  const response = await old;
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).connectionChanged, true);
+});

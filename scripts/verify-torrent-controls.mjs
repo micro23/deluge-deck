@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox, webkit } from 'playwright';
+import { chromiumOptions } from './chromium-options.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
@@ -98,8 +99,7 @@ try {
   const engineName = process.env.DECK_BROWSER || 'chromium';
   const engine = { chromium, firefox, webkit }[engineName];
   assert.ok(engine, `Unknown browser: ${engineName}`);
-  browser = await engine.launch(engine === chromium && process.env.CHROME_PATH
-    ? { executablePath: process.env.CHROME_PATH } : {});
+  browser = await engine.launch(engine === chromium ? chromiumOptions : {});
   for (const [mode, pathname] of [['companion', '/'], ['hosted', '/deluge/']]) {
     reset();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -227,8 +227,10 @@ try {
     await page.keyboard.press('Home');
     await page.keyboard.press('Shift+End');
     assert.equal(await page.locator('.bulk-count').innerText(), '3 selected');
+    assert.equal(await page.locator('#bulk-size').innerText(), '2.9 KB total');
     await page.keyboard.press('Shift+ArrowUp');
     assert.equal(await page.locator('.bulk-count').innerText(), '2 selected');
+    assert.equal(await page.locator('#bulk-size').innerText(), '2.0 KB total');
     assert.ok(await rowButtons.nth(1).evaluate(button => button === document.activeElement));
     await page.keyboard.press('Control+k');
     const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
@@ -349,6 +351,7 @@ try {
     await select(0);
     await select(2);
     await search.fill(names[0]);
+    await page.locator('.bulk-bar').getByText('1000 B total').waitFor();
     assert.equal(await page.locator('.bulk-count').innerText(), '1 selected');
     await search.fill('');
     assert.equal(await page.getByRole('checkbox', { name: `Select ${names[2]}`, exact: true }).isChecked(), false);
@@ -409,12 +412,30 @@ try {
     await select(1);
     await select(2);
     refuseRemoval = '2';
+    await page.setViewportSize({ width: 320, height: 680 });
+    const bar = page.locator('.bulk-bar');
+    assert.ok(await bar.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight &&
+        el.scrollWidth <= el.clientWidth + 1 && [...el.querySelectorAll('button')].every(button =>
+          button.offsetWidth >= 44 && button.offsetHeight >= 44 && button.scrollWidth <= button.clientWidth + 1);
+    }), 'The toolbar and labels fit a narrow phone');
+    if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({ animations: 'disabled',
+      path: path.join(process.env.DECK_FILE_SCREENSHOTS, `bulk-phone-${mode}.png`) });
     await page.locator('.bulk-bar').getByRole('button', { name: 'Remove', exact: true }).click();
     const batch = page.getByRole('dialog', { name: 'Remove 2 torrents?', exact: true });
     assert.deepEqual((await batch.getByRole('listitem').allTextContents()).sort(), names.slice(1).sort());
+    const deleteData = page.getByRole('button', { name: /Remove torrent and data/ });
+    assert.ok(await deleteData.isDisabled());
+    if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({ animations: 'disabled',
+      path: path.join(process.env.DECK_FILE_SCREENSHOTS, `remove-phone-${mode}.png`) });
+    await batch.getByRole('checkbox', { name: /Allow deleting downloaded data/ }).check();
+    assert.ok(await deleteData.isEnabled());
     await batch.getByRole('button', { name: /Remove torrent only/ }).click();
     const retry = page.getByRole('dialog', { name: 'Remove 1 torrent?', exact: true });
     await retry.getByRole('alert').getByText(/1 of 2 torrents removed/).waitFor();
+    assert.ok(await deleteData.isDisabled(), 'A partial retry requires fresh data deletion consent');
+    assert.equal(calls.at(-1).params[1], false, 'Keep data always takes precedence over consent');
     assert.deepEqual(await retry.getByRole('listitem').allTextContents(), [names[2]]);
     refuseRemoval = null;
     await retry.getByRole('button', { name: /Remove torrent only/ }).click();
@@ -437,6 +458,10 @@ try {
     assert.equal(await largeBatch.getByRole('listitem').count(), 5);
     if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({ animations: 'disabled',
       path: path.join(process.env.DECK_FILE_SCREENSHOTS, `remove-targets-${mode}.png`) });
+    await largeBatch.getByRole('searchbox').fill('最後');
+    await largeBatch.getByText(/Both actions affect all 21 selected torrents/).waitFor();
+    await largeBatch.getByRole('searchbox').press('Escape');
+    assert.equal(await largeBatch.getByRole('searchbox').inputValue(), '');
     await largeBatch.getByRole('searchbox').fill('最後');
     assert.deepEqual(await largeBatch.getByRole('listitem').allTextContents(), [bulkTargets[20][1].name]);
     await largeBatch.getByText('Delete downloaded data for all 21 selected torrents.').waitFor();

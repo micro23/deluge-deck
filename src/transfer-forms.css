@@ -142,7 +142,44 @@
 .transfer-review .allocation-label { gap: 8px; }
 .transfer-review .allocation-label select { max-width: 100%; }
 .transfer-review .modal-foot { align-items: center; }
-.transfer-review .add-footer-summary { overflow-wrap: anywhere; }
+.transfer-review .add-footer-summary { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.transfer-review .review-issue-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--amber);
+}
+.transfer-review .payload-inclusion {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  color: var(--amber);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  font: 500 12px/1.35 system-ui, sans-serif;
+}
+.transfer-review :is(.review-issue-jump, .payload-inclusion button) {
+  flex: none;
+  padding: 5px 9px;
+  min-height: 32px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  font: 600 12px/1.2 system-ui, sans-serif;
+}
+.transfer-review :is(.review-issue-jump, .payload-inclusion button):hover { border-color: var(--cyan); }
+.transfer-review .torrent-review-name strong { font-size: 12px; }
+.transfer-review .torrent-review-name small,
+.transfer-review .torrent-review-card .add-file-priority,
+.transfer-review .review-bulk-actions button,
+.transfer-review .review-pane-heading > div:first-child > small { font-size: 11px; }
+.transfer-review .payload-error { overflow-wrap: anywhere; }
 .transfer-review .add-footer-actions { display: flex; gap: 8px; justify-content: end; margin-inline-start: auto; }
 .transfer-review .add-footer-summary:empty { display: none; }
 .transfer-review .primary-button:disabled { opacity: .54; cursor: default; }
@@ -263,6 +300,8 @@
     border-top: 1px solid var(--line); background: var(--surface);
   }
   .transfer-review .modal-foot > span { min-width: 0; }
+  .transfer-review .add-footer-summary:has(.review-issue-jump) { flex: 1 1 215px; }
+  .transfer-review :is(.review-issue-jump, .payload-inclusion button) { min-height: 42px; }
   .transfer-review .add-footer-actions :is(.primary-button, .secondary-button) { width: auto; flex-shrink: 0; min-height: 44px; padding-inline: 10px; }
 }
 @media (max-width: 420px) {

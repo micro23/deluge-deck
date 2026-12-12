@@ -1,3 +1,4 @@
+import { useColumnResize } from './app/useColumnResize.js';
 import { transferLayout } from './app/fit-column-widths.js';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
@@ -59,10 +60,10 @@ import {
 } from '../server/hosted-contracts.mjs';
 import { rowControlSelector, useWindowedRows } from './app/useWindowedRows.js';
 import { prepareTheme, activateTheme, loadThemeGallery, activateBaseStyles } from './app/theme-loader.js';
-import { createTorrentSorter, filterTorrents, formatShareRatio, knownEta, knownSwarmCount, mapTorrents, queueRank } from './app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownQuantity, knownSwarmCount, mapTorrents, queueRank } from './app/torrent-model.js';
 import { api, pluginMode, rememberHostedDaemon, rpc } from './app/api.js';
 import { readDroppedTransferLink, readTransferLink } from './app/transfer-link.js';
-import { browseFiles, buildFileTree, filesFromSnapshot, changeFilePriorities, displayFilePriority, isEntryName, planFileRename, reconcileFilePriorities, topLevelRenameTarget } from './app/file-tree.js';
+import { browseFiles, buildFileTree, filesFromSnapshot, fileProgressLabel, matchesFileFilter, refreshedSelection, changeFilePriorities, displayFilePriority, isEntryName, planFileRename, reconcileFilePriorities, topLevelRenameTarget } from './app/file-tree.js';
 import { inspectTorrentFile } from './app/torrent-inspection.js';
 import { reviewTorrentFiles, sameTorrentFile } from './app/torrent-queue.js';
 import { daemonHostStatus, addedHostId, connectDaemonHost } from '../server/hosted-contracts.mjs';
@@ -84,6 +85,7 @@ import { USAFlagProgress, USAIdentity, USAMasthead } from './app/IndependenceThe
 import { ForestIdentity, ForestProgress, ForestStatIcon } from './app/ForestTheme.jsx';
 import { terminalColumnWidths, terminalColumnLabels, tableStorageKey } from './app/terminal-theme.js';
 import { TorrentNetworkDetails } from './app/TorrentNetworkDetails.jsx';
+import { trackerBadge, trackerIconPreference, subscribeTrackerIcon } from './app/tracker-icons.js';
 import { DarkhandOverview, DarkhandSwitches, DarkhandDetails } from './app/Darkhand.jsx';
 import { appendSpeedSample } from './app/browser-speed-history.js';
 import { ThemeDetail } from './app/ThemeDetail.jsx';
@@ -127,6 +129,8 @@ import './fit-columns.css';
 import './transfer-forms.css';
 import './themes/dashboard-density.css';
 import './torrent-details.css';
+import './tracker-icons.css';
+import './bulk-selection.css';
 import './themes/st-patricks.css';
 import './themes/club-surfaces.css';
 import { createPoller } from '../server/polling.mjs';
@@ -143,6 +147,10 @@ const countTorrentStates = (torrents) => torrents.reduce((counts, torrent) => {
 }, { all: 0, active: 0, downloading: 0, seeding: 0, paused: 0 });
 const shortHash = (hash = '') => `${hash.slice(0, 7)}…${hash.slice(-5)}`;
 const rate = (value = 0) => (value ? `${formatBytes(value)}/s` : '0');
+const transferRate = value => {
+  const amount = knownQuantity(value);
+  return amount === null ? '—' : rate(amount);
+};
 const eta = (value = 0) => {
   const n = knownEta(value);
   if (n === null) return '—';
@@ -154,120 +162,30 @@ function describeShareRatio(formatted) {
   return `Share ratio ${formatted}`;
 }
 
-// Google S2 serves a generic globe whenever it cannot find an icon, which made
-// unrelated trackers appear to have the same fake favicon.  Prefer each
-// tracker's own icon and keep a curated list of commonly used tracker roots so
-// subdomains such as announce.example.org resolve to the right site.
-const TRACKER_FAVICON_CATALOG = Object.freeze(
-  [
-    'torrentleech.org',
-    'funfile.org',
-    'iptorrents.com',
-    'torrentday.com',
-    'filelist.io',
-    'speedapp.io',
-    'alpharatio.cc',
-    'myanonamouse.net',
-    'redacted.ch',
-    'orpheus.network',
-    'broadcasthe.net',
-    'karagarga.in',
-    'avistaz.to',
-    'cinemaz.to',
-    'animetorrents.me',
-    'beyond-hd.me',
-    'hd-space.org',
-    'hd-torrents.org',
-    'blutopia.cc',
-    'aither.cc',
-    'fearnopeer.com',
-    'oldtoons.world',
-    'morethantv.me',
-    'digitalcore.club',
-    'privatehd.to',
-    'torrentseeds.org',
-    'pretome.net',
-    'torrentbytes.net',
-    'revolutiontt.me',
-    'passthepopcorn.me',
-    'thepiratebay.org',
-    '1337x.to',
-    'yts.mx',
-    'nyaa.si',
-    'eztv.re',
-    'torrentgalaxy.to',
-    'limetorrents.lol',
-    'torlock.com',
-    'zooqle.com',
-    'torrentdownloads.pro',
-    'solidtorrents.to',
-    'magnetdl.com',
-    'academictorrents.com',
-    'archive.org',
-    'opentrackr.org',
-    'openbittorrent.com',
-    'demonii.com',
-    'explodie.org',
-    'udp-tracker.org',
-    'leechers-paradise.org',
-  ].reduce(
-    (catalog, domain) => ({
-      ...catalog,
-      [domain]: `https://${domain}/favicon.ico`,
-    }),
-    {},
-  ),
-);
-
-const trackerDomain = (host = '') => {
-  const candidate = String(host)
-    .trim()
-    .toLowerCase()
-    .replace(/^udp:\/\//, '')
-    .replace(/^https?:\/\//, '');
-  try {
-    return new URL(`https://${candidate}`).hostname.replace(/^www\./, '');
-  } catch {
-    return '';
-  }
-};
-const trackerFaviconCandidates = (host = '') => {
-  const domain = trackerDomain(host);
-  if (!domain) return [];
-  const root = domain.replace(
-    /^(?:tracker|announce|open|udp|http|https)\./,
-    '',
-  );
-  // The final cache URL is only attempted after the tracker itself and its
-  // registered root fail; it does not replace a valid tracker favicon.
-  return [
-    ...new Set(
-      [
-        TRACKER_FAVICON_CATALOG[domain],
-        TRACKER_FAVICON_CATALOG[root],
-        `https://${domain}/favicon.ico`,
-        root !== domain ? `https://${root}/favicon.ico` : '',
-        `https://icons.duckduckgo.com/ip3/${encodeURIComponent(root)}.ico`,
-      ].filter(Boolean),
-    ),
-  ];
-};
-function TrackerFavicon({ host }) {
-  const candidates = useMemo(() => trackerFaviconCandidates(host), [host]);
-  const [candidateIndex, setCandidateIndex] = useState(0);
-  useEffect(() => setCandidateIndex(0), [host]);
-  const src = candidates[candidateIndex];
-  if (!src) return <span className="tracker-favicon-small tracker-favicon-fallback" role="img" aria-label={`${host} tracker`}><Network size={12} aria-hidden="true" /></span>;
-  return (
-    <img
-      className="tracker-favicon-small tracker-favicon-controlled"
-      src={src}
-      referrerPolicy="no-referrer"
-      loading="lazy"
-      alt={`${host} favicon`}
-      onError={() => setCandidateIndex((index) => index + 1)}
-    />
-  );
+function TrackerFavicon({ host, fetchIcons }) {
+  const badge = useMemo(() => trackerBadge(host), [host]);
+  const [src, setSrc] = useState(null);
+  const element = useRef(null);
+  useEffect(() => {
+    if (!fetchIcons || !badge.icon || !element.current) return;
+    // Compact themes can hide badges. Only contact a tracker for an icon
+    // that has actually entered the viewport.
+    let unsubscribe;
+    const observer = new IntersectionObserver(entries => {
+      if (!element.current || unsubscribe || !entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      unsubscribe = subscribeTrackerIcon(badge.icon, setSrc);
+    });
+    observer.observe(element.current);
+    return () => { observer.disconnect(); unsubscribe?.(); };
+  }, [fetchIcons, badge.icon]);
+  const title = badge.host ? `${badge.host} tracker` : 'Tracker';
+  if (fetchIcons && src) return <img className="tracker-favicon-small tracker-favicon-controlled"
+    src={src} alt={title} title={title} onError={() => setSrc(null)} />;
+  return <span ref={element} className="tracker-favicon-small tracker-favicon-fallback"
+    style={{ '--badge-hue': badge.hue }} role="img" aria-label={title} title={title}>
+    <span aria-hidden="true">{badge.letters}</span>
+  </span>;
 }
 async function copyText(value) {
   try {
@@ -684,7 +602,7 @@ function SearchField({ search, setSearch, onOpenCommands, firstResult, placehold
         dir="auto"
         aria-label="Search torrents"
         aria-keyshortcuts="/ ArrowDown"
-        title={'Search by name, hash, or tracker. Narrow results with state:queued or path:"My Downloads".'}
+        title={'Find names, hashes or trackers. Try is:transferring, size:>1GB or path:"My Downloads". Open commands for search tips.'}
         placeholder={placeholder}
       />
       {search && (
@@ -1676,14 +1594,16 @@ function Topbar({
     </>
   );
 }
-function Progress({ value = 0, state, theme }) {
-  const progress = Math.max(0, Math.min(100, value));
+function Progress({ value, state, theme }) {
+  const known = knownProgress(value);
+  const progress = known ?? 0;
+  const label = formatProgress(known);
   const potionId = useId();
   return (
     <div className="progress-wrap">
-      <div className="progress-track" {...(theme === 'matrix' || CORE_THEMES[theme] ? { role:'progressbar', 'aria-label':'Transfer progress', 'aria-valuemin':0, 'aria-valuemax':100, 'aria-valuenow':progress } : {})}>
+      <div className="progress-track" role="progressbar" aria-label="Transfer progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ?? undefined} aria-valuetext={known === null ? 'Unknown' : label}>
         <div
-          className={`progress-bar ${stateKey(state)}${progress >= 99.95 ? ' complete' : ''}`}
+          className={`progress-bar ${stateKey(state)}${progress >= 100 ? ' complete' : ''}`}
           style={{
             width: `${progress}%`,
           }}
@@ -1741,14 +1661,22 @@ function Progress({ value = 0, state, theme }) {
           <path d="M7 20H139C152 20 152 8 143 8H135" fill="none" stroke="#ffffff" strokeOpacity=".35" strokeWidth="1.2" strokeLinecap="round" />
         </svg>)}
       </div>
-      <span>{Number(value).toFixed(value % 1 ? 1 : 0)}%</span>
+      <span aria-hidden="true">{label}</span>
     </div>
   );
 }
-function ColumnChooser({ columns, visibility, onToggle, onClose, onReset, customized }) {
+const COLUMN_PRESETS = [
+  ['Essentials', ['state', 'progress', 'download', 'upload', 'eta']],
+  ['Downloading', ['state', 'size', 'progress', 'download', 'eta', 'seeds', 'peers', 'queue']],
+  ['Seeding', ['state', 'size', 'upload', 'uploaded', 'ratio', 'peers', 'seedingTime']],
+  ['All columns', null],
+];
+
+function ColumnChooser({ columns, visibility, onToggle, onClose, onReset, customized, onPreset, fetchIcons, onFetchIcons }) {
   const overlayHost = useViewportOverlayHost();
   const dialogRef = useRef(null);
   const [undoReset, setUndoReset] = useState(null);
+  const [undoPreset, setUndoPreset] = useState(null);
   useModalFocus(dialogRef);
   useDialogDismiss(onClose, dialogRef);
   const visibleCount = columns.filter(({ key }) => visibility[key]).length;
@@ -1782,6 +1710,18 @@ function ColumnChooser({ columns, visibility, onToggle, onClose, onReset, custom
             {visibleCount} of {columns.length} optional columns shown. To change
             their order, drag a heading or focus it and press Shift with the left or right arrow key.
           </p>
+          <div className="column-presets" role="group" aria-label="Column presets">
+            {COLUMN_PRESETS.map(([label, keys]) => (
+              <button type="button" key={label}
+                aria-pressed={columns.every(({ key }) => visibility[key] === (!keys || keys.includes(key)))}
+                onClick={() => {
+                  setUndoReset(null);
+                  setUndoPreset(previous => previous || visibility);
+                  onPreset(Object.fromEntries(columns.map(({ key }) => [key, !keys || keys.includes(key)])));
+                }}
+              >{label}</button>
+            ))}
+          </div>
           <div
             className="column-chooser-options"
             role="group"
@@ -1792,19 +1732,29 @@ function ColumnChooser({ columns, visibility, onToggle, onClose, onReset, custom
                 <input
                   type="checkbox"
                   checked={visibility[key]}
-                  onChange={() => { setUndoReset(null); onToggle(key); }}
+                  onChange={() => { setUndoReset(null); setUndoPreset(null); onToggle(key); }}
                 />
                 <span>{label}</span>
               </label>
             ))}
           </div>
+          <label className="tracker-icon-option">
+            <input type="checkbox" checked={fetchIcons} aria-label="Fetch tracker icons"
+              aria-describedby="tracker-icon-notice" onChange={event => onFetchIcons(event.target.checked)} />
+            <span>
+              <strong>Fetch tracker icons</strong>
+              <small id="tracker-icon-notice">This browser contacts tracker sites directly over HTTPS. They can see your IP address and Deck’s site address.</small>
+            </span>
+          </label>
         </div>
         <footer className="column-chooser-foot">
-          <span aria-live="polite">{undoReset ? 'Default order, widths and columns restored.' : 'Changes are saved automatically.'}</span>
+          <span aria-live="polite">{undoPreset
+            ? <button className="secondary-button" type="button" aria-label="Undo preset" onClick={() => { onPreset(undoPreset); setUndoPreset(null); }}>Undo preset</button>
+            : undoReset ? 'Default order, widths and columns restored.' : 'Changes are saved automatically.'}</span>
           <div className="column-chooser-actions">
-            <button className="secondary-button" disabled={!customized && !undoReset} onClick={() => {
+            <button className="secondary-button" aria-label={undoReset ? 'Undo reset' : 'Reset layout'} disabled={!customized && !undoReset} onClick={() => {
               if (undoReset) { undoReset(); setUndoReset(null); }
-              else { const restore = onReset(); setUndoReset(() => restore); }
+              else { setUndoPreset(null); const restore = onReset(); setUndoReset(() => restore); }
             }}>{undoReset ? 'Undo reset' : 'Reset layout'}</button>
             <button className="primary-button" onClick={onClose} aria-label="Done">Done</button>
           </div>
@@ -1960,6 +1910,9 @@ const TABLE_SORT_KEYS = {
   uploaded: 'total_uploaded',
 };
 
+// The first rate sort brings busy transfers into view, even in a mostly idle library.
+const initialSort = key => ({ key, direction: ['download_payload_rate', 'upload_payload_rate'].includes(key) ? -1 : 1 });
+
 const MOBILE_QUERY = '(max-width:760px), (max-width:950px) and (max-height:540px)';
 const COMPACT_TRANSFER_QUERY = '(max-width:760px), (max-height:540px)';
 function useViewportQuery(mediaQuery, restoreFocus) {
@@ -2111,7 +2064,7 @@ function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, 
     <section className="mobile-transfers" aria-label="Torrent list" onKeyDown={onSelectionKey}>
       <div className="mobile-list-toolbar">
         <label className="mobile-select-all"><SelectAllTorrents torrents={torrents} selected={selected} setSelected={setSelected} />{selected.size ? `${selected.size} selected` : `${torrents.length} torrents`}</label>
-        <label className="mobile-sort">Sort<select aria-label="Sort torrents" value={sort.key} onChange={e => setSort({ key: e.target.value, direction: 1 })}>
+        <label className="mobile-sort">Sort<select aria-label="Sort torrents" value={sort.key} onChange={e => setSort(initialSort(e.target.value))}>
           <option value="queue">Queue</option>
           {Object.entries(TABLE_SORT_KEYS).filter(([key]) => key !== 'queue').map(([key, value]) =>
             <option key={key} value={value}>{key === 'name' ? 'Name' : TABLE_COLUMN_LABELS[key]}</option>
@@ -2123,15 +2076,15 @@ function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, 
         {rows.slots.map(slot => {
           if (slot.type === 'spacer') return <React.Fragment key={slot.key}><li className="virtual-spacer" aria-hidden="true" style={{ height: slot.height }} />{slot.parity === 0 && <li className="virtual-spacer" aria-hidden="true" style={{ height: 0 }} />}</React.Fragment>;
           const index = slot.index, t = torrents[index];
-          const downloadRate = rate(t.download_payload_rate);
-          const uploadRate = rate(t.upload_payload_rate);
+          const downloadRate = transferRate(t.download_payload_rate);
+          const uploadRate = transferRate(t.upload_payload_rate);
           const size = formatBytes(t.total_size);
           const ratio = formatShareRatio(t.ratio);
           const remaining = eta(t.eta);
-          const progress = Number(t.progress || 0).toFixed(t.progress % 1 ? 1 : 0);
+          const progress = knownProgress(t.progress) === null ? 'Progress unknown' : `${formatProgress(t.progress)} complete`;
           return <li data-virtual-index={index} data-virtual-hash={t.hash} key={t.hash} aria-posinset={index + 1} aria-setsize={torrents.length} onKeyDown={event => rows.handleRowKey(event, index, '.mobile-transfer-open', extendRange)} className={`mobile-transfer ${selected.has(t.hash) ? 'selected' : ''}`}>
           <label className="mobile-row-select"><input type="checkbox" aria-label={`Select ${t.name}`} aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End" checked={selected.has(t.hash)} onChange={event => selectRow(index, event)} /></label>
-          <button className="mobile-transfer-open" aria-haspopup="dialog" aria-label={`Open details for ${t.name}`} aria-description={`${t.state}, ${progress}% complete. Size ${size}. ${describeShareRatio(ratio)}. ETA ${remaining === '—' ? 'unavailable' : remaining}. Download ${downloadRate}. Upload ${uploadRate}.`} onClick={() => onOpen(t)}>
+          <button className="mobile-transfer-open" aria-haspopup="dialog" aria-label={`Open details for ${t.name}`} aria-description={`${t.state}, ${progress}. Size ${size}. ${describeShareRatio(ratio)}. ETA ${remaining === '—' ? 'unavailable' : remaining}. Download ${downloadRate}. Upload ${uploadRate}.`} onClick={() => onOpen(t)}>
             <strong className="mobile-transfer-name" dir="auto">{t.name}</strong>
             <span className="mobile-transfer-meta"><span className={`state-badge ${stateKey(t.state)}`}><i />{t.state}</span><span>{size}</span><span>Ratio {ratio}</span></span>
             <Progress value={t.progress} state={t.state} theme={theme} />
@@ -2149,9 +2102,9 @@ const measurementText = {
   name: torrent => torrent.name,
   state: torrent => torrent.state,
   size: torrent => formatBytes(torrent.total_size),
-  progress: torrent => `${Number(torrent.progress || 0).toFixed(1)}%`,
-  download: torrent => rate(torrent.download_payload_rate),
-  upload: torrent => rate(torrent.upload_payload_rate),
+  progress: torrent => formatProgress(torrent.progress),
+  download: torrent => transferRate(torrent.download_payload_rate),
+  upload: torrent => transferRate(torrent.upload_payload_rate),
   eta: torrent => eta(torrent.eta),
   ratio: torrent => formatShareRatio(torrent.ratio),
   seeds: torrent => swarmCount(torrent.num_seeds, torrent.total_seeds, true),
@@ -2162,8 +2115,7 @@ const measurementText = {
   queue: torrent => queueRank(torrent) === Number.MAX_SAFE_INTEGER ? '—' : queueRank(torrent) + 1,
   uploaded: torrent => formatBytes(torrent.total_uploaded),
 };
-function columnMeasureKey(torrents, visibleColumns) {
-  const sample = torrents.slice(0, COLUMN_MEASURE_ROWS);
+function columnMeasureKey(sample, visibleColumns) {
   // Changes to the shape of a number can affect the layout. New digits within
   // the same format and unrendered RPC fields do not need another layout probe.
   return JSON.stringify(visibleColumns.map(column => sample.map(torrent => {
@@ -2199,8 +2151,8 @@ function TorrentTable({
     localStorage.setItem('deck-torrent-sort', JSON.stringify(sort));
   }, [sort]);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
+  const [fetchIcons, setFetchIcons] = useState(() => localStorage.getItem(trackerIconPreference) === 'true');
   const [draggingColumn, setDraggingColumn] = useState(null);
-  const columnResizeStart = useRef(null);
   const visibilityKey = ['terminal', 'valentine', 'halloween', 'darkhand'].includes(theme)
     ? `deck-${theme}-column-visibility` : 'deck-column-visibility';
   const readVisibility = () => {
@@ -2230,6 +2182,7 @@ function TorrentTable({
     }
   };
   const [columnWidths, setColumnWidths] = useState(readWidths);
+  const [layoutWidths, startResize] = useColumnResize(columnWidths, setColumnWidths);
   const readOrder = () => {
     if (!hasCurrentColumnDefaults(theme)) return TABLE_COLUMN_ORDER;
     try {
@@ -2241,6 +2194,8 @@ function TorrentTable({
   const [columnOrder, setColumnOrder] = useState(readOrder);
   useEffect(() => {
     const changed = event => {
+      if (event.key === null || event.key === trackerIconPreference)
+        setFetchIcons(localStorage.getItem(trackerIconPreference) === 'true');
       if (event.key === null || event.key === visibilityKey) setColumnVisibility(readVisibility());
       if (event.key === null || event.key === tableStorageKey(theme, 'widths')) setColumnWidths(readWidths());
       if (event.key === null || event.key === tableStorageKey(theme, 'order')) setColumnOrder(readOrder());
@@ -2269,39 +2224,11 @@ function TorrentTable({
     return () =>
       window.removeEventListener('deluge-deck:close-popovers', close);
   }, []);
-  useEffect(() => {
-    const updateManualResize = (event) => {
-      const resize = columnResizeStart.current;
-      if (!resize) return;
-      const width = resize.startWidth + event.clientX - resize.startX;
-      if (width === resize.startWidth && !resize.moved) return;
-      resize.moved = true;
-      setColumnWidths((current) => ({ ...current, ...resize.apply(width) }));
-    };
-    const finishManualResize = () => {
-      if (!columnResizeStart.current) return;
-      columnResizeStart.current = null;
-      document.body.classList.remove('resizing-table-column');
-    };
-    const cancelManualResize = () => {
-      columnResizeStart.current = null;
-      document.body.classList.remove('resizing-table-column');
-    };
-    window.addEventListener('pointermove', updateManualResize);
-    window.addEventListener('pointerup', finishManualResize);
-    window.addEventListener('pointercancel', cancelManualResize);
-    return () => {
-      window.removeEventListener('pointermove', updateManualResize);
-      window.removeEventListener('pointerup', finishManualResize);
-      window.removeEventListener('pointercancel', cancelManualResize);
-      document.body.classList.remove('resizing-table-column');
-    };
-  }, []);
   const toggleSort = (key) =>
     setSort((current) =>
       current.key === key
         ? { key, direction: current.direction * -1 }
-        : { key, direction: 1 },
+        : initialSort(key),
     );
   const toggleColumn = (key) =>
     setColumnVisibility((current) => ({ ...current, [key]: !current[key] }));
@@ -2394,8 +2321,8 @@ function TorrentTable({
   }, [mobile, theme]);
   const tableDataWidth = Math.max(0, tableAvailableWidth - CHECK_WIDTH - ACTIONS_WIDTH);
   const { bands, widths, resolvedColumnWidths, floors, resizeRoom, resizeColumn, resetColumn } = useMemo(
-    () => transferLayout(visibleColumns, tableDataWidth, theme === 'terminal' ? terminalColumnWidths : autoColumnWidths, columnWidths),
-    [visibleColumns, tableDataWidth, theme, autoColumnWidths, columnWidths],
+    () => transferLayout(visibleColumns, tableDataWidth, theme === 'terminal' ? terminalColumnWidths : autoColumnWidths, layoutWidths),
+    [visibleColumns, tableDataWidth, theme, autoColumnWidths, layoutWidths],
   );
   const compactColumns = bands > 1 || tableDataWidth < 96 * visibleColumns.length;
   const themeLabels = theme === 'terminal' ? terminalColumnLabels : theme === 'darkhand' ? DARKHAND_COLUMN_LABELS : {};
@@ -2404,7 +2331,9 @@ function TorrentTable({
     if (theme === 'terminal' && themeLabels[key]) return themeLabels[key];
     if (key === 'progress' && width < 58) return '%';
     if (key === 'queue' && width < 58) return '#';
-    if (key === 'seedingTime' && width < 78) return 'Seeded';
+    if (key === 'uploaded' && width < 78) return 'Sent';
+    if (key === 'tracker' && width < 65) return 'Host';
+    if (key === 'seedingTime' && width < 90) return 'Seeded';
     if (key === 'download' || key === 'upload') {
       const shortRates = Math.min(resolvedColumnWidths.download ?? Infinity, resolvedColumnWidths.upload ?? Infinity) < 102;
       if (shortRates) return COMPACT_COLUMN_LABELS[key];
@@ -2414,8 +2343,18 @@ function TorrentTable({
   };
 
   const measureKey = useMemo(
-    () => mobile || theme === 'terminal' ? '' : columnMeasureKey(sortedTorrents, visibleColumns),
-    [sortedTorrents, visibleColumns, mobile, theme],
+    () => {
+      if (mobile || theme === 'terminal') return '';
+      // The probe reads mounted rows, which need not start at library index
+      // zero after a long scroll, a filter change or a keyboard jump.
+      const sample = [];
+      for (const slot of rows.slots) {
+        if (slot.type === 'row') sample.push(sortedTorrents[slot.index]);
+        if (sample.length === COLUMN_MEASURE_ROWS) break;
+      }
+      return columnMeasureKey(sample, visibleColumns);
+    },
+    [sortedTorrents, visibleColumns, mobile, theme, rows.slots],
   );
   // An intrinsic probe avoids measuring assigned widths and bounds the amount
   // of HTML copied even when a non-virtual table contains hundreds of rows.
@@ -2457,18 +2396,22 @@ function TorrentTable({
         return changed ? { ...current, ...measured } : current;
       });
     };
-    frame = requestAnimationFrame(measure);
-    document.fonts?.ready.then(() => {
-      if (!cancelled) {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(measure);
-      }
-    });
+    const schedule = () => {
+      if (cancelled) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    // Avoid content probes on every frame of a long virtual scroll.
+    const timer = setTimeout(() => {
+      schedule();
+      if (document.fonts?.status === 'loading') document.fonts.ready.then(schedule);
+    }, sortedTorrents.length > 200 ? 90 : 0);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
       cancelAnimationFrame(frame);
     };
-  }, [loading, measureKey, visibleColumns, compactColumns, mobile, theme]);
+  }, [loading, measureKey, visibleColumns, compactColumns, mobile, theme, sortedTorrents.length > 200]);
   const sortLabel =
     (Object.entries(TABLE_SORT_KEYS).find(
       ([, sortKey]) => sortKey === sort.key,
@@ -2496,7 +2439,8 @@ function TorrentTable({
                 <Icon size={15} />
               </div>
             )}
-            {torrent.tracker_host && <TrackerFavicon host={torrent.tracker_host} />}
+            {torrent.tracker_host && <TrackerFavicon key={`${fetchIcons}:${torrent.tracker_host}`}
+              host={torrent.tracker_host} fetchIcons={fetchIcons} />}
             <div className="torrent-name">
               <button
                 className="torrent-open"
@@ -2532,13 +2476,13 @@ function TorrentTable({
     if (key === 'download')
       return (
         <td key={key} className="rate-cell down" data-column={key}>
-          {rate(torrent.download_payload_rate)}
+          {transferRate(torrent.download_payload_rate)}
         </td>
       );
     if (key === 'upload')
       return (
         <td key={key} className="rate-cell up" data-column={key}>
-          {rate(torrent.upload_payload_rate)}
+          {transferRate(torrent.upload_payload_rate)}
         </td>
       );
     if (key === 'eta') return <td key={key} data-column={key}>{eta(torrent.eta)}</td>;
@@ -2561,18 +2505,21 @@ function TorrentTable({
         >{swarmCount(torrent.num_peers, torrent.total_peers, true)}</td>
       );
     if (key === 'added')
-      return <td key={key} data-column={key}>{torrentDate(torrent.time_added)}</td>;
+      return <td key={key} data-column={key} title={torrentDate(torrent.time_added)}>
+        {torrentDate(torrent.time_added, '—', resolvedColumnWidths.added < 130)}
+      </td>;
     if (key === 'seedingTime')
       return <td key={key} data-column={key}>{elapsedTime(torrent.seeding_time)}</td>;
     if (key === 'tracker')
       return (
         <td key={key} data-column={key}>
           <span
+            title={torrent.tracker_status || 'Unknown'}
             className={`tracker-status ${stateKey(torrent.tracker_status || 'unknown')}`}
           >
             {torrent.tracker_status || 'Unknown'}
           </span>
-          <small className="tracker-host">{torrent.tracker_host || '—'}</small>
+          <small className="tracker-host" title={torrent.tracker_host}>{torrent.tracker_host || '—'}</small>
         </td>
       );
     return (
@@ -2612,7 +2559,13 @@ function TorrentTable({
               .filter((key) => key !== 'name')
               .map((key) => ({ key, label: TABLE_COLUMN_LABELS[key] }))}
             visibility={columnVisibility}
+            fetchIcons={fetchIcons}
+            onFetchIcons={enabled => {
+              localStorage.setItem(trackerIconPreference, String(enabled));
+              setFetchIcons(enabled);
+            }}
             onToggle={toggleColumn}
+            onPreset={setColumnVisibility}
             customized={Object.keys(columnWidths).length > 0 || columnOrder.some((key, index) => key !== TABLE_COLUMN_ORDER[index]) ||
               Object.keys(DEFAULT_COLUMN_VISIBILITY).some(key => columnVisibility[key] !== DEFAULT_COLUMN_VISIBILITY[key])}
             onReset={() => {
@@ -2704,18 +2657,8 @@ function TorrentTable({
                   aria-valuenow={Math.round(resolvedColumnWidths[key])}
                   aria-valuetext={`${Math.round(resolvedColumnWidths[key])} pixels`}
                   tabIndex="0"
-                  title="Drag to resize · Double-click to auto-size"
-                  onPointerDown={(event) => {
-                    if (event.button !== 0) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    columnResizeStart.current = {
-                      startX: event.clientX,
-                      startWidth: resolvedColumnWidths[key],
-                      apply: width => resizeColumn(index, width),
-                    };
-                    document.body.classList.add('resizing-table-column');
-                  }}
+                  title="Drag to resize · Escape to cancel · Double-click or Home for automatic width"
+                  onPointerDown={event => startResize(event, resolvedColumnWidths[key], width => resizeColumn(index, width))}
                   onDoubleClick={(event) => {
                     event.stopPropagation();
                     setColumnWidths(current => resetColumn(index, current));
@@ -2856,6 +2799,13 @@ function navigateActionButtons(event, selector) {
   event.stopPropagation();
   buttons[next[event.key]].focus();
 }
+const LIVE_SEARCHES = [
+  { label: 'Transferring now', query: 'is:transferring', Icon: Activity },
+  { label: 'Nearly finished', query: 'progress:>=90% progress:<100%', Icon: Clock3 },
+  { label: 'No download traffic', query: 'state:"Downloading" down:0', Icon: CirclePause },
+  { label: 'Seeding below 1.0', query: 'state:"Seeding" ratio:<1', Icon: ArrowUpFromLine },
+];
+
 function CommandPalette({
   onClose,
   onAdd,
@@ -2886,6 +2836,11 @@ function CommandPalette({
   const statePrefix = search.toLowerCase().replace(/^state:/, '').replace(/^"|"$/g, '');
   const stateChoices = search ? stateCounts.filter(([state]) => state.toLowerCase().includes(statePrefix)) : [];
   const browseStates = stateCounts.length > 0 && terms.every(term => 'filter by state'.includes(term));
+  const liveSearches = useMemo(() => {
+    const words = search.toLowerCase().split(/\s+/);
+    return LIVE_SEARCHES.filter(({ label }) => words.every(word => (label + ' live filters').toLowerCase().includes(word)))
+      .map(item => ({ ...item, count: filterTorrents(torrents, 'all', item.query).length }));
+  }, [search, torrents]);
   const previewCount = 8;
   const commands = [
     ['Add torrent', onAdd, Plus],
@@ -2927,14 +2882,14 @@ function CommandPalette({
                 paletteRef.current.querySelector('.command-list button')?.click();
               }
             }}
-            placeholder="Find torrents or commands…"
+            placeholder="Find or run…"
             dir="auto"
             aria-label="Command search"
           />
           <button className="icon-button" onClick={onClose} aria-label="Close command palette"><X size={16} /></button>
         </div>
         <div className="command-list">
-          {!commands.length && !matches.length && !browseStates && !stateChoices.length && <p className="command-empty" role="status">No matching torrents or commands.</p>}
+          {!commands.length && !matches.length && !liveSearches.length && !browseStates && !stateChoices.length && <p className="command-empty" role="status">No matching torrents or commands.</p>}
           {commands.map(([label, action, Icon]) => (
             <button
               key={label}
@@ -2960,7 +2915,7 @@ function CommandPalette({
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
             ))}
-            {matches.length > previewCount && <button type="button" className="command-show-all" onClick={() => run(() => onShowMatches(search))}>
+            {matches.length > 1 && <button type="button" className="command-show-all" onClick={() => run(() => onShowMatches(search))}>
               <Search size={15} />Show all {matches.length} matching torrents
             </button>}
           </div>}
@@ -2971,6 +2926,30 @@ function CommandPalette({
               <span>{state} · {count} {count === 1 ? 'torrent' : 'torrents'}</span>
             </button>)}
           </div>}
+          {liveSearches.length > 0 && <div className="command-live" role="group" aria-label="Live filters">
+            <div className="command-section-title">Live filters</div>
+            {liveSearches.map(({ label, query, count, Icon }) => (
+              <button key={query} type="button" title={query} onClick={() => run(() => onShowMatches(query))}>
+                <Icon size={16} aria-hidden="true" />
+                <span>{label}</span>
+                <strong>{count}</strong>
+              </button>
+            ))}
+          </div>}
+          {!search && <details className="command-help" onToggle={event => {
+            if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: 'nearest' });
+          }}>
+            <summary>Search tips</summary>
+            <dl>
+              <dt><code>name:"Live set" -demo</code></dt><dd>Match a phrase and exclude a word</dd>
+              <dt><code>tracker:example.org</code></dt><dd>Search tracker hosts</dd>
+              <dt><code>path:"My Downloads"</code></dt><dd>Search a download folder</dd>
+              <dt><code>size:&gt;2GB seeds:0</code></dt><dd>Find large torrents with no reported seeds</dd>
+              <dt><code>down:&gt;1MB/s</code></dt><dd>Filter by download speed</dd>
+              <dt><code>state:downloading eta:&lt;15m</code></dt><dd>Find downloads due within 15 minutes</dd>
+              <dt><code>seeded:&gt;7d uploaded:&gt;1GB</code></dt><dd>Check seeding time and total upload</dd>
+            </dl>
+          </details>}
         </div>
         <div className="command-hint">
           <kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>Enter</kbd> run · <kbd>Esc</kbd> close
@@ -3002,15 +2981,17 @@ function elapsedTime(value) {
   if (hours) return `${hours}h ${minutes}m`;
   return `${minutes}m`;
 }
-function torrentDate(value, emptyLabel = '—') {
+const timestampFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+const shortDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short' });
+function torrentDate(value, emptyLabel = '—', compact = false) {
   const timestamp = Number(value);
   if (!Number.isFinite(timestamp) || timestamp <= 0) return emptyLabel;
   const date = new Date(timestamp > 1e12 ? timestamp : timestamp * 1000);
   if (Number.isNaN(date.getTime())) return emptyLabel;
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
+  return (compact ? shortDateFormat : timestampFormat).format(date);
 }
 function InlineRename({ initialName, onSave, onCancel, busy = false, error }) {
   const [name, setName] = useState(initialName);
@@ -3065,16 +3046,16 @@ function InlineRename({ initialName, onSave, onCancel, busy = false, error }) {
   );
 }
 function TorrentProgressSummary({ torrent }) {
-  const progress = Math.max(0, Math.min(100, Number(torrent.progress) || 0));
+  const progress = knownProgress(torrent.progress);
   const seeding = torrent.state === 'Seeding';
   const remaining = seeding || torrent.state === 'Downloading' ? eta(torrent.eta) : '—';
   return (
     <section className="torrent-progress-summary" aria-label="Transfer status">
       <div className="torrent-progress-heading">
         <span className={`state-badge ${stateKey(torrent.state)}`}><i />{torrent.state}</span>
-        <strong>{progress.toFixed(1)}%</strong>
+        <strong>{formatProgress(progress)}</strong>
       </div>
-      <progress aria-label="Torrent progress" value={progress} max={100} />
+      <progress aria-label="Torrent progress" aria-valuetext={progress === null ? 'Unknown' : formatProgress(progress)} value={progress ?? undefined} max={100} />
       <div className="torrent-progress-meta">
         {torrent.total_done != null && <span>{formatBytes(torrent.total_done)} downloaded</span>}
         {torrent.total_size > 0 && <span>{formatBytes(torrent.total_size)} total</span>}
@@ -3145,12 +3126,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
         setFiles(result);
         if (expectedPaths) setSelectedFiles(new Set());
         if (preserveView) {
-          setSelectedFiles(selected => new Set([...selected].filter(position => {
-            const before = files[position];
-            const after = result[position];
-            return after && before.index === after.index && before.path === after.path &&
-              (filePriorityFilter === 'all' || (after.priority > 0) === (filePriorityFilter === 'wanted'));
-          })));
+          setSelectedFiles(selected => refreshedSelection(files, result, selected, filePriorityFilter));
           setFileAction({ index: null, error: '', message: 'File details refreshed.' });
         }
         setFileState({ status: 'ready', error: '' });
@@ -3191,7 +3167,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
         // A partial write or another client can change which selected files
         // still belong to this filter. The next bulk action must use that view.
         setSelectedFiles(selected => new Set([...selected].filter(position =>
-          (confirmed[position].priority > 0) === (filePriorityFilter === 'wanted'))));
+          matchesFileFilter(confirmed[position], filePriorityFilter))));
       }
       const unchanged = [...indexes].filter(position => confirmed[position]?.priority !== Number(priority)).length;
       if (unchanged) throw new Error(`Deluge did not apply the requested priority to ${unchanged} ${unchanged === 1 ? 'file' : 'files'}. Current priorities are shown.`);
@@ -3225,6 +3201,15 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
     setRenameState({ busy: false, error: '' });
   };
   const editFileSearch = value => { setFileQuery(value); resetFileSelection(); };
+  const selectedFileSummary = useMemo(() => {
+    let bytes = 0;
+    for (const index of selectedFiles) {
+      const size = files[index]?.size;
+      if (!Number.isFinite(size) || size < 0) return `${selectedFiles.size} selected`;
+      bytes += size;
+    }
+    return `${selectedFiles.size} selected · ${formatBytes(bytes)}`;
+  }, [files, selectedFiles]);
   const bulkFileControls = selectedFiles.size > 0 && <>
     <select className="file-priority bulk-file-priority" value="" onChange={event => setSelectedPriority(event.target.value)}
       disabled={fileEditsBusy} aria-label="Priority for selected files">
@@ -3569,6 +3554,8 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                   <option value="all">All files</option>
                   <option value="wanted">Wanted</option>
                   <option value="skipped">Skipped</option>
+                  <option value="incomplete">Incomplete</option>
+                  <option value="complete">Complete</option>
                 </select>
                 <button type="button" className="icon-button files-refresh" aria-label="Refresh file progress and priorities"
                   title="Refresh file progress and priorities" disabled={fileEditsBusy || Boolean(editingPath)}
@@ -3579,7 +3566,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
               <div className="files-selection-bar">
                 <span role="status">
                   {filteringFiles ? `${fileView.indexes.length} of ${fileTree.fileCount} files` : `${fileTree.fileCount} ${fileTree.fileCount === 1 ? 'file' : 'files'}`}
-                  {!compactFiles && selectedFiles.size > 0 && ` · ${selectedFiles.size} selected`}
+                  {!compactFiles && selectedFiles.size > 0 && ` · ${selectedFileSummary}`}
                 </span>
                 <div className="folder-actions">
                   {fileView.indexes.length > 1 && <button type="button" className="secondary-button small"
@@ -3647,7 +3634,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                         : <>
                           <label className="file-row-selection">
                             <input className="file-select" type="checkbox" checked={selectedFiles.has(entry.index)}
-                              onChange={() => toggleFileSelection(entry.index)} aria-label={`Select ${entry.file.path}`} />
+                              disabled={fileEditsBusy} onChange={() => toggleFileSelection(entry.index)} aria-label={`Select ${entry.file.path}`} />
                             <FileArchive size={16} aria-hidden="true" />
                             <span className="file-row-name" title={entry.file.path}>{entry.name}</span>
                           </label>
@@ -3657,7 +3644,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                           </button>
                         </>}
                       <small>
-                        {formatBytes(entry.file.size)} · {Math.round((Number(entry.file.progress) || 0) * 100)}% complete
+                        {formatBytes(entry.file.size)} · {fileProgressLabel(entry.file.progress)}
                         {Number.isFinite(Number(entry.file.availability)) && entry.file.availability != null &&
                           ` · Availability ${Number(entry.file.availability).toFixed(2)}`}
                       </small>
@@ -3672,7 +3659,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                       </select>
                       <button className="file-wanted-toggle" onClick={() => setFileWanted(entry.index)}
                         disabled={fileAction.index !== null || renameState.busy}
-                        aria-pressed={!skipped} aria-label={skipped ? 'Download file' : 'Skip file'}>
+                        aria-pressed={!skipped} aria-label={skipped ? 'Download file' : 'Skip file'} aria-description={entry.file.path}>
                         {fileAction.index === entry.index ? <RefreshCw className="spin" size={12} /> : skipped ? 'Skipped' : 'Wanted'}
                       </button>
                     </div>
@@ -3683,7 +3670,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
           </div>
         )}
         {compactFiles ? selectedFiles.size > 0 && <div className="drawer-footer file-selection-dock" role="group" aria-label="Selected files">
-          <span role="status">{selectedFiles.size} selected</span>
+          <span role="status">{selectedFileSummary}</span>
           {bulkFileControls}
         </div> : <div className="drawer-footer">
           <button
@@ -3699,16 +3686,39 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
     </>
   );
 }
+function SelectionSummary({ torrents, selected, onClear, busy }) {
+  const total = useMemo(() => {
+    let bytes = 0;
+    for (const torrent of torrents) {
+      if (!selected.has(torrent.hash)) continue;
+      if (!Number.isFinite(torrent.total_size) || torrent.total_size < 0) return null;
+      bytes += torrent.total_size;
+    }
+    return formatBytes(bytes);
+  }, [torrents, selected]);
+  return <div className="bulk-summary">
+    <button type="button" className="bulk-count bulk-clear"
+      aria-label={`Clear selection of ${selected.size} ${selected.size === 1 ? 'torrent' : 'torrents'}`}
+      title="Clear selection" disabled={busy} onClick={onClear}>
+      <span>{selected.size} selected</span><X size={15} aria-hidden="true" />
+    </button>
+    <span id="bulk-size" role="status">{total ? `${total} total` : 'Size unavailable'}</span>
+  </div>;
+}
 function RemoveModal({ targets, names, onClose, onRemove, onModalState }) {
   const modalRef = useRef(null);
   useModalFocus(modalRef);
   const [busy, setBusy] = useState(false);
   const [remaining, setRemaining] = useState(targets);
+  const [allowDataRemoval, setAllowDataRemoval] = useState(false);
+  const batch = remaining.length > 1;
+  // A partial failure can leave just one torrent. Keep the guard on retries.
+  const requireDataConsent = targets.length > 1;
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const matches = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return term ? remaining.filter(id => (names.get(id) || id).toLowerCase().includes(term)) : remaining;
+    const term = query.trim().normalize('NFC').toLowerCase();
+    return term ? remaining.filter(id => (names.get(id) || id).normalize('NFC').toLowerCase().includes(term)) : remaining;
   }, [remaining, names, query]);
   const pageSize = 8;
   const first = page * pageSize;
@@ -3724,8 +3734,10 @@ function RemoveModal({ targets, names, onClose, onRemove, onModalState }) {
     };
   }, [busy, error, onModalState]);
   const remove = async (removeData) => {
+    if (busy || (removeData && requireDataConsent && !allowDataRemoval)) return;
     deckModalState.locked = true;
     setBusy(true);
+    setAllowDataRemoval(false);
     setError('');
     try {
       await onRemove(remaining, removeData);
@@ -3753,6 +3765,7 @@ function RemoveModal({ targets, names, onClose, onRemove, onModalState }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="remove-title"
+        aria-describedby="remove-warning"
       >
         <div className="modal-head">
           <div>
@@ -3771,12 +3784,23 @@ function RemoveModal({ targets, names, onClose, onRemove, onModalState }) {
         <div className="remove-body">
           <AlertTriangle size={24} />
           <div>
-            <p>
+            <p id="remove-warning">
               Choose exactly what Deluge should remove. This cannot be undone.
             </p>
             {remaining.length > pageSize && <input className="remove-target-search" type="search"
               aria-label="Find a torrent in this selection" placeholder="Find a selected torrent"
-              value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} />}
+              disabled={busy} value={query} data-local-escape={query ? '' : undefined}
+              onKeyDown={event => {
+                if (event.key !== 'Escape' || !query || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery('');
+                setPage(0);
+              }}
+              onChange={event => { setQuery(event.target.value); setPage(0); }} />}
+            {query.trim() && <p className="remove-scope" role="status">
+              Search filters this preview only. Both actions affect all {remaining.length} selected torrents.
+            </p>}
             {matches.length > 0 && <ul key={page} className="remove-targets" aria-label="Torrents to remove">
               {matches.slice(first, first + pageSize).map(id => <li key={id}>{names.get(id) || id}</li>)}
             </ul>}
@@ -3801,18 +3825,23 @@ function RemoveModal({ targets, names, onClose, onRemove, onModalState }) {
           >
             <div>
               <strong>Remove torrent only</strong>
-              <span>{remaining.length > pageSize && `Remove all ${remaining.length} selected torrents. `}Keep downloaded data on disk.</span>
+              <span>{batch && `Remove all ${remaining.length} selected torrents. `}Keep downloaded data on disk.</span>
             </div>
             <Trash2 size={18} />
           </button>
+          {requireDataConsent && <label className="remove-data-guard">
+            <input type="checkbox" checked={allowDataRemoval} disabled={busy}
+              onChange={event => setAllowDataRemoval(event.target.checked)} />
+            Allow deleting downloaded data for {batch ? `all ${remaining.length} torrents` : 'the remaining torrent'}
+          </label>}
           <button
             className="remove-choice destructive"
             onClick={() => remove(true)}
-            disabled={busy}
+            disabled={busy || (requireDataConsent && !allowDataRemoval)}
           >
             <div>
               <strong>Remove torrent and data</strong>
-              <span>{remaining.length > pageSize ? `Delete downloaded data for all ${remaining.length} selected torrents.` : 'Delete downloaded data from Deluge’s storage.'}</span>
+              <span>{batch ? `Delete downloaded data for all ${remaining.length} selected torrents.` : 'Delete downloaded data from Deluge’s storage.'}</span>
             </div>
             <Trash2 size={18} />
           </button>
@@ -4164,7 +4193,7 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
   );
 }
 function modalTabStops(dialog) {
-  return [...dialog.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+  return [...dialog.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex]')]
     .filter(element => element.tabIndex >= 0 && !element.matches(':disabled')
       && element.getClientRects().length && getComputedStyle(element).visibility === 'visible');
 }
@@ -4230,6 +4259,18 @@ const preferenceSections = {
   proxy: 'Proxy', cache: 'Disk cache', plugins: 'Plugins', celebrations: 'Completion celebrations',
   shortcuts: 'Keyboard shortcuts', native: 'Native preferences',
 };
+// Search labels and synonyms only. Never index form values or credentials.
+const preferenceTerms = {
+  refresh: 'dashboard update speed polling frequency',
+  paths: 'path folder directory move completed automatically storage',
+  network: 'listen port range incoming randomize startup',
+  proxy: 'host port type tracker peer connection socks4 socks5 http i2p authentication username password',
+  cache: 'size blocks 16 kib expiry seconds',
+  plugins: 'enabled available extensions',
+  celebrations: 'finished torrent confetti animation',
+  shortcuts: 'keys hotkeys paste magnet url theme search',
+  native: 'panel core application deluge advanced',
+};
 const savedPreferenceMessages = {
   paths: 'Paths saved.', network: 'Network settings saved.',
   proxy: 'Proxy settings saved.', cache: 'Cache settings saved.',
@@ -4251,8 +4292,8 @@ function DiscardPreferences({ sections, onKeep, onDiscard }) {
         <h2 id="discard-preferences-title">Discard unsaved changes?</h2>
         <p id="discard-preferences-detail">Unsaved settings in {sections.map(key => preferenceSections[key]).join(', ')} will be lost.</p>
         <div>
-          <button type="button" className="secondary-button" onClick={onDiscard}>Discard changes</button>
-          <button type="button" className="primary-button" data-initial-focus onClick={onKeep}>Keep editing</button>
+          <button type="button" className="secondary-button" aria-label="Discard changes" onClick={onDiscard}>Discard changes</button>
+          <button type="button" className="primary-button" aria-label="Keep editing" data-initial-focus onClick={onKeep}>Keep editing</button>
         </div>
       </section>
     </div>
@@ -4308,10 +4349,22 @@ function PreferencesModal({
   const dialogRef = useRef(null);
   const backdropRef = useRef(null);
   const [exitTarget, setExitTarget] = useState(null);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef(null);
+  const words = query.toLowerCase().trim().split(/\s+/);
+  const matches = Object.keys(preferenceSections).filter(key => {
+    const terms = preferenceSections[key].toLowerCase() + ' ' + preferenceTerms[key];
+    return words.every(word => terms.includes(word));
+  });
+  useLayoutEffect(() => {
+    const list = dialogRef.current?.querySelector('.preferences-content');
+    if (list) list.scrollTop = 0;
+  }, [query]);
   const [problemToFocus, focusProblem] = useState(null);
   useTransferViewport(backdropRef, true, true);
   useModalFocus(dialogRef);
   const saving = savingAll || pathsBusy || networkBusy || proxyBusy || cacheBusy;
+  const finishLabel = savingAll ? 'Saving…' : changedSections.length ? 'Save and close' : 'Done';
   const leave = target => target === 'native' ? onOpenNative() : onClose();
   const requestExit = target => changedSections.length ? setExitTarget(target) : leave(target);
   useDialogDismiss(() => requestExit('close'), dialogRef, saving);
@@ -4320,17 +4373,23 @@ function PreferencesModal({
     card?.focus({ preventScroll: true });
     card?.scrollIntoView({ block: 'start', behavior: 'instant' });
   };
-  const sectionFeedback = (section, message) => message && <>
+  const sectionFeedback = (section, message) => message && (
     <span className="path-message" id={`preference-feedback-${section}`}
       tabIndex={message.error ? -1 : undefined} role={message.error ? 'alert' : 'status'}>{message.text}</span>
-    {message.error && changedSections.includes(section) && message.code !== 'proxy-changed' &&
-      <button type="button" className="secondary-button" disabled={saving}
-        aria-label={`Discard unsaved edits to ${preferenceSections[section]}`}
-        onClick={() => {
-          onDiscardSection(section);
-          jumpToSection(section);
-        }}>Discard edits</button>}
-  </>;
+  );
+  const sectionActions = (section, label, busy, save, message) => (
+    <div className="preference-actions">
+      {changedSections.includes(section) && message?.code !== 'proxy-changed' &&
+        <button type="button" className="secondary-button" disabled={saving}
+          aria-label={`Discard unsaved edits to ${preferenceSections[section]}`}
+          onClick={() => {
+            onDiscardSection(section);
+            jumpToSection(section);
+          }}>Discard edits</button>}
+      <button type="button" className="secondary-button" aria-label={busy ? 'Saving…' : label} disabled={!settingsReady || busy}
+        onClick={async () => focusProblem(await save())}>{busy ? 'Saving…' : label}</button>
+    </div>
+  );
   const nativeAvailable =
     pluginMode() && typeof window.deluge?.preferences?.show === 'function';
   useLayoutEffect(() => {
@@ -4338,6 +4397,11 @@ function PreferencesModal({
     // Focusing a disabled field earlier silently fails in WebKit.
     if (!problemToFocus || saving || exitTarget) return;
     const { section, field } = problemToFocus;
+    // Save and close includes drafts outside the filtered results.
+    if (!matches.includes(section)) {
+      setQuery('');
+      return;
+    }
     const input = field && dialogRef.current?.querySelector(`[name="${field}"]:enabled`);
     const target = input || dialogRef.current?.querySelector(`#preference-feedback-${section}`);
     if (target) {
@@ -4345,7 +4409,7 @@ function PreferencesModal({
       target.scrollIntoView({ block:'center', behavior:'instant' });
     } else jumpToSection(section);
     focusProblem(null);
-  }, [problemToFocus, saving, exitTarget]);
+  }, [problemToFocus, saving, exitTarget, query]);
   return (
     <div className="modal-backdrop preferences-backdrop" ref={backdropRef}>
       <section
@@ -4355,6 +4419,14 @@ function PreferencesModal({
         aria-modal="true"
         aria-labelledby="preferences-title"
         aria-hidden={exitTarget ? true : undefined}
+        data-local-escape={query ? true : undefined}
+        onKeyDown={event => {
+          if (event.key !== 'Escape' || !query || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setQuery('');
+          searchRef.current?.focus();
+        }}
       >
         <div className="preferences-head">
           <div className="preferences-heading">
@@ -4377,20 +4449,41 @@ function PreferencesModal({
             <X size={24} />
           </button>
         </div>
-        <label className="preferences-jump">
-          <span>Jump to</span>
-          <select aria-label="Jump to setting" value="" onChange={event => jumpToSection(event.target.value)}>
-            <option value="" disabled>Choose a setting…</option>
+        <div className="preferences-jump">
+          <input ref={searchRef} type="search" aria-label="Find a setting" placeholder="Find a setting…"
+            autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && matches.length) {
+                event.preventDefault();
+                jumpToSection(matches[0]);
+              }
+            }} />
+          <select aria-label="Jump to setting" value="" onChange={event => {
+            const section = event.target.value;
+            flushSync(() => setQuery(''));
+            jumpToSection(section);
+          }}>
+            <option value="" disabled>Jump to…</option>
             {Object.entries(preferenceSections).map(([key, label]) =>
               <option key={key} value={key}>{label}{changedSections.includes(key) ? ' (unsaved)' : ''}</option>)}
           </select>
-        </label>
+          <span className="deck-visually-hidden" role="status">
+            {query && `${matches.length} matching ${matches.length === 1 ? 'section' : 'sections'}`}
+          </span>
+        </div>
         <div className="preferences-content" data-keyboard-scroll>
+          {!matches.length && <div className="preferences-no-matches">
+            <strong>No settings match your search.</strong>
+            <button type="button" className="secondary-button" aria-label="Show all settings" onClick={() => {
+              setQuery('');
+              searchRef.current?.focus();
+            }}>Show all settings</button>
+          </div>}
           {settingsError && <div className="preferences-load-error" role="alert">
             <span>{settingsError}</span>
             <button className="secondary-button small" onClick={onRetry}>Retry settings</button>
           </div>}
-          <section className="preferences-card refresh-preference" data-preference="refresh" tabIndex={-1} aria-label={preferenceSections.refresh}>
+          <section className="preferences-card refresh-preference" data-preference="refresh" hidden={!matches.includes('refresh')} tabIndex={-1} aria-label={preferenceSections.refresh}>
             <div className="preferences-card-icon">
               <RefreshCw size={22} />
             </div>
@@ -4413,7 +4506,7 @@ function PreferencesModal({
               </select>
             </label>
           </section>
-          <section className="preferences-card path-preference" data-preference="paths" tabIndex={-1} aria-label={preferenceSections.paths}>
+          <section className="preferences-card path-preference" data-preference="paths" hidden={!matches.includes('paths')} tabIndex={-1} aria-label={preferenceSections.paths}>
             <div className="preferences-card-icon">
               <FolderOpen size={22} />
             </div>
@@ -4459,15 +4552,9 @@ function PreferencesModal({
               </label>
               {sectionFeedback('paths', pathsMessage)}
             </div>
-            <button
-              className="secondary-button"
-              onClick={async () => focusProblem(await onSavePaths())}
-              disabled={!settingsReady || pathsBusy}
-            >
-              {pathsBusy ? 'Saving…' : 'Save paths'}
-            </button>
+            {sectionActions('paths', 'Save paths', pathsBusy, onSavePaths, pathsMessage)}
           </section>
-          <section className="preferences-card network-preference" data-preference="network" tabIndex={-1} aria-label={preferenceSections.network}>
+          <section className="preferences-card network-preference" data-preference="network" hidden={!matches.includes('network')} tabIndex={-1} aria-label={preferenceSections.network}>
             <div className="preferences-card-icon">
               <Network size={22} />
             </div>
@@ -4501,15 +4588,9 @@ function PreferencesModal({
               </label>
               {sectionFeedback('network', networkMessage)}
             </div>
-            <button
-              className="secondary-button"
-              onClick={async () => focusProblem(await onSaveNetwork())}
-              disabled={!settingsReady || networkBusy}
-            >
-              {networkBusy ? 'Saving…' : 'Save network'}
-            </button>
+            {sectionActions('network', 'Save network', networkBusy, onSaveNetwork, networkMessage)}
           </section>
-          <section className="preferences-card proxy-preference" data-preference="proxy" tabIndex={-1} aria-label={preferenceSections.proxy}>
+          <section className="preferences-card proxy-preference" data-preference="proxy" hidden={!matches.includes('proxy')} tabIndex={-1} aria-label={preferenceSections.proxy}>
             <div className="preferences-card-icon">
               <ShieldCheck size={22} />
             </div>
@@ -4601,15 +4682,9 @@ function PreferencesModal({
                   if (await onReloadProxy()) requestAnimationFrame(() => dialogRef.current?.querySelector('[name="proxyHost"]')?.focus());
                 }}>Reload proxy settings</button>}
             </div>
-            <button
-              className="secondary-button"
-              onClick={async () => focusProblem(await onSaveProxy())}
-              disabled={!settingsReady || proxyBusy}
-            >
-              {proxyBusy ? 'Saving…' : 'Save proxy'}
-            </button>
+            {sectionActions('proxy', 'Save proxy', proxyBusy, onSaveProxy, proxyMessage)}
           </section>
-          <section className="preferences-card cache-preference" data-preference="cache" tabIndex={-1} aria-label={preferenceSections.cache}>
+          <section className="preferences-card cache-preference" data-preference="cache" hidden={!matches.includes('cache')} tabIndex={-1} aria-label={preferenceSections.cache}>
             <div className="preferences-card-icon">
               <HardDrive size={22} />
             </div>
@@ -4648,15 +4723,9 @@ function PreferencesModal({
               </label>
               {sectionFeedback('cache', cacheMessage)}
             </div>
-            <button
-              className="secondary-button"
-              onClick={async () => focusProblem(await onSaveCache())}
-              disabled={!settingsReady || cacheBusy}
-            >
-              {cacheBusy ? 'Saving…' : 'Save cache'}
-            </button>
+            {sectionActions('cache', 'Save cache', cacheBusy, onSaveCache, cacheMessage)}
           </section>
-          <section className="preferences-card plugin-preference" data-preference="plugins" tabIndex={-1} aria-label={preferenceSections.plugins}>
+          <section className="preferences-card plugin-preference" data-preference="plugins" hidden={!matches.includes('plugins')} tabIndex={-1} aria-label={preferenceSections.plugins}>
             <div className="preferences-card-icon">
               <Zap size={22} />
             </div>
@@ -4683,7 +4752,7 @@ function PreferencesModal({
               {pluginsError && <button type="button" className="secondary-button small" onClick={onRetryPlugins}>Retry plugins</button>}
             </div>
           </section>
-          <section className="preferences-card celebration-preference" data-preference="celebrations" tabIndex={-1} aria-label={preferenceSections.celebrations}>
+          <section className="preferences-card celebration-preference" data-preference="celebrations" hidden={!matches.includes('celebrations')} tabIndex={-1} aria-label={preferenceSections.celebrations}>
             <div className="preferences-card-icon">
               <Sparkles size={22} />
             </div>
@@ -4702,7 +4771,7 @@ function PreferencesModal({
               </label>
             </div>
           </section>
-          <section className="preferences-card keyboard-help" data-preference="shortcuts" tabIndex={-1} aria-label={preferenceSections.shortcuts}>
+          <section className="preferences-card keyboard-help" data-preference="shortcuts" hidden={!matches.includes('shortcuts')} tabIndex={-1} aria-label={preferenceSections.shortcuts}>
             <div className="preferences-card-icon">
               <Keyboard size={22} />
             </div>
@@ -4719,7 +4788,7 @@ function PreferencesModal({
               ].map(([label, keys]) => <div key={label}><dt>{label}</dt><dd><kbd>{keys}</kbd></dd></div>)}
             </dl>
           </section>
-          <section className="preferences-card native-preferences" data-preference="native" tabIndex={-1} aria-label={preferenceSections.native}>
+          <section className="preferences-card native-preferences" data-preference="native" hidden={!matches.includes('native')} tabIndex={-1} aria-label={preferenceSections.native}>
             <div className="preferences-card-icon">
               <Settings2 size={22} />
             </div>
@@ -4741,16 +4810,17 @@ function PreferencesModal({
           </section>
         </div>
         <div className="preferences-footer">
-          <span role="status">{changedSections.length
-            ? `Unsaved changes in ${changedSections.map(key => preferenceSections[key]).join(', ')}.`
-            : 'Refresh and celebrations are saved in this browser.'}</span>
-          <button className="primary-button" disabled={saving} onClick={async () => {
+          <span role="status">{changedSections.length ? <>
+            <span className="preferences-unsaved-list">Unsaved changes in {changedSections.map(key => preferenceSections[key]).join(', ')}.</span>
+            <span className="preferences-unsaved-count" aria-hidden="true">{changedSections.length} unsaved {changedSections.length === 1 ? 'section' : 'sections'}</span>
+          </> : 'Refresh and celebrations are saved in this browser.'}</span>
+          <button className="primary-button" aria-label={finishLabel} disabled={saving} onClick={async () => {
             if (!changedSections.length) return onClose();
             const problem = await onSaveAll();
             if (problem) focusProblem(problem);
             else onClose();
           }}>
-            {savingAll ? 'Saving…' : changedSections.length ? 'Save and close' : 'Done'}
+            {finishLabel}
           </button>
         </div>
       </section>
@@ -5050,7 +5120,13 @@ function ReviewNavigation({ kind, query, setQuery, page, pageCount, goToPage, ma
     </div>}
   </div>;
 }
-function PayloadReview({ name, payload, selection, setSelection, hidden }) {
+function selectedPayloadBytes(payload, selection) {
+  if (!selection?.size || payload?.status !== 'ready') return 0;
+  if (selection.size === payload.files.length) return payload.totalBytes;
+  return payload.files.reduce((bytes, entry) =>
+    bytes + (selection.has(entry.index) ? entry.size : 0), 0);
+}
+function PayloadReview({ name, payload, selection, setSelection, hidden, included, setIncluded }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [collapsed, setCollapsed] = useState(() => new Set());
@@ -5059,8 +5135,7 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
   const scoped = Boolean(query.trim());
   const tree = useMemo(() => buildFileTree(payload?.files || []), [payload]);
   const { rows, indexes } = useMemo(() => browseFiles(tree, query, collapsed), [tree, query, collapsed]);
-  const selectedBytes = useMemo(() => payload?.files.reduce((bytes, entry) =>
-    bytes + (selection.has(entry.index) ? entry.size : 0), 0) || 0, [payload, selection]);
+  const selectedBytes = useMemo(() => selectedPayloadBytes(payload, selection), [payload, selection]);
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   const visiblePage = Math.min(page, pageCount - 1);
   const first = visiblePage * pageSize;
@@ -5095,13 +5170,21 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
           <strong title={name}>{name}</strong>
           <small>{payload?.status === 'ready'
             ? `${selection.size} of ${payload.files.length} selected · ${formatBytes(selectedBytes)}`
-            : 'Reviewing torrent metadata'}</small>
+            : payload?.status === 'error' ? 'Could not read contents' : 'Reviewing torrent metadata'}</small>
         </div>
         {payload?.status === 'ready' && <div className="review-bulk-actions">
           <button type="button" disabled={scoped ? !indexes.length : !payload.files.length} onClick={() => selectMatches(true)}>{scoped ? 'Select matches' : 'Select all'}</button>
           <button type="button" disabled={scoped ? !indexes.length : !payload.files.length} onClick={() => selectMatches(false)}>{scoped ? 'Clear matches' : 'Select none'}</button>
         </div>}
       </div>
+      {(!included || payload?.status === 'error' || (payload?.status === 'ready' && !selection.size)) && (
+        <div className="payload-inclusion">
+          <span>{!included ? 'Skipped in this batch' : payload?.status === 'error' ? 'Cannot add this torrent' : 'No files selected'}</span>
+          <button type="button" onClick={() => setIncluded(!included)}>
+            {included ? 'Skip torrent' : 'Include torrent'}
+          </button>
+        </div>
+      )}
       {payload?.status === 'ready' && (query || payload.files.length >= 10 || pageCount > 1) && (
         <ReviewNavigation kind="files" query={query} setQuery={setQuery} page={visiblePage}
           pageCount={pageCount} goToPage={goToPage} matchCount={indexes.length} />
@@ -5145,6 +5228,9 @@ function PayloadReview({ name, payload, selection, setSelection, hidden }) {
     </section>
   );
 }
+// macOS filenames may use decomposed accents even when users type composed ones.
+const reviewNameKey = name => name.normalize('NFC').toLowerCase();
+
 function AddTorrentModal({
   initialFiles = [],
   initialNotice = '',
@@ -5172,8 +5258,8 @@ function AddTorrentModal({
   const [queuePage, setQueuePage] = useState(0);
   const queueList = useRef(null);
   const queuePageSize = 40;
-  const queueFilter = queueQuery.trim().toLowerCase();
-  const queuedMatches = useMemo(() => queueFilter ? files.filter(file => file.name.toLowerCase().includes(queueFilter)) : files, [files, queueFilter]);
+  const queueFilter = reviewNameKey(queueQuery.trim());
+  const queuedMatches = useMemo(() => queueFilter ? files.filter(file => reviewNameKey(file.name).includes(queueFilter)) : files, [files, queueFilter]);
   const queuePageCount = Math.max(1, Math.ceil(queuedMatches.length / queuePageSize));
   const visibleQueuePage = Math.min(queuePage, queuePageCount - 1);
   const goToQueuePage = page => {
@@ -5306,7 +5392,10 @@ function AddTorrentModal({
           const files = metadata.filter(entry => !entry.padding);
           if (!files.length) throw new Error('This torrent contains only padding files. Choose a torrent with downloadable files.');
           setTorrentPayloads(current => ({
-            ...current, [file.name]: { status: 'ready', files, fileCount: metadata.length },
+            ...current, [file.name]: {
+              status: 'ready', files, fileCount: metadata.length,
+              totalBytes: files.reduce((bytes, entry) => bytes + entry.size, 0),
+            },
           }));
           setSelectedPayloadFiles(current => ({
             ...current, [file.name]: new Set(files.map(entry => entry.index)),
@@ -5389,18 +5478,40 @@ function AddTorrentModal({
     setActiveTorrentName(current => removed.has(current) ? '' : current);
     return remaining;
   };
-  const selectedTorrents = files.filter(file => selectedAddFiles.has(file.name));
+  const selectedTorrents = useMemo(() => files.filter(file => selectedAddFiles.has(file.name)), [files, selectedAddFiles]);
   const selectedTorrentCount = selectedTorrents.length;
   const selectedPayloadCount = selectedTorrents.reduce((total, file) => total + (selectedPayloadFiles[file.name]?.size || 0), 0);
   const pendingMetadata = selectedTorrents.some(file => !torrentPayloads[file.name] || torrentPayloads[file.name].status === 'loading');
   const unreadableTorrent = selectedTorrents.find(file => torrentPayloads[file.name]?.status === 'error');
   const emptyPayload = selectedTorrents.find(file => torrentPayloads[file.name]?.status === 'ready' && !selectedPayloadFiles[file.name]?.size);
+  const requiredBytes = useMemo(() => selectedTorrents.reduce(
+    (bytes, file) => bytes + selectedPayloadBytes(torrentPayloads[file.name], selectedPayloadFiles[file.name]), 0,
+  ), [selectedTorrents, torrentPayloads, selectedPayloadFiles]);
+  const blockedTorrent = !pendingMetadata && (unreadableTorrent || emptyPayload);
+  const showReviewTorrent = (file, queue = files) => {
+    // A failed item can be on a different page or outside the current search.
+    reviewScroll.current = 0;
+    setOptionsOpen(false);
+    setQueueQuery('');
+    goToQueuePage(Math.floor(queue.indexOf(file) / queuePageSize));
+    setActiveTorrentName(file.name);
+    setReviewPane('payload');
+  };
+  const jumpToIssue = () => {
+    flushSync(() => showReviewTorrent(blockedTorrent));
+    queueList.current?.querySelector('.torrent-review-card.active')?.scrollIntoView({ block:'nearest' });
+    const panel = bodyRef.current?.querySelector('#add-payload-view');
+    const target = panel?.querySelector('.review-bulk-actions button:enabled, .payload-search input')
+      || panel?.querySelector('.payload-inclusion button');
+    target?.focus({ preventScroll:true });
+    target?.scrollIntoView({ block:'center' });
+  };
   const reviewIssue = pendingMetadata ? 'Reading torrent contents…'
     : unreadableTorrent ? `Remove or deselect ${unreadableTorrent.name} to continue.`
     : emptyPayload ? `Select at least one file in ${emptyPayload.name}.`
     : '';
-  const existingNames = useMemo(() => new Set(existingTorrents.map(torrent => String(torrent.name).toLowerCase())), [existingTorrents]);
-  const duplicateNames = useMemo(() => files.filter(file => existingNames.has(file.source.name.replace(/\.torrent$/i, '').toLowerCase())), [files, existingNames]);
+  const existingNames = useMemo(() => new Set(existingTorrents.map(torrent => reviewNameKey(String(torrent.name)))), [existingTorrents]);
+  const duplicateNames = useMemo(() => files.filter(file => existingNames.has(reviewNameKey(file.source.name.replace(/\.torrent$/i, '')))), [files, existingNames]);
   const selectQueued = include => setSelectedAddFiles(current => {
     if (!queueFilter) return new Set(include ? files.map(file => file.name) : []);
     const next = new Set(current);
@@ -5436,14 +5547,6 @@ function AddTorrentModal({
       else if (tab === 'url')
         assertTorrentAdded(await rpc('core.add_torrent_url', [url.trim(), options], { signal }));
       else {
-        const requiredBytes = selectedTorrents.reduce(
-          (total, file) =>
-            total +
-            (torrentPayloads[file.name]?.files || [])
-              .filter((entry) => selectedPayloadFiles[file.name]?.has(entry.index))
-              .reduce((bytes, entry) => bytes + Number(entry.size || 0), 0),
-          0,
-        );
         const availableBytes = await rpc('core.get_free_space', [path.trim()], { signal });
         signal.throwIfAborted();
         setFreeSpace(availableBytes);
@@ -5478,10 +5581,7 @@ function AddTorrentModal({
         const { added, failed } = torrentBatchResult(result, selectedTorrents.map(file => file.name));
         if (failed.length) {
           const remaining = added.length ? removeReviewTorrents(added) : files;
-          setActiveTorrentName(failed[0].name);
-          setQueueQuery('');
-          goToQueuePage(Math.floor(remaining.findIndex(file => file.name === failed[0].name) / queuePageSize));
-          setReviewPane('payload');
+          showReviewTorrent(remaining.find(file => file.name === failed[0].name), remaining);
           if (added.length) await onAdded();
           if (signal.aborted) return;
           setError({
@@ -5779,6 +5879,8 @@ function AddTorrentModal({
 
                 {activeTorrent && <PayloadReview key={activeTorrent.name} name={activeTorrent.name}
                   hidden={compact && reviewPane !== 'payload'}
+                  included={selectedAddFiles.has(activeTorrent.name)}
+                  setIncluded={include => setTorrentIncluded(activeTorrent.name, include)}
                   payload={activePayload} selection={activePayloadSelection}
                   setSelection={change => setSelectedPayloadFiles(current => ({
                     ...current, [activeTorrent.name]: change(current[activeTorrent.name] || new Set()),
@@ -5908,8 +6010,12 @@ function AddTorrentModal({
         </div>
         <div className="modal-foot">
           <span id="add-review-status" className="add-footer-summary" role="status">
-            {tab === 'files' && selectedTorrentCount > 0
-              ? uploadProgress || reviewIssue || `${selectedTorrentCount} torrent${selectedTorrentCount === 1 ? '' : 's'} · ${selectedPayloadCount} files selected${paused ? ' · Paused' : ''}`
+            {tab === 'files' && files.length > 0
+              ? blockedTorrent ? <>
+                  <span className="review-issue-text" title={reviewIssue}>{reviewIssue}</span>
+                  <button type="button" className="review-issue-jump" onClick={jumpToIssue}>Show issue</button>
+                </> : uploadProgress || reviewIssue || (!selectedTorrentCount ? 'No torrents selected'
+                  : `${selectedTorrentCount} torrent${selectedTorrentCount === 1 ? '' : 's'} · ${selectedPayloadCount} file${selectedPayloadCount === 1 ? '' : 's'} · ${formatBytes(requiredBytes)}${paused ? ' · Paused' : ''}`)
               : paused ? 'Add paused' : null}
           </span>
           <div className="add-footer-actions">
@@ -6861,19 +6967,14 @@ function App({ pendingStartupTheme }) {
         </section>
       </main>
       {selected.size > 0 && (
-        <div className="bulk-bar" aria-busy={Boolean(actionBusy)}>
-          <button
-            className="bulk-count bulk-clear"
-            aria-label={`Clear selection of ${selected.size} ${selected.size === 1 ? 'torrent' : 'torrents'}`}
-            title="Clear selection"
-            disabled={Boolean(actionBusy)}
-            onClick={() => {
+        <div className="bulk-bar" role="group" aria-label={`Actions for ${selected.size} selected ${selected.size === 1 ? 'torrent' : 'torrents'}`}
+          aria-describedby="bulk-size" aria-busy={Boolean(actionBusy)}>
+          <SelectionSummary torrents={filtered} selected={selected} busy={Boolean(actionBusy)}
+            onClear={() => {
               setSelected(new Set());
               document.querySelector('.check-cell input, .mobile-select-all input')?.focus({ preventScroll: true });
             }}
-          >
-            <span>{selected.size} selected</span><X size={14} aria-hidden="true" />
-          </button>
+          />
           <div className="bulk-actions">
             <button disabled={Boolean(actionBusy)} onClick={() => act('resume')}>
               <Play size={15} /> Resume

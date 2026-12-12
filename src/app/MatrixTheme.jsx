@@ -3,7 +3,7 @@ import React from 'react';
 const CODE_ROWS = ['ｱ01ﾐ7ﾈ3', '9ﾜｶ2ﾘ0ｲ', 'ﾆ4ｻ0ﾖ8ﾄ', '1ﾊ6ﾏﾂ3ﾅ'];
 
 export function MatrixCodeProgress({ progress, state, id }) {
-  return <svg className={`matrix-code-progress ${state}${progress >= 99.95 ? ' complete' : ''}`} aria-hidden="true">
+  return <svg className={`matrix-code-progress ${state}${progress >= 100 ? ' complete' : ''}`} aria-hidden="true">
     <defs>
       <pattern id={`${id}-code`} width="56" height="40" patternUnits="userSpaceOnUse">
         {CODE_ROWS.map((row, index) => <text key={row} x="1" y={9 + index * 10} textLength="54" lengthAdjust="spacingAndGlyphs" fill={index === 0 ? '#d8ffe5' : '#8dffb5'} fontSize="9" fontFamily="monospace">{row}</text>)}
@@ -14,7 +14,7 @@ export function MatrixCodeProgress({ progress, state, id }) {
       <rect width="100%" height="100%" fill="#0c2c1b" />
       <rect className="matrix-code-flow" y="-40" width="100%" height="200" fill={`url(#${id}-code)`} />
     </g>
-    {progress > 0 && progress < 99.95 && <rect className="matrix-code-front" x={`${progress}%`} width="1.5" height="100%" fill="#d8ffe5" />}
+    {progress > 0 && progress < 100 && <rect className="matrix-code-front" x={`${progress}%`} width="1.5" height="100%" fill="#d8ffe5" />}
   </svg>;
 }
 

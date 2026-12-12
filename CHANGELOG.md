@@ -1,3 +1,13 @@
+## 1.0.119 — live library filters, safer batch actions and smoother updates
+
+- Choose Essentials, Downloading, Seeding or All columns and undo a preset without losing your layout. Drag a divider to preview a width, release to save or press Escape to cancel. Fixed overlapping search and session controls on Forest and short desktop windows.
+- Click a speed heading to see the fastest transfers first. Open Find torrents and commands for live filters or combine terms such as `name:"live set" -demo`, `state:downloading eta:<15m` and `seeded:>7d uploaded:>=1GB`. Missing rates stay distinct from zero. Nearly complete transfers no longer read as 100%.
+- Tracker badges now use local initials. Fetching icons directly from tracker sites is an optional browser setting in Choose columns. Deck no longer sends tracker domains to a third-party icon service.
+- Review selected bytes, find blocked items across batch pages, skip and restore transfers, and retry partial failures. Removing a pending torrent cancels its browser read. Bulk removal shows the full action scope and requires confirmation before deleting data for multiple torrents.
+- Filter files by completion, keep selections through reordering, and inspect active peers and sorted trackers. Search settings and discard edits in one section without losing other drafts.
+- Inspect Darkhand history with the keyboard, pointer or touch. Corrected clock changes and corrupted history files no longer disrupt the recorder.
+- Live updates reuse measured rows and overlapping companion requests share compression work. Switching daemons or signing out cancels stale reconnects.
+
 ## 1.0.118 — readable transfer lists across themes
 
 - Keep enabled columns in view on narrow screens. A torrent name spans its rows of metrics, and the sticky headings follow the same layout. Dragging a divider resizes the fields that share it.

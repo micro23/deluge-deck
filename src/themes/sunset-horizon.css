@@ -289,7 +289,20 @@
     font: 700 italic 25px/1 var(--sunset-print)!important;
     letter-spacing: -.045em;
   }
-  :root[data-theme="sunset"] body .topbar .search-wrap { width: min(420px,36vw)!important; }
+  :root[data-theme="sunset"] body .main-content .topbar .top-actions {
+    position: static!important;
+    transform: none!important;
+    margin-left: 0!important;
+    flex: none;
+  }
+  :root[data-theme="sunset"] body .main-content .topbar .search-wrap {
+    position: static!important;
+    transform: none!important;
+    flex: 0 1 420px;
+    min-width: 0;
+    width: min(420px,36vw)!important;
+    margin-inline: auto!important;
+  }
   :root[data-theme="sunset"] body .main-content .workspace {
     --sunset-gutter: clamp(14px,2.2vw,42px);
     grid-row: 3; grid-column: 1;

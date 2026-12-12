@@ -2,6 +2,7 @@ import workerUrl from './torrent-inspection-worker.js?worker&url';
 import { assetUrl } from './api.js';
 import { MAX_TORRENT_FILE_BYTES } from '../../server/hosted-contracts.mjs';
 import { decodeTorrentMetadata } from './torrent-metadata.js';
+import { readTorrentBytes } from './torrent-reader.js';
 
 async function inspectInWorker(file, signal, getVersion) {
   let worker;
@@ -49,8 +50,7 @@ export async function inspectTorrentFile(file, signal, getVersion) {
     const files = await inspectInWorker(file, signal, getVersion);
     if (files) return files;
   }
-  signal.throwIfAborted();
-  const bytes = await file.arrayBuffer();
+  const bytes = await readTorrentBytes(file, signal);
   signal.throwIfAborted();
   return decodeTorrentMetadata(bytes, getVersion);
 }

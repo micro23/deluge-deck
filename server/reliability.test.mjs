@@ -131,7 +131,25 @@ test('equal-size same-name batches read each distinct file a bounded number of t
   for (let i = 0; i < files.length; i++) {
     for (let j = 0; j < i; j++) assert.equal(await sameTorrentFile(files[i], files[j], signal), false);
   }
-  assert.ok(bytesRead <= files.length * 4 * chunk, 'Distinct late differences require only a prefix and one complete pass per file');
+  assert.equal(bytesRead, files.length * 3 * chunk, 'Each file is read exactly once, including its shared prefix');
+});
+
+test('cancelling a stalled duplicate read releases review and leaves no cached fingerprint', async () => {
+  const controller = new AbortController();
+  let release;
+  const stalled = new Promise(resolve => { release = resolve; });
+  let reads = 0;
+  const file = { name: 'batch.torrent', size: 1, slice() {
+    reads++;
+    return reads === 1 ? { arrayBuffer: () => stalled } : new Blob(['a']);
+  } };
+  const peer = new File(['a'], file.name);
+  const comparison = sameTorrentFile(file, peer, controller.signal);
+  controller.abort();
+  await assert.rejects(comparison, { name: 'AbortError' });
+  release(new Uint8Array([0]).buffer);
+  assert.equal(await sameTorrentFile(file, peer, new AbortController().signal), true);
+  assert.equal(reads, 3, 'A retry recomputes the prefix and verifies exact bytes');
 });
 
 for (const raw of ['', 'd', 'l', 'i12', 'i-0e', 'i01e', 'i9007199254740992e', 'x', '4:ab', '-1:a', '01:a', 'd1:ae', 'di1ei2ee', 'd1:ai1e1:ai2ee', 'letrailing']) {

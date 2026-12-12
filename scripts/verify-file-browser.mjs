@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { chromium, firefox, webkit } from 'playwright';
+import { chromiumOptions } from './chromium-options.mjs';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(r => r.json())).mode, 'demo');
 const engine = { chromium, firefox, webkit }[process.env.DECK_BROWSER || 'chromium'];
 assert.ok(engine, 'Choose chromium, firefox, or webkit');
-const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {});
+const browser = await engine.launch(engine === chromium ? chromiumOptions : {});
 const pathRows = [
   { path: 'Files/Season One/Clip 01.mkv', priority: 4 },
   { path: 'Files/Season One/Clip 02.mkv', priority: 7 },
@@ -47,7 +48,7 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
       if (kind === 'peers') {
         if (++networkReads === 1) return route.fulfill({ json: { error: { message: 'Peer list unavailable' } } });
         const peers = Array.from({ length: 507 }, (_, index) => ({ ip: `[2001:db8::1]:${5000 + index}`,
-          client: index === 506 ? 'Needle Client' : 'Deluge', country: 'GB', up_speed: 1024, down_speed: 0, progress: 1 }));
+          client: index === 506 ? 'Needle Client' : 'Deluge', country: 'GB', up_speed: index === 4 ? 1024 : 0, down_speed: index === 506 ? 100000 : 0, progress: 1 }));
         return route.fulfill({ json: { result: { peers } } });
       }
       if (kind === 'trackers') return route.fulfill({ json: { result: { trackers: [
@@ -132,6 +133,26 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     const search = panel.getByRole('searchbox', { name: 'Search torrent files' });
     await search.waitFor();
     assert.equal(await panel.locator('.file-row,.file-folder-row').count(), 80);
+    const completion = panel.getByRole('combobox', { name: 'Filter torrent files' });
+    files[0] = { ...files[0], progress: 0.9999 };
+    files[1] = { ...files[1], progress: 1 };
+    const updateFiles = panel.getByRole('button', { name: 'Refresh file progress and priorities' });
+    await updateFiles.click();
+    await panel.getByText(/>99% complete/).waitFor();
+    await completion.selectOption('complete');
+    assert.equal(await panel.locator('.file-row').count(), 1);
+    await panel.getByText('Clip 02.mkv', { exact: true }).click();
+    await page.getByText(/1 selected · 42.9 MB/).waitFor();
+    files[1] = { ...files[1], progress: 0.43 };
+    await updateFiles.click();
+    await panel.getByText('No complete files.').waitFor();
+    assert.equal(await page.getByLabel('Priority for selected files', { exact: true }).count(), 0);
+    await completion.selectOption('incomplete');
+    await panel.getByText('Clip 01.mkv', { exact: true }).waitFor();
+    files[0] = { ...files[0], progress: 0.43 };
+    await updateFiles.click();
+    await panel.getByText(/43% complete/).first().waitFor();
+    await completion.selectOption('all');
     await panel.getByRole('button', { name: /^Next$/ }).click();
     await panel.getByText('Page 2 of 2', { exact: true }).waitFor();
     assert.ok(await panel.locator('.file-row').count() < 80);
@@ -270,6 +291,21 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await peers.getByRole('button', { name: 'Next' }).click();
     await peers.getByText('Page 2 of 11', { exact: true }).waitFor();
     assert.ok(await peers.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Peer data fits the drawer');
+    const peerSort = peers.getByRole('combobox', { name: 'Sort peers by' });
+    await peerSort.selectOption({ label: 'Download' });
+    await peers.getByText('Page 1 of 11', { exact: true }).waitFor();
+    const topPeer = peers.locator('tbody tr').first();
+    assert.ok((await topPeer.textContent()).includes('Needle Client'), 'Sort applies across all pages');
+    assert.equal(await peers.locator('[aria-sort="descending"]').textContent(), 'Download');
+    const active = peers.getByRole('checkbox', { name: 'Active only' });
+    await active.check();
+    await peers.getByText('2 of 507 peers').waitFor();
+    await peers.getByRole('button', { name: 'Sort peers ascending' }).click();
+    assert.ok((await topPeer.textContent()).includes(':5004'));
+    await active.uncheck();
+    await peerSort.selectOption('-1');
+    assert.ok((await topPeer.textContent()).includes(':5000'));
+    if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({ path: `${process.env.DECK_FILE_SCREENSHOTS}/peers-${theme}-${width}.png` });
     const peerSearch = peers.getByRole('searchbox', { name: 'Search peers' });
     await peerSearch.fill('Needle GB');
     await peers.getByRole('cell', { name: '[2001:db8::1]:5506', exact: true }).waitFor();

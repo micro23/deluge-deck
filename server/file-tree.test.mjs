@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFileTree, browseFiles, changeFilePriorities, displayFilePriority, folderRenamePaths, isEntryName, planFileRename, reconcileFilePriorities, filesFromSnapshot, topLevelRenameTarget } from '../src/app/file-tree.js';
+import { fileProgressLabel, refreshedSelection, buildFileTree, browseFiles, changeFilePriorities, displayFilePriority, folderRenamePaths, isEntryName, planFileRename, reconcileFilePriorities, filesFromSnapshot, topLevelRenameTarget } from '../src/app/file-tree.js';
 
 const files = [
   { path: 'Files/Season 1/Clip 01.mkv', index: 2, priority: 4 },
@@ -106,4 +106,27 @@ test('repeated native padding slots survive priority edits and a real .pad paylo
     { kind: 'file', path: 'video', index: 0 });
   delete snapshot.deck_padding_indices;
   assert.equal(buildFileTree(filesFromSnapshot(snapshot)).fileCount, 4, 'Companion-only daemons keep every native slot');
+});
+
+test('completion filters and labels distinguish unknown, partial and complete files', () => {
+  const progress = [null, 0, '0.004', 0.9999, 1, -1, 12, '', undefined];
+  const files = progress.map((value, index) => ({ index, path: `Pack/Part ${index}`, progress: value }));
+  const tree = buildFileTree(files);
+  assert.deepEqual(browseFiles(tree, '', new Set(), 'complete').indexes, [4]);
+  const incomplete = browseFiles(tree, 'part', new Set(['Pack']), 'incomplete');
+  assert.deepEqual(incomplete.indexes, [1, 2, 3]);
+  assert.deepEqual(incomplete.rows[0].indexes, [1, 2, 3]);
+  assert.deepEqual(progress.map(fileProgressLabel), [
+    'Progress unknown', '0% complete', '<1% complete', '>99% complete', '100% complete',
+    'Progress unknown', 'Progress unknown', 'Progress unknown', 'Progress unknown',
+  ]);
+});
+
+test('refresh follows the same file by index and path without retaining hidden selections', () => {
+  const previous = files.map(file => ({ ...file, progress: 0.1 }));
+  const now = [previous[3], { ...previous[1], path: 'Changed' }, { ...previous[0], progress: 1 }, { ...previous[2], padding: true }];
+  const selected = new Set([0, 1, 2, 3]);
+  assert.deepEqual(refreshedSelection(previous, now, selected, 'all'), new Set([0, 2]));
+  assert.deepEqual(refreshedSelection(previous, now, selected, 'incomplete'), new Set([0]));
+  assert.deepEqual(refreshedSelection(previous, now, new Set([0]), 'all'), new Set([2]));
 });

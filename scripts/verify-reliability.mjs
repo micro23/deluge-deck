@@ -878,6 +878,18 @@ try {
         if (this.name === 'archive.torrent') probe.reads++;
         return read.apply(this, args);
       };
+      const Reader = window.FileReader;
+      probe.localReads = [];
+      probe.localAborts = 0;
+      window.FileReader = class extends Reader {
+        readAsArrayBuffer(file) {
+          if (file.name === 'archive.torrent') probe.reads++;
+          if (file.name) probe.localReads.push(file.name);
+          if (file.name === 'slow-local.torrent') return;
+          return super.readAsArrayBuffer(file);
+        }
+        abort() { probe.localAborts++; super.abort(); }
+      };
     });
     await openAdd();
     await page.evaluate(() => { window.inspectionProbe.held = 'held.torrent'; });
@@ -919,6 +931,21 @@ try {
     await review.getByRole('checkbox', { name: 'Download part-0000.bin', exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.inspectionProbe.reads), 1);
     await page.getByRole('button', { name: 'Close add torrent', exact: true }).click();
+
+    // A stalled non-worker read must not block the next item after removal.
+    await openAdd();
+    await input.setInputFiles([metadata('slow-local.torrent'), metadata('next-local.torrent')]);
+    await page.waitForFunction(() => window.inspectionProbe.localReads.includes('slow-local.torrent'));
+    await page.getByRole('button', { name: 'Queue 2', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove slow-local.torrent', exact: true }).click();
+    await page.getByRole('button', { name: 'Contents', exact: true }).click();
+    await review.getByRole('checkbox', { name: 'Download test.txt', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.inspectionProbe.localAborts), 1);
+    await input.setInputFiles([metadata('slow-local.torrent'), metadata('never-read.torrent')]);
+    await page.waitForFunction(() => window.inspectionProbe.localReads.filter(name => name === 'slow-local.torrent').length === 2);
+    await page.getByRole('button', { name: 'Close add torrent', exact: true }).click();
+    await page.waitForFunction(() => window.inspectionProbe.localAborts === 2);
+    assert.equal(await page.evaluate(() => window.inspectionProbe.localReads.includes('never-read.torrent')), false);
 
     await page.setViewportSize({ width: 1440, height: 900 });
     const oldRow = page.getByRole('checkbox', { name: 'Select Fixture torrent', exact: true });
