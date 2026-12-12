@@ -538,9 +538,11 @@
   }
 }
 @media (min-width: 761px) and (max-width: 1050px) and (min-height: 541px) {
-  :root[data-theme="sunset"] body .workspace .table-shell .state-badge {
-    font:600 12px/1.2 Arial,"Liberation Sans",sans-serif!important;
-    gap:2px!important;
+  :root[data-theme="sunset"] body .workspace .table-shell .state-badge { font:600 11.5px/1.2 system-ui,sans-serif!important; }
+  /* The shared table sets system-ui on the badge. Set the text itself so
+     "Downloading" fits the 82px available at the smallest tablet width. */
+  :root[data-theme="sunset"] body .table-shell .table-state-label {
+    font-family:Arial,"Liberation Sans",sans-serif;
   }
   :root[data-theme="sunset"] body .workspace .table-shell .progress-wrap > span { font-size:11px!important; }
   :root[data-theme="sunset"] body .sidebar > nav .nav-item svg { display: none!important; }

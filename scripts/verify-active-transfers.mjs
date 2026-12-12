@@ -56,8 +56,13 @@ try {
           const state = row.querySelector('.table-state-label');
           const text = document.createRange();
           text.selectNodeContents(state);
-          if (text.getClientRects().length !== 1 || state.scrollWidth > state.clientWidth + 1)
-            errors.push(state.textContent + ' split or clipped in ' + state.clientWidth + 'px');
+          const lines = text.getClientRects();
+          if (lines.length !== 1 || state.scrollWidth > state.clientWidth + 1) {
+            const style = getComputedStyle(state);
+            const widths = [...lines].map(line => line.width.toFixed(1)).join(' + ');
+            errors.push(state.textContent + ' split or clipped in ' + state.clientWidth + 'px' +
+              ' (text widths ' + widths + ', ' + style.fontSize + ' ' + style.fontFamily + ')');
+          }
           const missing = document.querySelector('tr[data-virtual-hash="b"] td[data-column="download"]');
           if (missing?.textContent !== '—') errors.push('missing rate');
           if (row.getBoundingClientRect().height > 180) errors.push('oversized row');
