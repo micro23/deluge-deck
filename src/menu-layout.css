@@ -65,14 +65,21 @@
   grid-template: minmax(0,1fr) / minmax(0,1fr);
   container: preferences-viewport / size;
 }
-#deluge-deck-viewport-overlay .preferences-modal { max-height:100%!important; max-width:100%; }
+/* Keep both panels in the same grid cell. WebKit can give a dynamically
+   inserted absolute child of a size container a zero-sized hit area. */
+#deluge-deck-viewport-overlay .preferences-modal { grid-area:1/1; max-height:100%!important; max-width:100%; }
 .preferences-discard-layer {
-  position:absolute;
-  inset:0;
+  position:relative;
+  grid-area:1/1;
+  place-self:stretch;
+  min-width:0;
+  min-height:0;
   display:grid;
+  grid-template:minmax(0,1fr) / minmax(0,1fr);
   place-items:center;
   padding:12px;
   background:rgb(0 0 0 / .6);
+  box-shadow:0 0 0 60px rgb(0 0 0 / .6);
   z-index:1;
 }
 .preferences-discard {

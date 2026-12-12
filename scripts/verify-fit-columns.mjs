@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 import { settleLibrary } from './settle-library.mjs';
 import { THEMES } from '../src/app/themes.js';
 import { tableStorageKey } from '../src/app/terminal-theme.js';
 
 const preview = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 const requested = process.env.DECK_VERIFY_THEMES?.split(',');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 try {
   for (const [theme] of THEMES) {
     if (requested && !requested.includes(theme)) continue;

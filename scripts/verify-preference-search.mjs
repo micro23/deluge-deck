@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(response => response.json())).mode, 'demo');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 const focused = locator => locator.evaluate(element => document.activeElement === element);
 try {
   for (const [theme, width, height] of [['forest',1280,850], ['light',320,568], ['terminal',320,260], ['light',560,330], ['ocean',820,420]]) {
@@ -83,6 +82,12 @@ try {
       const r = input.getBoundingClientRect();
       return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === input;
     }), 'The first invalid field must be reachable even when it started outside the filtered results');
+    await page.keyboard.press('Escape');
+    const keep = page.getByRole('button', { name:'Keep editing', exact:true });
+    await keep.waitFor();
+    assert.ok(await focused(keep), 'Keep editing is the safe default');
+    await keep.click();
+    assert.equal(await cache.inputValue(), '12345');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name:'Discard changes', exact:true }).click();
     await dialog.waitFor({ state:'hidden' });

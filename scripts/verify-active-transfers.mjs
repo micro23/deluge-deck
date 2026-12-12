@@ -1,13 +1,12 @@
 // Stress the complete table with real-world values that are wider than the demo.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 import { settleLibrary } from './settle-library.mjs';
 import { THEMES } from '../src/app/themes.js';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(response => response.json())).mode, 'demo');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 const torrent = {
   name: 'Café・東京・موسيقى — A very long concert recording from the archive (2025) '.repeat(4),
   progress: 99.99, state: 'Downloading', download_payload_rate: 1048500000,

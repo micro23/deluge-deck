@@ -72,6 +72,31 @@ test('file edits use live native priorities and stop when file paths or indexes 
   }), { code: 'FILE_LIST_CHANGED' });
 });
 
+test('priority checks refresh completion by native slot without shifting targets in a reordered file list', () => {
+  const displayed = files.map(file => ({ ...file, progress: 0.3 }));
+  const snapshot = {
+    files: [files[1], files[2], files[3], files[0]],
+    file_priorities: [7, 0, 4, 4],
+    file_progress: [0, 0.9, 1, 0.3],
+  };
+  const updated = reconcileFilePriorities(displayed, snapshot, true);
+  assert.deepEqual(updated.map(file => file.progress), [1, 0, 0.9, 0.3]);
+  assert.equal(updated[3], displayed[3], 'unchanged rows retain their snapshots');
+  assert.deepEqual(browseFiles(buildFileTree(updated), '', new Set(), 'complete').indexes, [0]);
+  assert.deepEqual(refreshedSelection(displayed, updated, new Set([0, 1]), 'incomplete'), new Set([1]));
+  assert.deepEqual(refreshedSelection(displayed, updated, new Set([0, 1]), 'all'), new Set([0, 1]));
+  assert.equal(displayed[0].progress, 0.3, 'the previous view is unchanged');
+});
+
+test('missing progress never revives a filtered match but priority-only reads keep displayed progress', () => {
+  const displayed = files.map(file => ({ ...file, progress: 1 }));
+  const snapshot = { files, file_priorities: [7, 0, 4, 4] };
+  assert.deepEqual(reconcileFilePriorities(displayed, snapshot), displayed);
+  const unknown = reconcileFilePriorities(displayed, snapshot, true);
+  for (const filter of ['complete', 'incomplete'])
+    assert.deepEqual(browseFiles(buildFileTree(unknown), '', new Set(), filter).indexes, []);
+});
+
 test('rename paths use the directory boundary required by Deluge', () => {
   assert.deepEqual(folderRenamePaths('Pack/Bonus', 'Extras'), ['Pack/Bonus/', 'Pack/Extras/']);
   assert.deepEqual(folderRenamePaths('Files/', 'Data'), ['Files/', 'Data/']);

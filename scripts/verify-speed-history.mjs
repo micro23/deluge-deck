@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, firefox, webkit } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 
 const dist = process.env.DECK_TEST_DIST || fileURLToPath(new URL('../dist', import.meta.url));
 process.env.DELUGE_DEMO = '1';
@@ -14,8 +13,7 @@ let browser;
 try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const engine = { chromium, firefox, webkit }[process.env.DECK_BROWSER || 'chromium'];
-  browser = await engine.launch(engine === chromium ? chromiumOptions : {});
+  browser = await launchVerificationBrowser();
   for (const width of [1440, 390, 320]) {
     const page = await browser.newPage({ viewport: { width, height: 960 }, hasTouch: width < 500, reducedMotion: 'reduce' });
     const errors = [];

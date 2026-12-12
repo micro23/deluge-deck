@@ -1,12 +1,11 @@
 // Exercise breakpoints on both sides of the compact toolbar and tablet layout.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 import { THEMES } from '../src/app/themes.js';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(r => r.json())).mode, 'demo');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 const issues = [];
 try {
   for (const [theme] of THEMES) {

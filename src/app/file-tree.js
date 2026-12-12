@@ -123,23 +123,27 @@ export function changeFilePriorities(files, indexes, priority) {
   return { next, priorities };
 }
 
-export function reconcileFilePriorities(files, snapshot) {
+export function reconcileFilePriorities(files, snapshot, refreshProgress = Array.isArray(snapshot?.file_progress)) {
   const current = snapshot?.files;
   const priorities = snapshot?.file_priorities;
   const changed = () => Object.assign(new Error('Deluge’s file list changed. Refresh the files before editing again.'), { code: 'FILE_LIST_CHANGED' });
   if (!Array.isArray(current) || !Array.isArray(priorities) || current.length !== files.length || priorities.length !== files.length)
     throw changed();
 
-  const paths = new Map(current.map((file, position) => [nativeIndex(file, position), file.path]));
+  const reported = new Map(current.map((file, position) => [nativeIndex(file, position), file]));
   const indexes = new Set();
   return files.map((file, position) => {
     const index = nativeIndex(file, position);
     const priority = priorities[index];
+    const latest = reported.get(index);
     if (!Number.isInteger(index) || index < 0 || index >= priorities.length || indexes.has(index) ||
-        paths.get(index) !== file.path || !Number.isInteger(priority) || priority < 0 || priority > 7)
+        !latest || latest.path !== file.path || !Number.isInteger(priority) || priority < 0 || priority > 7)
       throw changed();
     indexes.add(index);
-    return file.priority === priority ? file : { ...file, priority };
+    // Progress, like priorities, is keyed by native slot. When requested,
+    // an unavailable reading must not keep an older completion match alive.
+    const progress = refreshProgress ? snapshot.file_progress?.[index] ?? latest.progress : file.progress;
+    return file.priority === priority && file.progress === progress ? file : { ...file, priority, progress };
   });
 }
 
@@ -148,12 +152,11 @@ export function reconcileFilePriorities(files, snapshot) {
 export function filesFromSnapshot(snapshot) {
   if (!Array.isArray(snapshot?.files) || snapshot.files.some(file => !file || typeof file.path !== 'string' || !file.path))
     throw new Error('Deluge did not return a complete file list.');
-  const files = reconcileFilePriorities(snapshot.files, snapshot);
+  const files = reconcileFilePriorities(snapshot.files, snapshot, true);
   const padding = new Set(snapshot.deck_padding_indices || []);
   return files.map((file, position) => {
     const index = nativeIndex(file, position);
-    return { ...file, index, progress: snapshot.file_progress?.[index] ?? file.progress,
-      padding: padding.has(index) };
+    return { ...file, index, padding: padding.has(index) };
   });
 }
 

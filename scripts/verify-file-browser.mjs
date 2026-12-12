@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { chromium, firefox, webkit } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(r => r.json())).mode, 'demo');
-const engine = { chromium, firefox, webkit }[process.env.DECK_BROWSER || 'chromium'];
-assert.ok(engine, 'Choose chromium, firefox, or webkit');
-const browser = await engine.launch(engine === chromium ? chromiumOptions : {});
+const browser = await launchVerificationBrowser();
 const pathRows = [
   { path: 'Files/Season One/Clip 01.mkv', priority: 4 },
   { path: 'Files/Season One/Clip 02.mkv', priority: 7 },
@@ -64,8 +61,11 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
         reads++;
         if (failRead) return route.fulfill({ json: { error: { message: 'Fixture file service unavailable' } } });
       }
-      return route.fulfill({ json: { result: { files, file_priorities: files.map(file => file.priority),
-        file_progress: files.map(file => file.progress) } } });
+      return route.fulfill({ json: { result: {
+        files: files.map(({ progress, ...file }) => file),
+        file_priorities: files.map(file => file.priority),
+        ...(params[1].includes('file_progress') && { file_progress: files.map(file => file.progress) }),
+      } } });
     }
     if (method === 'core.set_torrent_options' && Array.isArray(params[1].file_priorities)) {
       if (holdPriority) await holdPriority;
@@ -156,6 +156,49 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     files[0] = { ...files[0], progress: 0.43 };
     await updateFiles.click();
     await panel.getByText(/43% complete/).first().waitFor();
+    await search.fill('clip season one');
+    await panel.getByRole('button', { name: 'Select matches', exact: true }).click();
+    files[0] = { ...files[0], progress: 1 };
+    const edit = page.waitForResponse(response =>
+      response.request().postDataJSON()?.method === 'core.set_torrent_options');
+    await page.getByLabel('Priority for selected files', { exact: true }).selectOption('1');
+    await edit;
+    assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 3), [4, 1, 1],
+      'An incomplete-only edit leaves a newly finished file and unrelated files untouched');
+    await panel.getByText('Updated 1 file. 1 file no longer matches.').waitFor();
+    await panel.getByText('Clip 01.mkv', { exact: true }).waitFor({ state: 'hidden' });
+    await page.getByText(/1 selected · 42.9 MB/).waitFor();
+    const beforeEmpty = writes.length;
+    files[1] = { ...files[1], progress: 1 };
+    await panel.getByRole('button', { name: 'Skip matches in Files', exact: true }).click();
+    await panel.getByText('No files match this search.').waitFor();
+    await panel.getByText('No files still match. No priorities changed.').waitFor();
+    assert.equal(writes.length, beforeEmpty, 'A folder with no remaining matches sends no priority update');
+    assert.equal(await page.getByLabel('Priority for selected files', { exact: true }).count(), 0);
+    files[0] = { ...files[0], progress: 0.43 };
+    files[1] = { ...files[1], progress: 0.43, priority: 7 };
+    await updateFiles.click();
+    await panel.getByText('Clip 01.mkv', { exact: true }).waitFor();
+    await panel.getByRole('button', { name: 'Select matches', exact: true }).click();
+    const writing = page.waitForRequest(request => request.postDataJSON()?.method === 'core.set_torrent_options');
+    let finishWrite;
+    holdPriority = new Promise(resolve => { finishWrite = resolve; });
+    try {
+      await page.getByLabel('Priority for selected files', { exact: true }).selectOption('4');
+      await writing;
+      files[0] = { ...files[0], progress: 1 };
+    } finally {
+      holdPriority = null;
+      finishWrite();
+    }
+    await panel.getByText('Updated 2 files.', { exact: true }).waitFor();
+    await panel.getByText('Clip 01.mkv', { exact: true }).waitFor({ state: 'hidden' });
+    await page.getByText(/1 selected · 42.9 MB/).waitFor();
+    files[0] = { ...files[0], progress: 0.43 };
+    files[1] = { ...files[1], priority: 7 };
+    await updateFiles.click();
+    await panel.getByText('Clip 01.mkv', { exact: true }).waitFor();
+    await search.clear();
     await completion.selectOption('all');
     await panel.getByRole('button', { name: /^Next$/ }).click();
     await panel.getByText('Page 2 of 2', { exact: true }).waitFor();

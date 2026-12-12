@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 import { THEMES, THEME_CATEGORIES } from '../src/app/themes.js';
 import { SPORTS_CLUBS, SPORTS_GROUPS } from '../src/app/sports-clubs.js';
 const ordered = THEME_CATEGORIES.flatMap(category => category.themes);
@@ -10,7 +9,7 @@ if (requested) assert.ok(requested.every(id => THEMES.some(([theme]) => theme ==
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(`${origin}/api/health`).then(r => r.json())).mode, 'demo');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 try {
   // Include a 1280x720 desktop at an effective 200% zoom, plus the visible
   // portion of a small phone while its keyboard is up.

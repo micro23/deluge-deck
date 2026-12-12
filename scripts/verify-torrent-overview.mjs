@@ -1,12 +1,11 @@
 // Fictional library only. Intercept daemon traffic and clipboard writes, so
 // verifying renames never touches files or the system clipboard.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 
 const origin = new URL(process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118').origin;
 assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname));
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 const hash = 'abcde00000'.repeat(4);
 const name = 'PublicLecture'.repeat(14) + ' — 2026';
 const path = '/srv/public/' + 'Archive'.repeat(22) + '/Clips & notes';

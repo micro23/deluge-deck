@@ -1,0 +1,41 @@
+# Finding and reading live transfers
+
+## See what is moving right now
+
+Press **/** to focus the library search. Choose **All torrents** and enter `is:transferring` to show torrents with a positive download or upload rate. **Active now** includes torrents in the Downloading and Seeding states even when the current rate is zero.
+
+For the same view from any library filter, open **Find torrents and commands** with Ctrl+K or ⌘K and choose **Transferring now**. Use the keyboard button in the search field on a phone. Choosing a live filter searches the whole library.
+
+| What you want to see | Search |
+| --- | --- |
+| Downloads moving at 1 MiB/s or faster | `down:>=1MiB/s` |
+| Downloads reporting zero traffic | `state:"Downloading" down:0` |
+| Downloads expected to finish within 15 minutes | `state:"Downloading" eta:<=15m` |
+| Nearly finished torrents with a known progress value | `progress:>=95% progress:<100%` |
+| Large torrents reporting no seeds | `size:>2GiB seeds:0` |
+| Seeding for a week or more with a ratio under one | `state:"Seeding" seeded:>=7d ratio:<1` |
+| Uploading now with at least 1 GiB already sent | `up:>0 uploaded:>=1GB` |
+| A phrase in a particular folder, excluding previews | `name:"Live set" path:"My Downloads" -preview` |
+| A tracker host or a fragment of a known hash | `tracker:example.org` or `hash:a4f7` |
+
+Each space-separated term narrows the results. Put phrases in double quotes and prefix an unwanted term with a minus sign. A plain word matches the name, tracker host or hash. Use `path:` for the download folder. Quoting the state matches the whole state name.
+
+Numeric filters accept `<`, `<=`, `=`, `>=` and `>`. Leaving out the comparison means equality. The other numeric field is `peers`. Both `peers` and `seeds` use swarm totals. A missing value appears as a dash and falls outside numeric comparisons, including `down:0`.
+
+- Sizes use bytes and rates use bytes per second by default. The units KB, MB, GB and TB use powers of 1024. For example, `1MB` and `1MiB` are equivalent.
+- Durations default to seconds. Use `s`, `m`, `h` or `d` for seconds, minutes, hours or days.
+- The progress display reserves 100% for a finished transfer. A torrent at 99.99% reads `>99.9%`. Filters compare the value received from Deluge before display rounding.
+
+## Arrange a busy library
+
+On desktop, open **Choose visible columns** at the right edge of the heading row. **Essentials** keeps state, progress, both rates and ETA next to the name. **Downloading** adds swarm and queue information. **Seeding** focuses on uploaded bytes, upload rate, ratio and time spent seeding. **Undo preset** restores your prior layout while the menu is open.
+
+On narrow screens, read across one line at a time. The fields follow the same order as the headings above. A shared divider resizes all fields in its vertical strip. Drag it to preview, release to save, or press Escape to cancel. Double-click the divider or focus it and press Home to restore automatic sizing. Shift+Left or Shift+Right moves a focused heading.
+
+To group by state and show the fastest downloads first within each group, click **State** and Shift-click **Download**. Shift+Enter works on a focused heading. Repeat the second action to reverse its direction. Shift-click **State** to remove the second field. On any device, search for `sort` in **Find torrents and commands** to set both fields and directions. To return to queue order choose **Queue**, **Ascending**, and **No second sort**.
+
+## Check a selection before acting
+
+Use the down arrow from search to reach the first result. Hold Shift while moving through the list to extend a selection. Ctrl+A or ⌘A on a focused row selects the entire filtered result, including rows outside the visible window. Confirm the selected count and size in the action bar. Escape clears the selection when a row has focus.
+
+In **Files**, choose a completion filter to narrow a folder or bulk priority change. Deck rechecks progress before sending the change, skips files that have left the filter, and verifies priorities afterward. A file can still finish while Deluge processes a request. Refresh the file list if the connection drops before verification.

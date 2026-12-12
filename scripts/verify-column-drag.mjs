@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 import { tableStorageKey } from '../src/app/terminal-theme.js';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(response => response.json())).mode, 'demo');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 try {
   for (const [theme, width] of [['forest', 1140], ['darkhand', 900], ['terminal', 1440], ['light', 761]]) {
     const context = await browser.newContext({ viewport: { width, height: 860 }, reducedMotion: 'reduce' });

@@ -1,11 +1,10 @@
 // Use the fictional demo server so these checks never change a real queue.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(r => r.json())).mode, 'demo');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 try {
   for (const theme of ['forest', 'darkhand', 'terminal', 'light', 'yankees']) {
     const page = await browser.newPage({ viewport: { width: 1024, height: 575 }, reducedMotion: 'reduce' });

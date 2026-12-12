@@ -5,8 +5,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, firefox, webkit } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
@@ -97,9 +96,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
   const engineName = process.env.DECK_BROWSER || 'chromium';
-  const engine = { chromium, firefox, webkit }[engineName];
-  assert.ok(engine, `Unknown browser: ${engineName}`);
-  browser = await engine.launch(engine === chromium ? chromiumOptions : {});
+  browser = await launchVerificationBrowser(engineName);
   for (const [mode, pathname] of [['companion', '/'], ['hosted', '/deluge/']]) {
     reset();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

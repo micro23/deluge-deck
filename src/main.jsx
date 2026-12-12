@@ -3177,8 +3177,12 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
     error: '',
   });
   const gate = useRef(createRequestGate());
-  const readFileStateForEdit = async () => reconcileFilePriorities(files,
-    await rpc('core.get_torrent_status', [torrent.hash, ['files', 'file_priorities']]));
+  const readFileStateForEdit = async (refreshProgress = false) => {
+    const snapshot = refreshProgress
+      ? await rpc('core.get_torrent_status', [torrent.hash, ['files', 'file_priorities', 'file_progress']])
+      : await rpc('core.get_torrent_status', [torrent.hash, ['files', 'file_priorities']]);
+    return reconcileFilePriorities(files, snapshot, refreshProgress);
+  };
   const preserveFileFocus = () => {
     const trigger = document.activeElement;
     const kind = trigger?.dataset?.fileControl;
@@ -3255,9 +3259,28 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
     preserveFileFocus();
     const token = gate.current.begin();
     setFileAction({ index: target, error: '' });
+    const byProgress = filePriorityFilter === 'complete' || filePriorityFilter === 'incomplete';
+    const updateView = snapshot => {
+      setFiles(snapshot);
+      if (filePriorityFilter !== 'all') {
+        setSelectedFiles(selected => new Set([...selected].filter(position =>
+          matchesFileFilter(snapshot[position], filePriorityFilter))));
+      }
+    };
     try {
-      const current = await readFileStateForEdit();
+      const current = await readFileStateForEdit(byProgress);
       if (!gate.current.isCurrent(token)) return;
+      const requested = indexes.size;
+      if (byProgress && typeof target !== 'number') {
+        // A folder or bulk edit can only shrink to the original matches
+        // still in this view. An explicit single-file edit names its target.
+        indexes = new Set([...indexes].filter(position => matchesFileFilter(current[position], filePriorityFilter)));
+        if (!indexes.size) {
+          updateView(current);
+          setFileAction({ index: null, error: '', message: 'No files still match. No priorities changed.' });
+          return;
+        }
+      }
       const { priorities } = changeFilePriorities(current, indexes, priority);
       const result = await rpc('core.set_torrent_options', [[torrent.hash], { file_priorities: priorities }]);
       if (!gate.current.isCurrent(token)) return;
@@ -3265,23 +3288,19 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
       // Deluge's setter returns null even when it ignores the supplied priorities.
       let confirmed;
       try {
-        confirmed = await readFileStateForEdit();
+        confirmed = await readFileStateForEdit(byProgress);
       } catch (reason) {
         if (reason.code === 'FILE_LIST_CHANGED') throw reason;
         throw Object.assign(new Error('Could not verify the priority change. Refresh the files to see their current priorities.'), { code: 'VERIFY_FILES' });
       }
       if (!gate.current.isCurrent(token)) return;
-      setFiles(confirmed);
-      if (filePriorityFilter !== 'all') {
-        // A partial write or another client can change which selected files
-        // still belong to this filter. The next bulk action must use that view.
-        setSelectedFiles(selected => new Set([...selected].filter(position =>
-          matchesFileFilter(confirmed[position], filePriorityFilter))));
-      }
+      updateView(confirmed);
       const unchanged = [...indexes].filter(position => confirmed[position]?.priority !== Number(priority)).length;
       if (unchanged) throw new Error(`Deluge did not apply the requested priority to ${unchanged} ${unchanged === 1 ? 'file' : 'files'}. Current priorities are shown.`);
       const action = Number(priority) === 0 ? 'Skipped' : 'Updated';
-      setFileAction({ index: null, error: '', message: `${action} ${indexes.size} ${indexes.size === 1 ? 'file' : 'files'}.` });
+      const excluded = requested - indexes.size;
+      const note = excluded ? ` ${excluded} ${excluded === 1 ? 'file no longer matches' : 'files no longer match'}.` : '';
+      setFileAction({ index: null, error: '', message: `${action} ${indexes.size} ${indexes.size === 1 ? 'file' : 'files'}.${note}` });
     } catch (reason) {
       if (!gate.current.isCurrent(token)) return;
       setFileAction({ index: null, refresh: ['FILE_LIST_CHANGED', 'VERIFY_FILES'].includes(reason.code), error: reason.message || 'Deluge could not change file priorities.' });

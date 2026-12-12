@@ -1,12 +1,11 @@
 // No daemon or external requests. Serve the app locally and intercept all
 // API calls and tracker responses, including any unexpected image requests.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 
 const origin = new URL(process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118').origin;
 assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname));
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 2100, height: 880 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(7500);

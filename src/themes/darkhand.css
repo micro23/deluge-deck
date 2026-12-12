@@ -55,6 +55,8 @@
 :root[data-theme="darkhand"][data-theme] body .dh-switches button[aria-pressed="true"] { background:var(--cyan); color:var(--accent-fg); }
 :root[data-theme="darkhand"][data-theme] body .table-shell { min-height:300px; flex:1; margin:0!important; border:1px solid var(--line)!important; border-radius:18px!important; background:var(--surface)!important; box-shadow:var(--dh-inset-glint)!important; padding:2px 0 0!important; overflow:auto!important; }
 :root[data-theme="darkhand"][data-theme] body .table-tools { height:26px!important; min-height:26px!important; padding:0 5px; align-items:center; }
+/* In the banded layout a spacer row must grow to the height of its virtual
+   gap. Keep the compact height on cells so the row itself stays flexible. */
 :root[data-theme="darkhand"][data-theme] body .table-shell :is(th,td) { height:28px!important; min-height:28px!important; padding:3px 8px!important; font-family:Deck Inter,sans-serif!important; font-size:12px!important; border-bottom:1px solid var(--line)!important; background:transparent!important; }
 :root[data-theme="darkhand"][data-theme] body .table-shell th { font-size:10.5px!important; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); background:var(--surface-2)!important; }
 :root[data-theme="darkhand"][data-theme] body .table-shell tbody tr[data-virtual-index]:nth-child(even):not(.selected) { background:#18222e!important; }
@@ -196,7 +198,6 @@
 :root[data-theme="darkhand"][data-theme] body .sidebar-spacer { flex:1!important; }
 :root[data-theme="darkhand"][data-theme] body .workspace>.page-heading { display:flex!important; }
 :root[data-theme="darkhand"][data-theme] body .table-shell>.table-tools { display:flex!important; height:36px!important; min-height:36px!important; }
-:root[data-theme="darkhand"][data-theme] body .table-shell tbody tr { height:28px!important; }
 :root[data-theme="darkhand"][data-theme] body .table-shell :is(td,td strong,.torrent-name strong) { font-weight:500!important; }
 :root[data-theme="darkhand"][data-theme] body .table-shell :is(.state-icon,.row-icon) { width:20px!important; height:20px!important; background:none!important; border:0!important; }
 :root[data-theme="darkhand"][data-theme] body .dh-switches { margin:0; position:absolute; top:12px; right:0; padding-right:0; }

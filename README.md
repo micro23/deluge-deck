@@ -8,6 +8,8 @@ This checkout builds **1.0.119**.
 
 ## Features
 
+The [live library guide](docs/LIBRARY.md) covers search examples, two-level sorting, narrow columns and selection shortcuts.
+
 - **Torrent library** shows live transfer rates and daemon status on desktop and phone. Search by name, hash, tracker or download folder. Combine filters like `name:"live set" -demo`, `path:"My Downloads" size:>2GiB` or `state:downloading down:0`. Use the state filters and sortable, resizable, reorderable columns to organize the list. Narrow tables keep the name on the left and wrap enabled columns into matching rows of headings and values. Drag a shared divider to resize both fields. Press Escape during a drag to cancel it. Choose Essentials, Downloading, Seeding or All columns in the column menu. Undo preset restores your previous choices while the menu is open.
 - **Find torrents and commands** with the keyboard button in the search field or Ctrl+K (⌘K on Mac). Choose Transferring now to find torrents with actual upload or download traffic, browse other live filters, or open Search tips for examples. Open a matching torrent from anywhere in the library or run a command on the current selection.
 - **Transfer rates** sort fastest first on the first click. A dash means the daemon did not supply a usable value. Try `state:downloading eta:<15m` or `seeded:>7d uploaded:>=1GB`. Durations accept seconds, minutes, hours or days (`s`, `m`, `h`, `d`). Size and speed use powers of 1024, so `MB` and `MiB` are equivalent.
@@ -130,7 +132,7 @@ npm run verify:layouts # check all themes with default columns, all columns and 
 npm run review:themes # create an offline, side-by-side theme gallery from the current build
 ```
 
-The UI checks use installed Chrome or Playwright Chromium. Set `CHROME_PATH` to select a specific executable.
+The UI checks default to Chrome or Playwright Chromium. Set `CHROME_PATH` to select a specific Chrome executable. To try another browser engine, install it with `npx playwright install firefox webkit` and run `DECK_BROWSER=firefox npm run verify:ui` or `DECK_BROWSER=webkit npm run verify:ui`.
 
 For a broad theme layout pass, start demo mode and, in another terminal, run `npm run verify:themes`. To focus it on selected themes, set `DECK_VERIFY_THEMES` to their comma-separated IDs, for example `DECK_VERIFY_THEMES=dark,light,ocean,forest,sunset`. `npm run verify:theme-menu` checks theme selection and persistence. After building the plugin, `npm run verify:package-styles` checks the packaged theme CSS at desktop and phone sizes. These browser checks use fictional fixture data. See `package.json` for additional focused browser and performance commands.
 

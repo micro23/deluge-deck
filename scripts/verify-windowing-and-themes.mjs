@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile, stat } from 'node:fs/promises';
-import { chromium, firefox, webkit } from 'playwright';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 import { terminalColumnWidths, tableStorageKey } from '../src/app/terminal-theme.js';
 import { THEMES } from '../src/app/themes.js';
 
@@ -45,9 +45,7 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const engine = { chromium, firefox, webkit }[process.env.DECK_BROWSER || 'chromium'];
-assert.ok(engine, 'Choose chromium, firefox or webkit');
-const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {});
+const browser = await launchVerificationBrowser();
 const output = [];
 try {
   for (const [mode, pathname] of [['companion', '/'], ['hosted', '/deluge/']]) {

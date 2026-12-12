@@ -1,5 +1,7 @@
 ## 1.0.119 — live library filters, safer batch actions and smoother updates
 
+- A folder or bulk priority change under Complete or Incomplete now skips files that left the filter before the update.
+- Fixed blank rows in the middle of long Darkhand lists on tablets. The confirmation for unsaved preferences stays clickable in WebKit.
 - Sort by two fields on desktop or phone. Shift-click a different heading to order ties, or type `sort` in Find torrents and commands to choose both fields and directions.
 - Search themes by full team name, jump to the selected theme, and browse previews with the phone keyboard open. Torrent details wrap long paths and tracker messages, offer copy controls, and preserve rename drafts if another client changes the name.
 - The companion checks cached compressed files after an upgrade or rollback so an old copy cannot replace the updated dashboard.

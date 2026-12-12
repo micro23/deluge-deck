@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(response => response.json())).mode, 'demo');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 const mimeType = 'application/x-bittorrent';
 const file = (name, contents) => ({ name, mimeType, buffer: Buffer.from(contents) });
 const valid = name => file(name, 'd4:infod6:lengthi12e4:name8:test.txtee');

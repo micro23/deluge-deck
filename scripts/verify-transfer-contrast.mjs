@@ -1,8 +1,7 @@
 // Check the actual pixels beneath transfer text, including gradients, artwork,
 // selected rows and progress meters. Only inspect the isolated demo library.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 import { settleLibrary } from './settle-library.mjs';
 import { THEMES } from '../src/app/themes.js';
 import { contrastRatio } from '../server/theme-contrast.mjs';
@@ -10,7 +9,7 @@ import { contrastRatio } from '../server/theme-contrast.mjs';
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(r => r.json())).mode, 'demo');
 const requested = process.env.DECK_VERIFY_THEMES?.split(',');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 const failed = [];
 const hex = channels => channels.map(x => Math.round(x).toString(16).padStart(2, '0')).join('');
 

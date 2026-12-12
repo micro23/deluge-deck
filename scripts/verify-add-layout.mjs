@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { chromiumOptions } from './chromium-options.mjs';
+import { launchVerificationBrowser } from './verification-browser.mjs';
 import { THEMES } from '../src/app/themes.js';
 
 const base = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(`${base}/api/health`).then(response => response.json())).mode, 'demo');
-const browser = await chromium.launch(chromiumOptions);
+const browser = await launchVerificationBrowser();
 async function verifyCorrections() {
   const page = await browser.newPage({ viewport: { width:320, height:568 }, reducedMotion:'reduce' });
   page.setDefaultTimeout(6000);
