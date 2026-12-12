@@ -2139,7 +2139,11 @@ function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, 
             <strong className="mobile-transfer-name" dir="auto">{t.name}</strong>
             <span className="mobile-transfer-meta"><span className={`state-badge ${stateKey(t.state)}`}><i />{t.state}</span><span>{size}</span><span>Ratio {ratio}</span></span>
             <Progress value={t.progress} state={t.state} theme={theme} />
-            <span className="mobile-transfer-rates"><span title="Download rate"><ArrowDown size={12} />{downloadRate}</span><span title="Upload rate"><ArrowUp size={12} />{uploadRate}</span><span>ETA {remaining}</span></span>
+            <span className="mobile-transfer-rates">
+              <span title="Download rate"><ArrowDown aria-hidden="true" />{downloadRate}</span>
+              <span title="Upload rate"><ArrowUp aria-hidden="true" />{uploadRate}</span>
+              <span title="Estimated time remaining"><Clock3 aria-hidden="true" />{remaining}</span>
+            </span>
           </button>
           <button className="row-menu mobile-row-menu" aria-haspopup="dialog" aria-expanded={menuHash === t.hash} aria-label={`Actions for ${t.name}`} onClick={event => onMenu(t, event)}><MoreHorizontal size={19} /></button>
         </li>; })}

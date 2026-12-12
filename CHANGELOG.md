@@ -1,5 +1,6 @@
 ## 1.0.119 — live library filters, safer batch actions and smoother updates
 
+- On phones, download and upload speeds line up across rows. A clock marks the time remaining so long estimates fit beside both speeds in portrait and landscape.
 - Pin a library search in this browser and see how many transfers currently match. Filter by queue position or connected seeds and peers separately from reported swarm totals.
 - Large file lists now have a page picker and show the folder path when a page starts inside a folder. Preferences search finds visible labels, keyboard shortcuts and plugin names. Arrow keys move through matching sections.
 - The selection bar shows live combined download and upload speeds, including selected transfers outside the visible area.

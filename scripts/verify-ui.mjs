@@ -10,7 +10,7 @@ if (requested?.some(id => !THEMES.some(([theme]) => theme === id))) throw new Er
 process.env.DELUGE_DEMO = '1';
 const { server } = await import('../server/index.mjs');
 const checks = process.argv.includes('--layouts') ? [
-  'fit-columns', 'active-transfers', 'toolbar-fit', 'transfer-contrast', 'virtual-scroll', 'compact-mode',
+  'fit-columns', 'active-transfers', 'mobile-rates', 'toolbar-fit', 'transfer-contrast', 'virtual-scroll', 'compact-mode',
 ] : [
   'library-tools', 'library-sort', 'pinned-searches', 'column-drag', 'tracker-icons', 'batch-review', 'torrent-overview',
   'preference-search', 'file-browser', 'speed-history', 'torrent-controls', 'selection-clearance',

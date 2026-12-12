@@ -52,6 +52,11 @@
     font-size:15px;
     line-height:1.35;
   }
+  :root[data-theme="halloween"] body .mobile-transfer .mobile-transfer-rates > span {
+    font-family:system-ui,sans-serif!important;
+    letter-spacing:normal;
+    font-variant-numeric:tabular-nums;
+  }
   :root[data-theme] body .mobile-transfer-meta,
   :root[data-theme] body .mobile-transfer-rates,
   :root[data-theme] body .mobile-transfer .mobile-transfer-meta .state-badge {
