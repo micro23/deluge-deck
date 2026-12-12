@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deluge Deck · Transfer list review</title>
+<style>
+  * { box-sizing:border-box }
+  body { --edge:#344648; margin:0; color:#f3f6f4; background:#101818; font-family:system-ui,sans-serif; color-scheme:dark }
+  main { max-width:1900px; margin:auto; padding:clamp(16px,2.4vw,38px) }
+  header,.controls,nav,.pager,footer,figcaption { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+  header,.controls,footer,figcaption { justify-content:space-between }
+  header { padding-bottom:18px; border-bottom:1px solid var(--edge) }
+  h1 { font-weight:640; font-size:clamp(22px,3vw,32px); letter-spacing:-.04em; margin:.24em 0 0 }
+  small { color:#b6cac5; font-size:13px }
+  .brand { color:#9ae4c4; letter-spacing:.13em; font-size:12px; font-weight:700 }
+  button,select { background:#172222; color:inherit; border:1px solid var(--edge); border-radius:8px; font:500 14px system-ui;
+    padding:10px 14px; min-height:43px; cursor:pointer }
+  :is(button,select):hover { background:#253734 }
+  button[aria-pressed=true] { background:#abebcd; color:#112e25; border-color:transparent }
+  select { font-size:16px; max-width:calc(100vw - 145px) }
+  :focus-visible { outline:3px solid #9ae4c4; outline-offset:3px }
+  .controls { margin:18px 0 }
+  .stage { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:14px }
+  figure { margin:0; min-width:0; border:1px solid #2a4040; background:#0a1111; border-radius:13px; padding:12px }
+  figcaption { padding:0 2px 10px; color:#d3e5e1; font-size:14px; font-weight:600 }
+  a { font-weight:500; color:#abebcd; font-size:13px; text-underline-offset:3px }
+  .frame { display:grid; justify-items:center; grid-template-columns:minmax(0,1fr); overflow:auto; max-height:max(320px,calc(100dvh - 295px)) }
+  img { display:block; max-width:100%; max-height:max(320px,calc(100dvh - 295px)); height:auto; border-radius:5px }
+  .actual img { max-width:none; max-height:none; justify-self:start }
+  footer { margin-top:16px; font-size:14px; color:#cdd9d8; font-variant-numeric:tabular-nums }
+  nav { gap:5px }
+  @media(max-width:850px) {
+    main { padding:12px }
+    .stage { grid-auto-flow:row; grid-template-columns:minmax(0,1fr) }
+    figure { padding:7px }
+    button,select { padding:8px 9px }
+    button { font-size:13px }
+    nav { flex:1 1 100% }
+    nav button { flex:1; padding-inline:4px }
+    footer small { display:none }
+    .pager { width:100%; flex-wrap:nowrap }
+    select { flex:1 }
+    .frame, img { max-height:none }
+  }
+</style>
+<main>
+  <header>
+    <div><small class="brand">DELUGE DECK &nbsp; / &nbsp; <span id="version"></span></small><h1>Transfer list review</h1></div>
+    <small>Chromium screenshots · Fictional library</small>
+  </header>
+  <div class="controls">
+    <div class="pager">
+      <button id="prev" aria-label="Previous theme">←</button>
+      <select id="theme" aria-label="Theme"></select>
+      <button id="next" aria-label="Next theme">→</button>
+    </div>
+    <div class="pager">
+      <label for="compare">Compare</label>
+      <select id="compare"><option value="">Off</option></select>
+    </div>
+    <nav aria-label="View">
+      <button data-mode="0">Desktop</button>
+      <button data-mode="1">All columns</button>
+      <button data-mode="2">Phone</button>
+    </nav>
+    <button id="zoom" aria-pressed="false">Actual size</button>
+  </div>
+  <div class="stage">
+    <figure id="first">
+      <figcaption><span></span><a>Save image</a></figcaption>
+      <div class="frame"><img alt=""></div>
+    </figure>
+    <figure id="second" hidden>
+      <figcaption><span></span><a>Save image</a></figcaption>
+      <div class="frame"><img alt=""></div>
+    </figure>
+  </div>
+  <footer>
+    <span id="position" role="status"></span>
+    <small>Use ← and → to change themes. Press 1, 2 or 3 to switch sizes.</small>
+  </footer>
+</main>
+<script>
+  const { version, themes, sizes, screenshots } = /* REVIEW_DATA */;
+  const get = id => document.getElementById(id);
+  const dropdown = get('theme'), compare = get('compare');
+  const modes = [...document.querySelectorAll('[data-mode]')];
+  get('version').textContent = version;
+  for (const [id,name] of themes) {
+    dropdown.add(new Option(name,id));
+    compare.add(new Option(name,id));
+  }
+  dropdown.value = 'forest';
+  let mode = 0;
+  function render() {
+    const [width,height] = sizes[mode];
+    const dimensions = width + ' × ' + height;
+    modes.forEach((button,i) => button.setAttribute('aria-pressed', i === mode));
+    for (const [figure,menu] of [[get('first'), dropdown], [get('second'), compare]]) {
+      figure.hidden = !menu.value;
+      if (figure.hidden) continue;
+      const key = menu.value + '-' + width;
+      const name = menu.selectedOptions[0].text;
+      const img = figure.querySelector('img'), link = figure.querySelector('a');
+      figure.querySelector('span').textContent = name;
+      if (img.dataset.key === key) continue;
+      img.dataset.key = key;
+      img.src = link.href = screenshots[key];
+      img.alt = name + ' transfer list at ' + dimensions;
+      link.download = key + '.jpg';
+    }
+    get('position').textContent = (dropdown.selectedIndex + 1) + ' of ' + themes.length + ' · ' + dimensions;
+  }
+  function step(n) {
+    dropdown.selectedIndex = (dropdown.selectedIndex + n + themes.length) % themes.length;
+    render();
+  }
+  get('prev').onclick = () => step(-1);
+  get('next').onclick = () => step(1);
+  dropdown.onchange = compare.onchange = render;
+  get('zoom').onclick = e => e.currentTarget.setAttribute('aria-pressed', document.querySelector('.stage').classList.toggle('actual'));
+  modes.forEach((button,i) => button.onclick = () => { mode = i; render(); });
+  document.onkeydown = e => {
+    if (e.target.matches('select,.frame') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'ArrowLeft') step(-1);
+    if (e.key === 'ArrowRight') step(1);
+    if (/^[123]$/.test(e.key)) modes[Number(e.key)-1].click();
+  };
+  render();
+</script>
+</html>

@@ -1,6 +1,9 @@
-import { open, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { open, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { promisify } from 'node:util';
+import { brotliDecompress, gunzip } from 'node:zlib';
 
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -30,6 +33,39 @@ async function fileStat(file) {
   }
 }
 
+// A copied or rolled-back release can preserve both file size and mtime.
+// Include file identity and metadata changes in the weak validator.
+function revision(info) {
+  return [info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size].map(n => n.toString(16)).join('-');
+}
+
+const decompress = { br: promisify(brotliDecompress), gzip: promisify(gunzip) };
+const verified = new Map();
+
+function verifyVariant(file, source, encoded, variant, encoding) {
+  // A stable URL can acquire new bytes while an old compressed file still
+  // looks newer. Check the pair once per revision. Concurrent requests share
+  // the check and small compressed responses (at most 16 x 256 KiB retained).
+  const key = [encoded, revision(source), revision(variant)].join(':');
+  if (verified.has(key)) return verified.get(key);
+  const check = Promise.all([readFile(file), readFile(encoded)]).then(async ([raw, compressed]) => {
+    try {
+      const bytes = await decompress[encoding](compressed, { maxOutputLength: raw.length });
+      if (!bytes.equals(raw)) return null;
+      return { body: compressed.length <= 256 * 1024 ? compressed : null };
+    } catch {
+      return null; // Truncated stream or decoded size exceeds the source.
+    }
+  }, () => {
+    // A transient read failure should not disable this encoding indefinitely.
+    if (verified.get(key) === check) verified.delete(key);
+    return null;
+  });
+  if (verified.size >= 16) verified.delete(verified.keys().next().value);
+  verified.set(key, check);
+  return check;
+}
+
 function fresh(headers, etag, mtime) {
   const matches = headers['if-none-match'];
   if (matches !== undefined) {
@@ -55,14 +91,17 @@ export async function serveStatic(directory, pathname, req, res, error) {
 
   const ext = path.extname(name);
   const compressible = /\.(?:html|js|css|json|svg)$/.test(name) && source.size >= 1024n;
+  const immutable = /^(?:assets\/[^/]+-[\w-]{8}\.\w+|themes\/[^/]+-[a-f0-9]{12}\.json)$/.test(name);
+  const modified = source.ctimeMs > source.mtimeMs ? source.ctime : source.mtime;
   const headers = {
     'content-type': types[ext] || 'application/octet-stream',
-    'cache-control': /^(?:assets|themes)\//.test(name) ? 'public, max-age=31536000, immutable' : 'no-cache',
-    'last-modified': source.mtime.toUTCString(),
+    'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'last-modified': modified.toUTCString(),
+    vary: 'Accept-Encoding',
   };
-  if (compressible) headers.vary = 'Accept-Encoding';
   let size;
   let chosen;
+  let body;
   for (const encoding of acceptedEncodings(req.headers['accept-encoding'])) {
     if (encoding === 'identity') {
       chosen = file;
@@ -72,27 +111,32 @@ export async function serveStatic(directory, pathname, req, res, error) {
     if (!compressible) continue;
     const encoded = path.join(directory, '.encoded', name + (encoding === 'br' ? '.br' : '.gz'));
     const variant = await fileStat(encoded);
-    if (variant?.isFile() && variant.mtimeNs >= source.mtimeNs) {
-      chosen = encoded;
-      size = variant.size;
-      headers['content-encoding'] = encoding;
-      break;
+    if (!variant?.isFile() || variant.mtimeNs < source.mtimeNs) continue;
+    if (!immutable) {
+      const verifiedVariant = await verifyVariant(file, source, encoded, variant, encoding);
+      if (!verifiedVariant) continue;
+      body = verifiedVariant.body;
     }
+    chosen = encoded;
+    size = body ? body.length : variant.size;
+    headers['content-encoding'] = encoding;
+    break;
   }
   if (!chosen) {
     res.setHeader('vary', 'Accept-Encoding');
     return error(res, 406, 'No acceptable content encoding.');
   }
-  const etag = `W/"${source.mtimeNs.toString(16)}-${source.size.toString(16)}-${headers['content-encoding'] || 'identity'}"`;
+  const tag = createHash('sha256').update(revision(source)).digest('base64url');
+  const etag = `W/"${tag}-${headers['content-encoding'] || 'identity'}"`;
   headers.etag = etag;
-  if (fresh(req.headers, etag, source.mtimeMs)) {
+  if (fresh(req.headers, etag, modified.getTime())) {
     res.writeHead(304, headers);
     return res.end();
   }
   headers['content-length'] = String(size);
-  if (req.method === 'HEAD') {
+  if (req.method === 'HEAD' || body) {
     res.writeHead(200, headers);
-    return res.end();
+    return res.end(req.method === 'HEAD' ? undefined : body);
   }
   const handle = await open(chosen);
   try {

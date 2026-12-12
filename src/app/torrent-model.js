@@ -51,7 +51,7 @@ export function formatShareRatio(value) {
   return ratio === Infinity ? '∞' : ratio.toFixed(2);
 }
 
-export function sortTorrents(torrents, { key, direction }) {
+function compareBy({ key, direction }) {
   const unknown = key === 'queue' ? Number.MAX_SAFE_INTEGER : null;
   const rank = key === 'queue' ? queueRank
     : key === 'eta' ? torrent => knownEta(torrent.eta)
@@ -61,7 +61,7 @@ export function sortTorrents(torrents, { key, direction }) {
     : key === 'ratio' ? torrent => shareRatio(torrent.ratio)
     : key === 'total_seeds' || key === 'total_peers' ? torrent => knownSwarmCount(torrent[key])
     : null;
-  return [...torrents].sort((left, right) => {
+  return (left, right) => {
     if (rank) {
       const a = rank(left), b = rank(right);
       // Unavailable values follow known values in either direction.
@@ -75,7 +75,26 @@ export function sortTorrents(torrents, { key, direction }) {
       ? a - b
       : naturalOrder.compare(a, b);
     return comparison * direction;
-  });
+  };
+}
+
+export function sortTorrents(torrents, sort) {
+  const primary = compareBy(sort);
+  const secondary = sort.thenBy && compareBy(sort.thenBy);
+  return [...torrents].sort(secondary ? (a, b) => primary(a, b) || secondary(a, b) : primary);
+}
+
+export function selectedSort(saved, keys) {
+  const valid = rule => rule && keys.includes(rule.key) && [1, -1].includes(rule.direction);
+  if (!valid(saved)) return { key: 'queue', direction: 1 };
+  const result = { key: saved.key, direction: saved.direction };
+  if (valid(saved.thenBy) && saved.thenBy.key !== saved.key)
+    result.thenBy = { key: saved.thenBy.key, direction: saved.thenBy.direction };
+  return result;
+}
+
+export function sortIdentity({ key, direction, thenBy }) {
+  return thenBy ? `${key}:${direction}:${thenBy.key}:${thenBy.direction}` : `${key}:${direction}`;
 }
 
 // The daemon replaces changed rows with new snapshots. A rate or progress
@@ -83,16 +102,19 @@ export function sortTorrents(torrents, { key, direction }) {
 export function createTorrentSorter() {
   let previous;
   let ordered;
-  let previousKey, previousDirection;
-  return (rows, { key, direction }) => {
-    let canReuse = previous?.length === rows.length && previousKey === key && previousDirection === direction;
+  let previousIdentity;
+  return (rows, sort) => {
+    const { key, thenBy } = sort;
+    const identity = sortIdentity(sort);
+    let canReuse = previous?.length === rows.length && previousIdentity === identity;
     if (canReuse) {
       const changed = new Map();
       for (let index = 0; index < rows.length; index++) {
         const before = previous[index], after = rows[index];
         if (before === after) continue;
         // Preserve stable tie ordering when the underlying queue changes.
-        if (before.hash !== after.hash || !Object.is(before[key], after[key])) {
+        if (before.hash !== after.hash || !Object.is(before[key], after[key]) ||
+            (thenBy && !Object.is(before[thenBy.key], after[thenBy.key]))) {
           canReuse = false;
           break;
         }
@@ -100,10 +122,9 @@ export function createTorrentSorter() {
       }
       if (canReuse && changed.size) ordered = ordered.map(row => changed.get(row) || row);
     }
-    if (!canReuse) ordered = sortTorrents(rows, { key, direction });
+    if (!canReuse) ordered = sortTorrents(rows, sort);
     previous = rows;
-    previousKey = key;
-    previousDirection = direction;
+    previousIdentity = identity;
     return ordered;
   };
 }

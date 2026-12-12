@@ -24,7 +24,9 @@ npm run verify:release
 git diff --check
 ```
 
-The UI and layout checks serve the production build from a temporary loopback demo. Use installed Chrome, set `CHROME_PATH`, or install Chromium with `npx playwright install chromium`. The layout pass exercises toolbar breakpoints, wide live values and all optional columns. To reproduce a failure, set `DECK_VERIFY_THEMES` to a comma-separated list of theme IDs and run `npm run verify:layouts` again.
+The UI and layout checks serve the production build from a temporary loopback demo. Use installed Chrome, set `CHROME_PATH`, or install Chromium with `npx playwright install chromium`. The layout pass exercises toolbar breakpoints, wide live values and all optional columns. It also checks transfer labels against samples of their rendered backgrounds on desktop and phone, including a selected row. To reproduce a failure, set `DECK_VERIFY_THEMES` to a comma-separated list of theme IDs and run `npm run verify:layouts` again.
+
+For visual review, run `npm run review:themes` after a production build. It saves a self-contained HTML file under `.dream-loop/<version>-review/` with the demo library at 1280, 900 and 390 pixels. The 900-pixel view enables every column. Use Compare to put two themes side by side and Actual size to inspect text without scaling. The generator checks that every screenshot decodes offline.
 
 For a plugin release, build the single source-only egg with Python 3.14:
 

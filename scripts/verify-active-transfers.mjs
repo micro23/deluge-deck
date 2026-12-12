@@ -54,6 +54,11 @@ try {
           if (range.getClientRects().length > 1) errors.push(heading.textContent + ' wraps');
         }
         if (row.tagName === 'TR') {
+          const state = row.querySelector('.table-state-label');
+          const text = document.createRange();
+          text.selectNodeContents(state);
+          if (text.getClientRects().length !== 1 || state.scrollWidth > state.clientWidth + 1)
+            errors.push(state.textContent + ' split or clipped in ' + state.clientWidth + 'px');
           const missing = document.querySelector('tr[data-virtual-hash="b"] td[data-column="download"]');
           if (missing?.textContent !== '—') errors.push('missing rate');
           if (row.getBoundingClientRect().height > 180) errors.push('oversized row');

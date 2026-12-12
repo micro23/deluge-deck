@@ -1,3 +1,8 @@
+.table-shell > .selection-gutter {
+  flex:none;
+  height:var(--selection-gutter,0px);
+  pointer-events:none;
+}
 .bulk-bar .bulk-summary {
   display:grid;
   justify-items:start;

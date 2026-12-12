@@ -1,3 +1,4 @@
+import { LibrarySort } from './app/LibrarySort.jsx';
 import { useColumnResize } from './app/useColumnResize.js';
 import { transferLayout } from './app/fit-column-widths.js';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -60,7 +61,7 @@ import {
 } from '../server/hosted-contracts.mjs';
 import { rowControlSelector, useWindowedRows } from './app/useWindowedRows.js';
 import { prepareTheme, activateTheme, loadThemeGallery, activateBaseStyles } from './app/theme-loader.js';
-import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownQuantity, knownSwarmCount, mapTorrents, queueRank } from './app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownQuantity, knownSwarmCount, mapTorrents, queueRank, selectedSort, sortIdentity } from './app/torrent-model.js';
 import { api, pluginMode, rememberHostedDaemon, rpc } from './app/api.js';
 import { readDroppedTransferLink, readTransferLink } from './app/transfer-link.js';
 import { browseFiles, buildFileTree, filesFromSnapshot, fileProgressLabel, matchesFileFilter, refreshedSelection, changeFilePriorities, displayFilePriority, isEntryName, planFileRename, reconcileFilePriorities, topLevelRenameTarget } from './app/file-tree.js';
@@ -415,15 +416,20 @@ const signalPopover = (name) =>
   );
 const themesById = new Map(THEMES.map(theme => [theme[0], theme]));
 const galleryFilters = [['all', 'All'], ['regular', 'Regular'], ['holiday', 'Holiday'], ['sports', 'Sports']];
+const gallerySearchText = text => text.normalize('NFD').toLowerCase()
+  .replace(/[\u0300-\u036f'’]/g, '').replace(/[.-]/g, ' ');
 
 function ThemeGallery({ theme, setTheme, onClose }) {
+  const backdropRef = useRef(null);
   const dialogRef = useRef(null);
   const scrollRef = useRef(null);
+  const searchRef = useRef(null);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [previewError, setPreviewError] = useState('');
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const [nearbyPreviews, setNearbyPreviews] = useState(() => new Set());
+  useTransferViewport(backdropRef, true);
   useModalFocus(dialogRef);
   useDialogDismiss(onClose, dialogRef);
 
@@ -446,7 +452,7 @@ function ThemeGallery({ theme, setTheme, onClose }) {
     return () => observer.disconnect();
   }, [search, categoryFilter]);
 
-  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = gallerySearchText(search).split(/\s+/).filter(Boolean);
   const visibleCategories = THEME_CATEGORIES
     .filter(category => categoryFilter === 'all' || category.id === categoryFilter)
     .map(category => ({
@@ -454,11 +460,23 @@ function ThemeGallery({ theme, setTheme, onClose }) {
       groups: (category.groups || [{ id: category.id, themes: category.themes }]).map(group => ({
         ...group,
         themes: group.themes.map(id => themesById.get(id)).filter(([id, label, description]) => {
-          const text = `${id.replaceAll('-', ' ')} ${label} ${description} ${category.label} ${group.label || ''}`.toLowerCase();
+          if (!terms.length) return true;
+          const text = gallerySearchText([id, label, SPORTS_CLUBS[id]?.name, description, category.label, group.label].join(' '));
           return terms.every(term => text.includes(term));
         }),
       })).filter(group => group.themes.length),
     })).filter(category => category.groups.length);
+  const resultCount = visibleCategories.reduce((total, category) =>
+    category.groups.reduce((count, group) => count + group.themes.length, total), 0);
+  const showCurrent = () => {
+    flushSync(() => {
+      setSearch('');
+      setCategoryFilter('all');
+    });
+    const current = scrollRef.current.querySelector('.theme-gallery-option[aria-pressed="true"]');
+    current?.focus({ preventScroll: true });
+    current?.scrollIntoView({ block: 'center' });
+  };
   const navigateGallery = (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -488,26 +506,38 @@ function ThemeGallery({ theme, setTheme, onClose }) {
   };
 
   return (
-    <div className="modal-backdrop theme-gallery-backdrop">
-      <section ref={dialogRef} className="theme-gallery-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-gallery-title">
+    <div ref={backdropRef} className="modal-backdrop theme-gallery-backdrop">
+      <section ref={dialogRef} className="theme-gallery-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-gallery-title"
+        data-local-escape={search ? true : undefined} onKeyDown={event => {
+          if (event.nativeEvent.isComposing || !search || event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          setSearch('');
+          searchRef.current.focus();
+        }}>
         <header className="theme-gallery-heading">
           <div className="theme-gallery-title">
             <div><h2 id="theme-gallery-title">Dashboard themes</h2>
-              <p>Current theme <strong>{themesById.get(theme)?.[1]}</strong></p>
+              <p>Current theme <button type="button" onClick={showCurrent}
+                aria-label={`Show current theme, ${themesById.get(theme)?.[1]}`}>{themesById.get(theme)?.[1]}</button></p>
             </div>
             <button type="button" className="theme-gallery-close" aria-label="Close themes" onClick={onClose}><X size={19} /></button>
           </div>
           <div className="theme-gallery-tools">
             <label className="theme-gallery-search">
               <Search size={17} aria-hidden="true" />
-              <input type="search" data-initial-focus value={search} onChange={event => setSearch(event.target.value)}
-                aria-label="Search themes" placeholder="Search themes or teams…"
+              <input type="search" ref={searchRef} data-initial-focus value={search} onChange={event => setSearch(event.target.value)}
+                aria-label="Search themes" placeholder="Theme or team…"
                 onKeyDown={event => {
-                  if (event.key !== 'ArrowDown') return;
-                  const first = scrollRef.current.querySelector('.theme-gallery-option');
-                  if (first) { event.preventDefault(); first.focus(); }
+                  if (event.nativeEvent.isComposing || !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+                  const items = scrollRef.current.querySelectorAll('.theme-gallery-option');
+                  const target = items[event.key === 'ArrowUp' ? items.length - 1 : 0];
+                  if (target) { event.preventDefault(); target.focus(); }
                 }} />
             </label>
+            <span className="deck-visually-hidden" role="status">
+              {resultCount > 0 && `${resultCount} ${resultCount === 1 ? 'theme' : 'themes'} available`}
+            </span>
             <div className="theme-gallery-filters" role="group" aria-label="Theme categories">
               {galleryFilters.map(([key, label]) => <button type="button" key={key}
                 aria-pressed={categoryFilter === key} onClick={() => setCategoryFilter(key)}>{label}</button>)}
@@ -546,7 +576,7 @@ function ThemeGallery({ theme, setTheme, onClose }) {
             <button type="button" onClick={() => {
               setSearch('');
               setCategoryFilter('all');
-              dialogRef.current.querySelector('input').focus();
+              searchRef.current.focus();
             }}>Clear filters</button>
           </div>}
         </div>
@@ -1918,6 +1948,7 @@ const TABLE_SORT_KEYS = {
   uploaded: 'total_uploaded',
 };
 
+const SORT_LABELS = Object.fromEntries(Object.entries(TABLE_SORT_KEYS).map(([column, key]) => [key, TABLE_COLUMN_LABELS[column]]));
 // The first rate sort brings busy transfers into view, even in a mostly idle library.
 const initialSort = key => ({ key, direction: ['download_payload_rate', 'upload_payload_rate'].includes(key) ? -1 : 1 });
 
@@ -2067,7 +2098,7 @@ function LibraryEmptyState({ query, filter, librarySize, refreshError, onClearSe
 
 function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, extendRange, onSelectionKey, onOpen, onMenu, menuHash, loading, emptyState, sort, setSort, restoreFocus, firstResult }) {
   const listRef = useRef(null);
-  const rows = useWindowedRows(torrents, { listRef, restoreFocus, firstResult, enabled: !loading, estimate: 120, resetKey: `${theme}:${sort.key}:${sort.direction}` });
+  const rows = useWindowedRows(torrents, { listRef, restoreFocus, firstResult, enabled: !loading, estimate: 120, resetKey: `${theme}:${sortIdentity(sort)}` });
   return (
     <section className="mobile-transfers" aria-label="Torrent list" onKeyDown={onSelectionKey}>
       <div className="mobile-list-toolbar">
@@ -2133,6 +2164,7 @@ function columnMeasureKey(sample, visibleColumns) {
 }
 
 function TorrentTable({
+  sort, setSort,
   torrents,
   mobile,
   viewKey,
@@ -2148,16 +2180,6 @@ function TorrentTable({
   loading,
   emptyState,
 }) {
-  const [sort, setSort] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('deck-torrent-sort'));
-      if (saved && Object.values(TABLE_SORT_KEYS).includes(saved.key) && [1, -1].includes(saved.direction)) return saved;
-    } catch { /* use the default if an older setting is unreadable */ }
-    return { key: 'queue', direction: 1 };
-  });
-  useEffect(() => {
-    localStorage.setItem('deck-torrent-sort', JSON.stringify(sort));
-  }, [sort]);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [fetchIcons, setFetchIcons] = useState(() => localStorage.getItem(trackerIconPreference) === 'true');
   const [draggingColumn, setDraggingColumn] = useState(null);
@@ -2235,9 +2257,14 @@ function TorrentTable({
   const toggleSort = (key) =>
     setSort((current) =>
       current.key === key
-        ? { key, direction: current.direction * -1 }
+        ? { ...current, direction: current.direction * -1 }
         : initialSort(key),
     );
+  const toggleSecondary = key => setSort(current => {
+    const { key: primary, direction, thenBy } = current;
+    if (key === primary) return { key, direction };
+    return { ...current, thenBy: key === thenBy?.key ? { key, direction: -thenBy.direction } : initialSort(key) };
+  });
   const toggleColumn = (key) =>
     setColumnVisibility((current) => ({ ...current, [key]: !current[key] }));
   const moveColumn = (source, target) => {
@@ -2282,7 +2309,7 @@ function TorrentTable({
   const extendRange = (from, to) => {
     const last = selectionHistory.range;
     const continuing = last && last.lead === sortedTorrents[from].hash && last.selection === selected &&
-      last.viewKey === viewKey && last.sortKey === sort.key && last.direction === sort.direction;
+      last.viewKey === viewKey && last.sortKey === sortIdentity(sort);
     const anchor = continuing ? sortedTorrents.findIndex(row => row.hash === last.anchor) : from;
     const start = anchor < 0 ? from : anchor;
     const base = continuing && anchor >= 0 ? last.base : selected;
@@ -2291,7 +2318,7 @@ function TorrentTable({
     selectionHistory.anchor = sortedTorrents[start].hash;
     selectionHistory.range = {
       anchor: selectionHistory.anchor, lead: sortedTorrents[to].hash, base, selection: next,
-      viewKey, sortKey: sort.key, direction: sort.direction,
+      viewKey, sortKey: sortIdentity(sort),
     };
     setSelected(next);
   };
@@ -2313,7 +2340,7 @@ function TorrentTable({
       return next;
     });
   };
-  const rows = useWindowedRows(sortedTorrents, { listRef: bodyRef, scrollRef, restoreFocus, firstResult, enabled: !loading && !mobile, resetKey: `${theme}:${sort.key}:${sort.direction}` });
+  const rows = useWindowedRows(sortedTorrents, { listRef: bodyRef, scrollRef, restoreFocus, firstResult, enabled: !loading && !mobile, hasSelection: selected.size > 0, resetKey: `${theme}:${sortIdentity(sort)}` });
   const [tableAvailableWidth, setTableAvailableWidth] = useState(0);
   useLayoutEffect(() => {
     const container = scrollRef.current;
@@ -2420,16 +2447,9 @@ function TorrentTable({
       cancelAnimationFrame(frame);
     };
   }, [loading, measureKey, visibleColumns, compactColumns, mobile, theme, sortedTorrents.length > 200]);
-  const sortLabel =
-    (Object.entries(TABLE_SORT_KEYS).find(
-      ([, sortKey]) => sortKey === sort.key,
-    )?.[0] === 'name'
-      ? 'Torrent'
-      : TABLE_COLUMN_LABELS[
-          Object.entries(TABLE_SORT_KEYS).find(
-            ([, sortKey]) => sortKey === sort.key,
-          )?.[0]
-        ]) || sort.key;
+  const sortLabel = SORT_LABELS[sort.key];
+  const secondLabel = sort.thenBy
+    ? `then by ${SORT_LABELS[sort.thenBy.key]}, ${sort.thenBy.direction === 1 ? 'ascending' : 'descending'}` : '';
   const sortValue = (key) =>
     sort.key === key
       ? sort.direction === 1
@@ -2549,7 +2569,7 @@ function TorrentTable({
       <div className="table-tools">
         <span className="sort-announcement" role="status" aria-live="polite">
           Sorted by {sortLabel},{' '}
-          {sort.direction === 1 ? 'ascending' : 'descending'}
+          {sort.direction === 1 ? 'ascending' : 'descending'} {secondLabel}
         </span>
         <button
           className="column-menu-trigger"
@@ -2557,7 +2577,7 @@ function TorrentTable({
           aria-haspopup="dialog"
           aria-expanded={columnMenuOpen}
           aria-label="Choose visible columns"
-          title="Choose visible columns"
+          title={`Choose visible columns · Sorted by ${sortLabel} ${sort.direction === 1 ? '↑' : '↓'} ${secondLabel}`.trim()}
         >
           <Menu size={17} />
         </button>
@@ -2604,6 +2624,9 @@ function TorrentTable({
             </th>
             {visibleColumns.map((key, index) => {
               const heading = columnHeading(key);
+              const sortHint = TABLE_SORT_KEYS[key] === sort.key
+                ? (sort.thenBy ? 'Shift-click to clear the second sort' : 'Shift-click another heading to sort ties')
+                : TABLE_SORT_KEYS[key] === sort.thenBy?.key ? 'Shift-click to reverse the second sort' : 'Shift-click to sort ties';
               return (
               <th
                 key={key}
@@ -2637,12 +2660,19 @@ function TorrentTable({
               >
                 <button
                   className="sort-button"
-                  onClick={() => toggleSort(TABLE_SORT_KEYS[key])}
+                  onClick={event => event.shiftKey ? toggleSecondary(TABLE_SORT_KEYS[key]) : toggleSort(TABLE_SORT_KEYS[key])}
+                  title={`${TABLE_COLUMN_LABELS[key]} · ${sortHint}`}
+                  aria-description={TABLE_SORT_KEYS[key] === sort.thenBy?.key ? secondLabel : sortHint}
                   aria-label={heading.includes(TABLE_COLUMN_LABELS[key])
                     ? undefined
                     : `${heading} (${TABLE_COLUMN_LABELS[key]})`}
-                  aria-keyshortcuts={key === 'name' ? undefined : 'Shift+ArrowLeft Shift+ArrowRight'}
+                  aria-keyshortcuts={key === 'name' ? 'Shift+Enter' : 'Shift+Enter Shift+ArrowLeft Shift+ArrowRight'}
                   onKeyDown={(event) => {
+                    if (event.shiftKey && event.key === 'Enter') {
+                      event.preventDefault();
+                      toggleSecondary(TABLE_SORT_KEYS[key]);
+                      return;
+                    }
                     if (key === 'name' || !event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
                     event.preventDefault();
                     const step = event.key === 'ArrowLeft' ? -1 : 1;
@@ -2655,6 +2685,7 @@ function TorrentTable({
                   {heading}
                 </button>
                 {TABLE_SORT_KEYS[key] === sort.key && <span className="column-sort-indicator" aria-hidden="true" />}
+                {TABLE_SORT_KEYS[key] === sort.thenBy?.key && <span className="column-sort-indicator secondary-sort" data-direction={sort.thenBy.direction} aria-hidden="true" />}
                 {visibleColumns.length > 1 && <span
                   className="column-resize-handle"
                   role="separator"
@@ -2763,15 +2794,35 @@ function TorrentTable({
         </tbody>
       </table>
       {theme === 'light' && <PaperRuling tableRef={tableRef} columns={visibleColumns} />}
+      {selected.size > 0 && <div className="selection-gutter" aria-hidden="true" />}
     </div>
   );
 }
 
-function Detail({ label, value }) {
+function CopyDetailValue({ label, value }) {
+  const [feedback, setFeedback] = useState('');
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(''), 3500);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+  return <>
+    <button type="button" className="icon-button detail-copy" aria-label={label} title={label}
+      onClick={async () => {
+        const copied = await copyText(value);
+        setFeedback(copied ? 'Copied' : 'Select the text to copy it manually.');
+      }}>
+      <Copy size={16} aria-hidden="true" />
+    </button>
+    <span className="detail-copy-feedback" role="status">{feedback}</span>
+  </>;
+}
+function Detail({ label, value, wide, copyLabel }) {
   return (
-    <div className="detail-item">
+    <div className={wide ? 'detail-item detail-item-wide' : 'detail-item'}>
       <span>{label}</span>
-      <strong>{value}</strong>
+      <strong dir="auto">{value}</strong>
+      {copyLabel && <CopyDetailValue key={value} label={copyLabel} value={value} />}
     </div>
   );
 }
@@ -2815,6 +2866,7 @@ const LIVE_SEARCHES = [
 ];
 
 function CommandPalette({
+  sort, setSort,
   onClose,
   onAdd,
   onPreferences,
@@ -2843,6 +2895,7 @@ function CommandPalette({
   }, [torrents]);
   const statePrefix = search.toLowerCase().replace(/^state:/, '').replace(/^"|"$/g, '');
   const stateChoices = search ? stateCounts.filter(([state]) => state.toLowerCase().includes(statePrefix)) : [];
+  const showSort = terms.every(term => 'sort library order then by'.includes(term));
   const browseStates = stateCounts.length > 0 && terms.every(term => 'filter by state'.includes(term));
   const liveSearches = useMemo(() => {
     const words = search.toLowerCase().split(/\s+/);
@@ -2877,7 +2930,9 @@ function CommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        onKeyDown={event => navigateActionButtons(event, '.command-list button')}
+        onKeyDown={event => {
+          if (event.target.tagName !== 'SELECT') navigateActionButtons(event, '.command-list button');
+        }}
       >
         <div className="command-search">
           <Search size={17} />
@@ -2887,7 +2942,9 @@ function CommandPalette({
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                paletteRef.current.querySelector('.command-list button')?.click();
+                const first = paletteRef.current.querySelector('.command-list button, .library-sort[open] select');
+                if (first?.tagName === 'SELECT') first.focus();
+                else first?.click();
               }
             }}
             placeholder="Find or run…"
@@ -2897,7 +2954,7 @@ function CommandPalette({
           <button className="icon-button" onClick={onClose} aria-label="Close command palette"><X size={16} /></button>
         </div>
         <div className="command-list">
-          {!commands.length && !matches.length && !liveSearches.length && !browseStates && !stateChoices.length && <p className="command-empty" role="status">No matching torrents or commands.</p>}
+          {!commands.length && !matches.length && !liveSearches.length && !showSort && !browseStates && !stateChoices.length && <p className="command-empty" role="status">No matching torrents or commands.</p>}
           {commands.map(([label, action, Icon]) => (
             <button
               key={label}
@@ -2911,6 +2968,7 @@ function CommandPalette({
             setQuery('state:');
             paletteRef.current.querySelector('input').focus();
           }}><ListFilter size={16} /><span>Filter by state</span></button>}
+          {showSort && <LibrarySort sort={sort} setSort={setSort} choices={SORT_LABELS} initialSort={initialSort} expanded={Boolean(search)} />}
           {matches.length > 0 && <div className="command-torrents" role="group" aria-label="Matching torrents">
             <div className="command-section-title">Torrents <span>{matches.length}</span></div>
             {matches.slice(0, previewCount).map(torrent => (
@@ -3072,6 +3130,21 @@ function TorrentProgressSummary({ torrent }) {
     </section>
   );
 }
+function TorrentDetailHeading({ name }) {
+  const heading = useRef(null);
+  const [scrollable, setScrollable] = useState(false);
+  useLayoutEffect(() => {
+    const node = heading.current;
+    const measure = () => setScrollable(node.scrollHeight > node.clientHeight + 1);
+    node.scrollTop = 0;
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [name]);
+  return <h2 ref={heading} title={name} dir="auto" tabIndex={scrollable ? 0 : undefined}
+    aria-description={scrollable ? 'Scroll to read the full torrent name.' : undefined}>{name}</h2>;
+}
 function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAction, inline = false }) {
   const drawerRef = useRef(null);
   const compact = useViewportQuery(COMPACT_TRANSFER_QUERY) && !inline;
@@ -3091,6 +3164,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
   const fileSearch = useRef(null);
   const fileList = useRef(null);
   const filePanel = useRef(null);
+  const pendingFileFocus = useRef(null);
   const [editingPath, setEditingPath] = useState('');
   const renameFocus = useRef('');
   const [renameState, setRenameState] = useState({ busy: false, error: '' });
@@ -3105,9 +3179,35 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
   const gate = useRef(createRequestGate());
   const readFileStateForEdit = async () => reconcileFilePriorities(files,
     await rpc('core.get_torrent_status', [torrent.hash, ['files', 'file_priorities']]));
+  const preserveFileFocus = () => {
+    const trigger = document.activeElement;
+    const kind = trigger?.dataset?.fileControl;
+    const list = fileList.current;
+    const drawer = drawerRef.current;
+    if (!kind || !list || !drawer?.contains(trigger)) return;
+    const selector = `[data-file-control="${kind}"]`;
+    const position = [...drawer.querySelectorAll(selector)].indexOf(trigger);
+    // Disabling a focused control can throw focus back to the dialog's close
+    // button. Keep it in the list while Deluge verifies the new priorities.
+    pendingFileFocus.current = { trigger, list, selector, position };
+    list.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    const pending = pendingFileFocus.current;
+    if (!pending || fileAction.index !== null) return;
+    pendingFileFocus.current = null;
+    // Respect a user who moved to another control or tab during the request.
+    if (document.activeElement !== pending.list || fileList.current !== pending.list) return;
+    const controls = drawerRef.current.querySelectorAll(pending.selector);
+    const nearest = controls[Math.min(pending.position, controls.length - 1)];
+    const target = pending.trigger.isConnected ? pending.trigger : nearest ||
+      pending.list.querySelector('.file-select') || filePanel.current.querySelector('.files-priority-filter');
+    target?.focus();
+  }, [fileAction]);
   const loadFiles = async ({ expectedPaths, preserveView = false } = {}) => {
     const token = gate.current.begin();
     if (preserveView) {
+      preserveFileFocus();
       setFileAction({ index: 'refresh', error: '' });
       setRenameState({ busy: false, error: '' });
     } else if (!expectedPaths) {
@@ -3152,6 +3252,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
   };
   const saveFilePriorities = async (indexes, priority, target) => {
     if (fileAction.index !== null || renameState.busy || !indexes.size) return;
+    preserveFileFocus();
     const token = gate.current.begin();
     setFileAction({ index: target, error: '' });
     try {
@@ -3219,7 +3320,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
     return `${selectedFiles.size} selected · ${formatBytes(bytes)}`;
   }, [files, selectedFiles]);
   const bulkFileControls = selectedFiles.size > 0 && <>
-    <select className="file-priority bulk-file-priority" value="" onChange={event => setSelectedPriority(event.target.value)}
+    <select className="file-priority bulk-file-priority" data-file-control="bulk" value="" onChange={event => setSelectedPriority(event.target.value)}
       disabled={fileEditsBusy} aria-label="Priority for selected files">
       <option value="" disabled>Set priority…</option>
       <option value="0">Skip selected</option>
@@ -3371,9 +3472,10 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
         aria-modal={inline ? undefined : true}
       >
         <div className="drawer-head">
-          <h2>{torrent.name}</h2>
+          <TorrentDetailHeading name={torrent.name} />
           <button
             className="icon-button"
+            data-initial-focus
             onClick={onClose}
             aria-label="Close details"
           >
@@ -3445,11 +3547,15 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
               <Detail
                 label="Tracker"
                 value={`${torrent.tracker_status || 'Unknown'} · ${torrent.tracker_host || '—'}`}
+                wide
               />
               <Detail
                 label="Download path"
                 value={torrent.save_path || torrent.download_location || '—'}
+                wide
+                copyLabel={(torrent.save_path || torrent.download_location) && 'Copy download path'}
               />
+              <Detail label="Info hash" value={torrent.hash} wide copyLabel="Copy info hash" />
             </div>
             <section
               className="torrent-options"
@@ -3565,7 +3671,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                   <option value="incomplete">Incomplete</option>
                   <option value="complete">Complete</option>
                 </select>
-                <button type="button" className="icon-button files-refresh" aria-label="Refresh file progress and priorities"
+                <button type="button" className="icon-button files-refresh" data-file-control="refresh" aria-label="Refresh file progress and priorities"
                   title="Refresh file progress and priorities" disabled={fileEditsBusy || Boolean(editingPath)}
                   onClick={() => loadFiles({ preserveView: true })}>
                   <RefreshCw size={16} className={fileAction.index === 'refresh' ? 'spin' : undefined} aria-hidden="true" />
@@ -3597,8 +3703,9 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
               {fileState.error} <button className="secondary-button small" onClick={() => loadFiles()}>Retry files</button>
             </div>}
             {fileState.status === 'ready' && (
-              <div className="file-list" ref={fileList} tabIndex={-1} role="region" aria-label="Torrent files">
-                {!visibleFileRows.length && <p className="file-status">
+              <div className="file-list" ref={fileList} tabIndex={-1} role="region" aria-label="Torrent files"
+                aria-busy={fileEditsBusy}>
+                {!visibleFileRows.length && <p className="file-status" role="status">
                   {fileTree.fileCount ? (fileQuery.trim() ? 'No files match this search.' : `No ${filePriorityFilter} files.`) : 'Deluge has not reported any files for this torrent.'}
                 </p>}
                 {visibleFileRows.map(entry => {
@@ -3619,7 +3726,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                               <strong title={entry.folder}>{entry.name}</strong>
                               <span>{entry.indexes.length}</span>
                             </button>
-                            <button className="folder-priority-button"
+                            <button className="folder-priority-button" data-file-control="folder"
                               onClick={() => setFolderPriority(entry)}
                               disabled={fileAction.index !== null || renameState.busy}
                               aria-label={`${folderAction} ${filteringFiles ? 'matches in' : 'folder'} ${entry.folder}`}>
@@ -3656,7 +3763,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                         {Number.isFinite(Number(entry.file.availability)) && entry.file.availability != null &&
                           ` · Availability ${Number(entry.file.availability).toFixed(2)}`}
                       </small>
-                      <select className="file-priority" value={displayFilePriority(entry.file.priority)}
+                      <select className="file-priority" data-file-control="priority" value={displayFilePriority(entry.file.priority)}
                         onChange={event => setFilePriority(entry.index, event.target.value)}
                         disabled={fileAction.index !== null || renameState.busy}
                         aria-label={`Priority for ${entry.file.path}`}>
@@ -3665,7 +3772,7 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
                         <option value="4">Normal</option>
                         <option value="7">High</option>
                       </select>
-                      <button className="file-wanted-toggle" onClick={() => setFileWanted(entry.index)}
+                      <button className="file-wanted-toggle" data-file-control="wanted" onClick={() => setFileWanted(entry.index)}
                         disabled={fileAction.index !== null || renameState.busy}
                         aria-pressed={!skipped} aria-label={skipped ? 'Download file' : 'Skip file'} aria-description={entry.file.path}>
                         {fileAction.index === entry.index ? <RefreshCw className="spin" size={12} /> : skipped ? 'Skipped' : 'Wanted'}
@@ -4018,6 +4125,8 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
   useModalFocus(modalRef);
   const [target, setTarget] = useState(null);
   const [name, setName] = useState('');
+  const [draft, setDraft] = useState('');
+  const [invalid, setInvalid] = useState(false);
   const [inspectAttempt, setInspectAttempt] = useState(0);
   const nameInput = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -4044,6 +4153,12 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
   useLayoutEffect(() => {
     if (target && document.activeElement === nameInput.current) nameInput.current.select();
   }, [target]);
+  const editName = value => {
+    setName(value);
+    setInvalid(false);
+    setError('');
+    setDraft('');
+  };
   useEffect(() => {
     deckModalState.locked = busy;
     onModalState?.(busy);
@@ -4056,16 +4171,13 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
     event.preventDefault();
     if (busy) return;
     const nextName = name.trim();
-    if (!target || !nextName) {
-      setError(
-        target
-          ? 'Enter a new file or folder name.'
-          : 'File information is still loading.',
-      );
-      return;
-    }
+    if (!target) return;
     if (!isEntryName(nextName)) {
-      setError('Use a name without folder separators or control characters.');
+      setInvalid(true);
+      setError(!nextName ? 'Enter a new file or folder name.'
+        : /^\.+$/.test(nextName) ? 'Enter a name containing more than dots.'
+        : 'Use a name without folder separators or control characters.');
+      nameInput.current?.focus();
       return;
     }
     setBusy(true);
@@ -4076,6 +4188,9 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
       if (signal.aborted) return;
       const current = topLevelRenameTarget(files);
       if (current.kind !== target.kind || current.path !== target.path || current.index !== target.index) {
+        // Surface Deluge's current target before offering to reapply the
+        // draft. Restoring the text must never submit a rename on its own.
+        setDraft(current.path === nextName ? '' : name);
         setTarget(current);
         setName(current.path);
         throw new Error('The name changed in Deluge. Review the current name before trying again.');
@@ -4113,7 +4228,7 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
     >
       <section
         ref={modalRef}
-        className="add-modal move-storage-modal"
+        className="add-modal move-storage-modal rename-torrent-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="rename-torrent-title"
@@ -4140,7 +4255,7 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
               <Pencil size={22} />
             </div>
             <div>
-              <strong>{torrent.name}</strong>
+              <strong title={torrent.name} dir="auto">{torrent.name}</strong>
               <span>
                 {target
                   ? `Renaming its top-level ${target.kind} on the Deluge host.`
@@ -4153,7 +4268,9 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
                 <Pencil size={15} />
                 <input
                   value={name}
-                  onChange={(event) => setName(event.target.value)}
+                  onChange={(event) => editName(event.target.value)}
+                  aria-invalid={invalid || undefined}
+                  aria-describedby={error ? 'rename-torrent-error' : undefined}
                   onFocus={(event) => event.target.select()}
                   placeholder="New name"
                   ref={nameInput}
@@ -4164,11 +4281,16 @@ function RenameTorrentModal({ torrent, onClose, onRenamed, onModalState }) {
               </div>
             </label>
             {error && (
-              <div className="form-error" role="alert">
+              <div id="rename-torrent-error" className="form-error" role="alert">
                 <AlertTriangle size={15} />
                 <span>{error}</span>
               </div>
             )}
+            {draft && <button type="button" className="secondary-button restore-rename-draft"
+              disabled={busy} onClick={() => {
+                editName(draft);
+                nameInput.current?.focus();
+              }}>Restore my draft</button>}
           </div>
           <div className="modal-foot">
             <button
@@ -4791,6 +4913,7 @@ function PreferencesModal({
               {[
                 ['Command palette', 'Ctrl / ⌘ + K'], ['Focus search', '/'],
                 ['Add torrent', 'A'], ['Torrent actions', 'Shift + F10'],
+                ['Sort ties on a heading', 'Shift + Enter'], ['Move a heading', 'Shift + ← / →'],
                 ['Next theme', 'T'], ['Previous theme', 'Shift + T'],
                 ['Darkhand theme', 'D'], ['Close panel', 'Esc'],
               ].map(([label, keys]) => <div key={label}><dt>{label}</dt><dd><kbd>{keys}</kbd></dd></div>)}
@@ -5323,12 +5446,19 @@ function AddTorrentModal({
   const [error, setError] = useState('');
   useDialogDismiss(error ? () => setError('') : onClose, modalRef, busy);
   const input = useRef();
+  const pickerButton = useRef(null);
+  const pasteAttempt = useRef(0);
+  const invalidatePaste = () => {
+    pasteAttempt.current++;
+    setPasteNotice('');
+  };
   const submission = useRef(null);
   const inspections = useRef(new Map());
   const reviewedNames = useRef(new Map());
   const inspectionQueue = useRef(Promise.resolve());
   const showOptions = compact && optionsOpen;
   const toggleOptions = () => {
+    invalidatePaste();
     if (!optionsOpen) reviewScroll.current = bodyRef.current?.scrollTop || 0;
     setOptionsOpen(current => !current);
   };
@@ -5337,21 +5467,27 @@ function AddTorrentModal({
   }, [compact, optionsOpen]);
   const selectSource = next => {
     setTab(next);
-    setPasteNotice('');
+    invalidatePaste();
   };
   const reviewLink = link => {
     if (link.kind === 'magnet') setMagnet(link.text);
     else setUrl(link.text);
     selectSource(link.kind);
-    bodyRef.current?.querySelector(`[data-transfer-source="${link.kind}"]`)?.focus({ preventScroll: true });
+    bodyRef.current?.querySelector(`[data-transfer-source="${link.kind}"]`)?.focus();
   };
   const pasteLink = async () => {
+    // A clipboard permission prompt may finish after a newer edit or tab switch.
+    const attempt = ++pasteAttempt.current;
     try {
       const link = readTransferLink(await navigator.clipboard.readText());
+      if (attempt !== pasteAttempt.current) return;
       if (!link) throw new Error('Copy a magnet link or direct torrent URL first.');
       reviewLink(link);
     } catch (reason) {
-      setPasteNotice(reason.name === 'NotAllowedError' ? 'Paste directly into the link field.' : reason.message);
+      if (attempt !== pasteAttempt.current) return;
+      setPasteNotice(reason.name === 'NotAllowedError'
+        ? tab === 'files' ? 'Choose Magnet or URL, then paste into the field.' : 'Paste directly into the link field.'
+        : reason.message);
     }
   };
   useEffect(() => {
@@ -5428,6 +5564,7 @@ function AddTorrentModal({
     };
   }, []);
   const addFiles = (items) => {
+    invalidatePaste();
     const { files: next, notice } = reviewTorrentFiles(items || [], inspections.current.keys());
     setFileNotice(notice);
     setDragging(false);
@@ -5533,11 +5670,37 @@ function AddTorrentModal({
   const existingMagnet = useMemo(() => magnetPreview?.daemonUri &&
     existingTorrents.find(torrent => torrent.hash.toLowerCase() === magnetPreview.hash), [magnetPreview, existingTorrents]);
   const validMagnet = Boolean(magnetPreview?.daemonUri && !existingMagnet);
-  const validUrl = readTransferLink(url)?.kind === 'url';
+  const urlPreview = useMemo(() => readTransferLink(url), [url]);
+  const validUrl = urlPreview?.kind === 'url';
+  useLayoutEffect(() => {
+    if (!compact || tab === 'files' || error || showOptions) return;
+    const body = bodyRef.current;
+    const field = body.querySelector('.link-panel :is(input,textarea)');
+    const hint = body.querySelector('.link-panel .link-hint');
+    // A phone keyboard can leave less space than the source tabs and field
+    // combined. Keep the correction and its hint together when they fit.
+    const reveal = () => {
+      if (document.activeElement !== field) return;
+      const bounds = body.getBoundingClientRect();
+      const top = field.getBoundingClientRect().top;
+      const bottom = Math.min(hint.getBoundingClientRect().bottom, top + bounds.height - 6);
+      if (top < bounds.top + 3) body.scrollTop += top - bounds.top - 3;
+      else if (bottom > bounds.bottom - 3) body.scrollTop += bottom - bounds.bottom + 3;
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(body);
+    observer.observe(hint);
+    field.addEventListener('focus', reveal);
+    return () => {
+      observer.disconnect();
+      field.removeEventListener('focus', reveal);
+    };
+  }, [compact, tab, error, showOptions]);
   const canSubmit = tab === 'files' ? selectedTorrentCount > 0 && !reviewIssue
     : tab === 'magnet' ? validMagnet : validUrl;
   const submit = async () => {
     if (submission.current || !canSubmit) return;
+    invalidatePaste();
     const controller = new AbortController();
     submission.current = controller;
     const { signal } = controller;
@@ -5732,8 +5895,10 @@ function AddTorrentModal({
               multiple
               hidden
               onChange={(event) => {
-                addFiles(event.target.files);
+                // The empty picker is replaced by Browse when the queue opens.
+                flushSync(() => addFiles(event.target.files));
                 event.target.value = '';
+                pickerButton.current?.focus();
               }}
             />
             {files.length > 0 && <div className="add-review-toolbar">
@@ -5760,12 +5925,14 @@ function AddTorrentModal({
               <button
                 type="button"
                 className="secondary-button choose-torrent-button"
+                ref={pickerButton}
+                aria-describedby={fileNotice || duplicateFiles ? 'add-file-notice' : undefined}
                 onClick={() => input.current?.click()}
               >
                 <Plus size={15} /> Browse
               </button>
             </div>}
-            {(fileNotice || duplicateFiles > 0) && <p className="file-review-notice" role="status">{[
+            {(fileNotice || duplicateFiles > 0) && <p id="add-file-notice" className="file-review-notice" role="status">{[
               fileNotice, duplicateFiles ? `Skipped ${duplicateFiles} identical torrent ${duplicateFiles === 1 ? 'file' : 'files'}.` : '',
             ].filter(Boolean).join(' ')}</p>}
 
@@ -5774,6 +5941,8 @@ function AddTorrentModal({
               <button
                 type="button"
                 className="empty-torrent-drop"
+                ref={pickerButton}
+                aria-describedby={fileNotice || duplicateFiles ? 'add-file-notice' : undefined}
                 onClick={() => input.current?.click()}
               >
                 <span className="file-picker-icon"><UploadCloud size={26} /></span>
@@ -5867,7 +6036,10 @@ function AddTorrentModal({
                             className="remove-review-torrent"
                             onClick={(event) => {
                               event.stopPropagation();
-                              removeReviewTorrents([file.name]);
+                              const index = [...queueList.current.querySelectorAll('.remove-review-torrent')].indexOf(event.currentTarget);
+                              flushSync(() => removeReviewTorrents([file.name]));
+                              const rows = queueList.current?.querySelectorAll('.torrent-review-name');
+                              (rows?.[index] || rows?.[rows.length - 1] || pickerButton.current)?.focus();
                             }}
                             aria-label={`Remove ${file.name}`}
                           >
@@ -5910,18 +6082,21 @@ function AddTorrentModal({
                 enterKeyHint="done"
                 spellCheck={false}
                 value={magnet}
-                onChange={(event) => setMagnet(event.target.value)}
+                onChange={(event) => { invalidatePaste(); setMagnet(event.target.value); }}
                 placeholder="magnet:?xt=urn:btih:…"
                 autoFocus={!compact}
               />
             </label>
-            {navigator.clipboard?.readText && <button type="button" className="secondary-button paste-transfer-link" onClick={pasteLink}>Paste link</button>}
-            {pasteNotice && <span role="status">{pasteNotice}</span>}
-            <span id="magnet-hint" role="status">{existingMagnet
+            <span id="magnet-hint" className="link-hint" role="status">{existingMagnet
               ? `Already in your library: ${existingMagnet.name}`
+              : magnetPreview?.kind === 'url' ? 'This is a torrent URL. Use the URL tab.'
               : magnetPreview?.problem || (magnet.trim() && !validMagnet
                 ? 'Enter a magnet link containing a BitTorrent info-hash.'
                 : 'Deluge fetches the torrent metadata after you confirm.')}</span>
+            {magnetPreview?.kind === 'url' && !url.trim() && <button type="button" className="secondary-button paste-transfer-link"
+              onClick={() => reviewLink(magnetPreview)}>Use as torrent URL</button>}
+            {navigator.clipboard?.readText && <button type="button" className="secondary-button paste-transfer-link" onClick={pasteLink}>Paste link</button>}
+            {pasteNotice && <span role="status">{pasteNotice}</span>}
             {existingMagnet && <button type="button" className="secondary-button paste-transfer-link"
               onClick={() => onOpenExisting(existingMagnet)}>View existing torrent</button>}
             {magnetPreview?.kind === 'magnet' && !magnetPreview.problem && (
@@ -5949,16 +6124,19 @@ function AddTorrentModal({
                 aria-describedby="torrent-url-hint"
                 aria-invalid={Boolean(url.trim() && !validUrl)}
                 value={url}
-                onChange={(event) => setUrl(event.target.value)}
+                onChange={(event) => { invalidatePaste(); setUrl(event.target.value); }}
                 placeholder="https://example.com/file.torrent"
                 autoFocus={!compact}
               />
             </label>
+            <span id="torrent-url-hint" className="link-hint" role="status">{urlPreview?.kind === 'magnet'
+              ? 'This is a magnet link. Use the Magnet tab.'
+              : url.trim() && !validUrl ? 'Use a complete http:// or https:// torrent URL.'
+              : 'Use a direct link to a .torrent file.'}</span>
+            {urlPreview?.kind === 'magnet' && !magnet.trim() && <button type="button" className="secondary-button paste-transfer-link"
+              onClick={() => reviewLink(urlPreview)}>Use as magnet link</button>}
             {navigator.clipboard?.readText && <button type="button" className="secondary-button paste-transfer-link" onClick={pasteLink}>Paste link</button>}
             {pasteNotice && <span role="status">{pasteNotice}</span>}
-            <span id="torrent-url-hint" role="status">{url.trim() && !validUrl
-              ? 'Use a complete http:// or https:// torrent URL.'
-              : 'Use a direct link to a .torrent file.'}</span>
           </div>
         )}
         <div className="add-options" id="add-download-options" inert={busy} hidden={compact && !showOptions}>
@@ -6093,6 +6271,14 @@ function App({ pendingStartupTheme }) {
     const saved = localStorage.getItem('deck-filter');
     return ['active', 'downloading', 'seeding', 'paused'].includes(saved) ? saved : 'all';
   });
+  const [sort, setSort] = useState(() => {
+    try {
+      return selectedSort(JSON.parse(localStorage.getItem('deck-torrent-sort')), Object.keys(SORT_LABELS));
+    } catch { return initialSort('queue'); }
+  });
+  useEffect(() => {
+    localStorage.setItem('deck-torrent-sort', JSON.stringify(sort));
+  }, [sort]);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(new Set());
   const selectionHistory = useRef({ anchor: null, range: null });
@@ -6910,6 +7096,7 @@ function App({ pendingStartupTheme }) {
           )}
           <PanelContainer {...(theme === 'darkhand' ? { className: 'dh-panels' } : {})}>
             <TorrentTable
+              sort={sort} setSort={setSort}
               key={theme}
               mobile={mobileLayout}
               menuHash={menuHash}
@@ -7117,6 +7304,7 @@ function App({ pendingStartupTheme }) {
       )}
       {commandPaletteOpen && viewportOverlay(
         <CommandPalette
+          sort={sort} setSort={setSort}
           onClose={() => setCommandPaletteOpen(false)}
           onAdd={() => setAddFiles([])}
           onPreferences={openPreferences}

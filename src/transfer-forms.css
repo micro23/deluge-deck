@@ -133,6 +133,10 @@
 .transfer-review .payload-folder-toggle small { color: var(--muted); font: 11px 'DM Mono', monospace; }
 .transfer-review .review-bulk-actions button:disabled { opacity: .5; }
 .transfer-review .link-panel { min-height: 0; grid-template-columns: 22px minmax(0, 1fr); }
+.transfer-review .link-panel > span { overflow-wrap: anywhere; }
+.transfer-review .link-panel .link-hint { line-height: 1.4; }
+.transfer-review .magnet-preview strong { font-size: 13px; }
+.transfer-review .magnet-preview span { font-size: 12px; line-height: 1.4; }
 .transfer-review .paste-transfer-link { grid-column: 2; justify-self: start; min-height: 36px; margin-block: 5px; font-size: 12px; }
 .transfer-review .link-panel [aria-invalid="true"] { border-color: var(--danger); }
 .transfer-review .link-panel:has([aria-invalid="true"]) > span { color: var(--danger); }

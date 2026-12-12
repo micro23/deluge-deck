@@ -21,6 +21,7 @@
     "check": "vite build && node --check server/index.mjs && node --check server/hosted-layout-fixture.mjs",
     "verify:ui": "node scripts/verify-ui.mjs",
     "verify:layouts": "node scripts/verify-ui.mjs --layouts",
+    "review:themes": "node scripts/review-themes.mjs",
     "verify:performance": "node scripts/verify-performance.mjs",
     "verify:windowing": "node scripts/verify-windowing-and-themes.mjs",
     "verify:theme-shortcuts": "node scripts/verify-theme-shortcuts.mjs"

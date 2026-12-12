@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { chromiumOptions } from './chromium-options.mjs';
 import { THEMES, THEME_CATEGORIES } from '../src/app/themes.js';
 import { SPORTS_CLUBS, SPORTS_GROUPS } from '../src/app/sports-clubs.js';
 const ordered = THEME_CATEGORIES.flatMap(category => category.themes);
@@ -9,9 +10,59 @@ if (requested) assert.ok(requested.every(id => THEMES.some(([theme]) => theme ==
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(`${origin}/api/health`).then(r => r.json())).mode, 'demo');
-const browser = await chromium.launch({ channel:'chrome', headless:true });
+const browser = await chromium.launch(chromiumOptions);
 try {
-  for (const [width, height] of [[1600, 900], [1024, 600], [820, 580], [390, 844], [320, 568]]) {
+  // Include a 1280x720 desktop at an effective 200% zoom, plus the visible
+  // portion of a small phone while its keyboard is up.
+  for (const [width, height, scale, available] of [[1024,480,1,480], [600,320,1,320], [640,360,2,360], [320,568,1,283]]) {
+    const page = await browser.newPage({ viewport:{width,height}, deviceScaleFactor:scale, reducedMotion:'reduce' });
+    page.setDefaultTimeout(6500);
+    await page.addInitScript(({ height, available }) => {
+      localStorage.setItem('deck-theme', 'canadiens');
+      if (height !== available) Object.defineProperty(window, 'visualViewport', {
+        value:Object.assign(new EventTarget(), { height, offsetTop:0 }),
+      });
+    }, { height, available });
+    await page.goto(origin);
+    await page.getByRole('button', { name:/Choose color theme/ }).click();
+    const gallery = page.getByRole('dialog', { name:'Dashboard themes' });
+    const search = gallery.getByRole('searchbox');
+    const cards = gallery.locator('.theme-gallery-option');
+    await search.waitFor();
+    if (available < height) await page.evaluate(height => {
+      window.visualViewport.height = height;
+      window.visualViewport.dispatchEvent(new Event('resize'));
+    }, available);
+    // Container queries can reflow the heading a frame after the keyboard opens.
+    await page.waitForFunction(limit => {
+      const el = document.querySelector('.theme-gallery-dialog');
+      const list = el.querySelector('.theme-gallery-scroll');
+      const label = list.querySelector('.theme-gallery-caption strong').getBoundingClientRect();
+      return el.getBoundingClientRect().bottom <= limit + 1 && label.bottom <= list.getBoundingClientRect().bottom
+        && list.scrollWidth <= list.clientWidth + 1
+        && el.scrollWidth <= el.clientWidth + 1;
+    }, available);
+    for (const [term, expected] of [['New York Yankees','NY Yankees'], ["St. Patrick's",'St. Patrick’s'], ['Montréal Canadiens','Montreal Canadiens']]) {
+      await search.fill(term);
+      assert.deepEqual(await cards.evaluateAll(items => items.map(item => item.getAttribute('aria-label'))), [expected]);
+    }
+    await search.press('Enter');
+    assert.equal(await page.locator(':focus').getAttribute('aria-label'), 'Montreal Canadiens');
+    await page.keyboard.press('Escape');
+    assert.equal(await search.inputValue(), '');
+    assert.ok(await search.evaluate(el => document.activeElement === el));
+    await search.press('ArrowUp');
+    assert.equal(await page.locator(':focus').getAttribute('aria-label'), last[1]);
+    await search.fill('New York Yankees');
+    await search.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'yankees');
+    await gallery.waitFor({ state:'hidden' });
+    await page.close();
+  }
+  console.log('Verified full team names, punctuation, keyboard selection and short gallery viewports.');
+  const sizes = process.argv.includes('--smoke') ? [] : [[1600, 900], [1024, 600], [820, 580], [390, 844], [320, 568]];
+  for (const [width, height] of sizes) {
     const page = await browser.newPage({ viewport:{width,height}, reducedMotion:'reduce' });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -44,6 +95,13 @@ try {
     await gallery.getByText('No matching themes').waitFor();
     await gallery.getByRole('button', {name:'Clear filters'}).click();
     assert.equal(await cards.count(), THEMES.length);
+    await search.fill('no results');
+    await gallery.getByRole('button', {name:/Show current theme/}).click();
+    assert.equal(await cards.count(), THEMES.length);
+    assert.ok(await gallery.locator('.theme-gallery-option[aria-pressed="true"]').evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return document.activeElement === el && el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }), 'Show current theme resets filters and brings the active card into view');
     await cards.first().focus();
     const galleryPosition = () => page.locator(':focus').evaluate(button => {
       const rect = button.getBoundingClientRect();

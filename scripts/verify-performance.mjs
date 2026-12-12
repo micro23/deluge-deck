@@ -113,10 +113,18 @@ try {
         await page.evaluate(theme => { localStorage.setItem('deck-theme', theme); }, theme);
         await page.reload();
         await page.waitForFunction(() => document.querySelectorAll('tbody tr[data-virtual-index]').length > 0);
-        const visible = await page.locator('tbody tr[data-virtual-index]').count();
-        assert.ok(visible > 0 && visible < 100);
-        assert.equal(await page.locator(`.progress-wrap ${selector}`).count(), visible);
-        assert.equal(await page.locator('.progress-wrap svg').count(), visible);
+        // Measurement can change the mounted window between browser calls.
+        // Check every row and its ornament in one rendering frame.
+        const snapshot = await page.evaluate(selector => {
+          const rows = [...document.querySelectorAll('tbody tr[data-virtual-index]')];
+          return {
+            mounted: rows.length,
+            invalid: rows.filter(row => row.querySelectorAll('.progress-wrap svg').length !== 1 ||
+              !row.querySelector('.progress-wrap ' + selector)).map(row => row.dataset.virtualIndex),
+          };
+        }, selector);
+        assert.ok(snapshot.mounted > 0 && snapshot.mounted < 100);
+        assert.deepEqual(snapshot.invalid, [], theme + ' should render one matching meter per row');
       }
     }
     assert.deepEqual(errors, []);

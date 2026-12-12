@@ -63,9 +63,9 @@
 :root[data-theme="darkhand"][data-theme] body .torrent-name { font-size:12px!important; }
 :root[data-theme="darkhand"][data-theme] body .name-cell small { display:none!important; }
 :root[data-theme="darkhand"][data-theme] body .progress-track { height:20px!important; border:1px solid var(--line-strong); border-radius:6px!important; background:var(--bg)!important; }
-:root[data-theme="darkhand"][data-theme] body .progress-bar { border-radius:5px!important; background:repeating-linear-gradient(90deg,transparent 0 9px,#0f23365e 9px 10px),linear-gradient(90deg,#254e79,#4e8bc5)!important; box-shadow:inset 0 1px 0 #bddaff55!important; }
+:root[data-theme="darkhand"][data-theme] body .progress-bar { border-radius:5px!important; background:repeating-linear-gradient(90deg,transparent 0 9px,#0f23365e 9px 10px),linear-gradient(90deg,#254e79,#336da5)!important; box-shadow:inset 0 1px 0 #bddaff55!important; }
 :root[data-theme="darkhand"][data-theme] body .progress-wrap { position:relative; }
-:root[data-theme="darkhand"][data-theme] body .progress-wrap>span { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--text); font-size:11px!important; text-shadow:0 1px 2px #0e131b,0 0 3px #0e131b; }
+:root[data-theme="darkhand"][data-theme] body .progress-wrap>span { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#fff; font-size:11px!important; text-shadow:0 1px 2px #0e131b,0 0 3px #0e131b; }
 :root[data-theme="darkhand"][data-theme] body .rate-cell { font-variant-numeric:tabular-nums; color:var(--text)!important; }
 :root[data-theme="darkhand"][data-theme] body .dh-overview { display:grid; grid-template-columns:1fr 1fr; gap:16px; flex:none; order:2; }
 :root[data-theme="darkhand"][data-theme] body .dh-stats-above .dh-overview { order:-1; margin-top:80px; }
@@ -353,6 +353,9 @@
 }
 /* Match the mobile transfer list's portrait and short landscape breakpoints. */
 @media (max-width:760px), (max-width:950px) and (max-height:540px) {
+ /* The window scrolls the cards. An auto-overflow body incorrectly makes
+    the virtual list measure the full page as its viewport. */
+ :root[data-theme="darkhand"][data-theme] body { overflow:clip visible!important; }
  :root[data-theme="darkhand"][data-theme] body .app-shell.dh-dashboard { padding-inline:10px!important; }
  :root[data-theme="darkhand"][data-theme] body .dh-dashboard .main-content { margin-left:0!important; width:100%!important; }
  :root[data-theme="darkhand"][data-theme] body .dh-dashboard .sidebar { display:none!important; }

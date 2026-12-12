@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownSwarmCount, mapTorrents, sortTorrents } from '../src/app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownSwarmCount, mapTorrents, selectedSort, sortIdentity, sortTorrents } from '../src/app/torrent-model.js';
 
 test('identical polling feeds preserve snapshots even when hash enumeration changes', () => {
   const torrents = { a: { queue: 0, state: 'Paused', name: 'A' }, b: { queue: 1, state: 'Seeding', name: 'B' } };
@@ -200,4 +200,36 @@ test('duration filters use seconds and exclude unavailable ETAs', () => {
     assert.deepEqual(filterTorrents([active, {}], 'all', term), [active]);
   for (const term of ['seeded:1MB','uploaded:1GB/s','eta:15%','down:3h'])
     assert.deepEqual(filterTorrents([active, {}], 'all', term), []);
+});
+
+test('secondary sorts only resolve ties and live changes invalidate the right cached order', () => {
+  const primary = { key: 'state', direction: 1 };
+  const sort = { ...primary, thenBy: { key: 'download_payload_rate', direction: -1 } };
+  const first = { hash: 'a', state: 'Downloading', download_payload_rate: 12 };
+  const second = { hash: 'b', state: 'Downloading', download_payload_rate: 17 };
+  const third = { hash: 'c', state: 'Seeding', download_payload_rate: 40 };
+  const unknown = { hash: 'd', state: 'Downloading', download_payload_rate: -1 };
+  const input = [unknown, first, second, third];
+  const order = createTorrentSorter();
+  const ordered = order(input, sort);
+  assert.deepEqual(ordered, [second, first, unknown, third]);
+  assert.equal(order(input, { ...sort }), ordered);
+  const live = { ...first, download_payload_rate: 23 };
+  const next = [unknown, live, second, third];
+  assert.deepEqual(order(next, sort), [live, second, unknown, third]);
+  assert.deepEqual(order(next, { ...sort, thenBy: { ...sort.thenBy, direction: 1 } }), [second, live, unknown, third]);
+  assert.equal(order(next, primary)[0], unknown);
+  assert.notEqual(sortIdentity(primary), sortIdentity(sort));
+  assert.deepEqual(order([first, { ...second, download_payload_rate: 12 }], sort).map(t => t.hash), ['a','b']);
+});
+
+test('reading sort preferences drops invalid or duplicate secondary keys and keeps old settings', () => {
+  const keys = ['queue', 'state', 'name'];
+  const sort = { key: 'state', direction: -1 };
+  for (const thenBy of [null, sort, { key: 'unknown', direction: 1 }, { key: 'name', direction: 0 }])
+    assert.deepEqual(selectedSort({ ...sort, thenBy }, keys), sort);
+  assert.deepEqual(selectedSort(sort, keys), sort);
+  assert.deepEqual(selectedSort({ ...sort, thenBy: { key: 'name', direction: 1, thenBy: sort } }, keys),
+    { ...sort, thenBy: { key: 'name', direction: 1 } });
+  assert.deepEqual(selectedSort(null, keys), { key: 'queue', direction: 1 });
 });

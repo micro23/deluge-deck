@@ -82,3 +82,14 @@ test('all-column views balance narrow bands without stranding two fields on a th
   assert.equal(layout.resolvedColumnWidths.state, layout.resolvedColumnWidths.tracker);
   assert.ok(transferLayout(all, 570, preferred, {}).resolvedColumnWidths.ratio > 42);
 });
+
+test('the State divider protects Downloading between band transitions, even after a resize', () => {
+  for (const fields of [defaults, all, [...all.slice(0, 1), ...all.slice(2), 'state']]) {
+    for (let space = 390; space <= 990; space++) {
+      const layout = transferLayout(fields, space, preferred, {name:9000, state:20});
+      assert.ok(layout.resolvedColumnWidths.state >= 86, `State at ${space}px`);
+      assert.ok(layout.resizeColumn(fields.indexOf('state'), 0).state >= 86);
+      assert.ok(layout.resizeRoom >= space * .03 - .001);
+    }
+  }
+});

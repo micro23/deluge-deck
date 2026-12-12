@@ -9,13 +9,16 @@ function scrollParent(element) {
 }
 
 function revealControl(list, container, control) {
-  const rect = control.getBoundingClientRect();
   const bounds = container === window ? { top: 0, bottom: innerHeight } : container.getBoundingClientRect();
   const toolbar = list.closest('table')?.tHead?.querySelector('th') || list.closest('.app-shell')?.querySelector('.topbar');
   const top = Math.max(bounds.top, toolbar?.getBoundingClientRect().bottom ?? 0);
   const actions = list.closest('.app-shell')?.querySelector('.bulk-bar')?.getBoundingClientRect();
-  const overlapsActions = actions && rect.right > actions.left && rect.left < actions.right;
+  const row = control.closest('[data-virtual-index]')?.getBoundingClientRect();
+  const overlapsActions = actions && row && row.right > actions.left && row.left < actions.right;
   const bottom = overlapsActions ? Math.min(bounds.bottom, actions.top) : bounds.bottom;
+  // The checkbox may be unobstructed while the same row's rates are under
+  // the bulk actions. Reveal the full transfer whenever it fits.
+  const rect = row && row.height <= bottom - top ? row : control.getBoundingClientRect();
   const delta = rect.top < top ? rect.top - top : Math.max(0, rect.bottom - bottom);
   if (Math.abs(delta) > .5) container.scrollBy({ top: delta, behavior: 'instant' });
 }
@@ -26,7 +29,7 @@ export function rowControlSelector(control) {
   return '.torrent-open, .mobile-transfer-open';
 }
 
-export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, firstResult, enabled = true, estimate = 48, resetKey = '' }) {
+export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, firstResult, enabled = true, estimate = 48, resetKey = '', hasSelection = false }) {
   const active = enabled && items.length > 200;
   const heights = useRef(new Map());
   const rowObserver = useRef(null);
@@ -142,6 +145,32 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, first
     const current = new Set(items.map(item => item.hash));
     for (const hash of heights.current.keys()) if (!current.has(hash)) heights.current.delete(hash);
   }, [items]);
+
+  useLayoutEffect(() => {
+    const container = scrollRef?.current;
+    if (!enabled || !hasSelection || !container) return;
+    const actions = container.closest('.app-shell')?.querySelector('.bulk-bar');
+    if (!actions) return;
+    // Only the portion of the floating toolbar that covers the list needs a
+    // scroll gutter. It sits entirely below the list in some layouts.
+    const update = () => {
+      const bottom = Math.min(innerHeight, container.getBoundingClientRect().bottom);
+      const gap = Math.max(0, Math.ceil(bottom - actions.getBoundingClientRect().top));
+      container.style.setProperty('--selection-gutter', gap + 'px');
+    };
+    update();
+    const current = document.activeElement;
+    if (listRef.current?.contains(current)) revealControl(listRef.current, container, current);
+    const observer = new ResizeObserver(update);
+    observer.observe(actions);
+    observer.observe(container);
+    window.addEventListener('resize', update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+      container.style.removeProperty('--selection-gutter');
+    };
+  }, [enabled, hasSelection, scrollRef, listRef]);
 
   const focusInRow = (list, row, selector) => {
     const control = selector ? row.querySelector(selector) : row;

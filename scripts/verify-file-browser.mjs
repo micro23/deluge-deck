@@ -20,6 +20,7 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
   let failRead = true;
   let files = fixture.map(file => ({ ...file }));
   let ignoredIndex = null;
+  let holdPriority;
   const writes = [];
   let autoManaged = true;
   let acceptOptions = false;
@@ -67,6 +68,7 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
         file_progress: files.map(file => file.progress) } } });
     }
     if (method === 'core.set_torrent_options' && Array.isArray(params[1].file_priorities)) {
+      if (holdPriority) await holdPriority;
       writes.push([method, params]);
       files = files.map(file => file.index === ignoredIndex ? file : { ...file, priority: params[1].file_priorities[file.index] });
       return route.fulfill({ json: { result: null } });
@@ -137,8 +139,10 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     files[0] = { ...files[0], progress: 0.9999 };
     files[1] = { ...files[1], progress: 1 };
     const updateFiles = panel.getByRole('button', { name: 'Refresh file progress and priorities' });
-    await updateFiles.click();
+    const focused = control => control.evaluate(element => document.activeElement === element);
+    await updateFiles.press('Enter');
     await panel.getByText(/>99% complete/).waitFor();
+    assert.ok(await focused(updateFiles), 'Refreshing files preserves keyboard focus');
     await completion.selectOption('complete');
     assert.equal(await panel.locator('.file-row').count(), 1);
     await panel.getByText('Clip 02.mkv', { exact: true }).click();
@@ -159,7 +163,8 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await panel.getByRole('button', { name: /^Previous$/ }).click();
     await panel.getByText('Page 1 of 2', { exact: true }).waitFor();
     const folder = panel.getByRole('button', { name: 'Collapse Files', exact: true });
-    await folder.click();
+    await folder.press('Enter');
+    assert.ok(await focused(panel.getByRole('button', { name: 'Expand Files', exact: true })), 'Collapse keeps focus on the directory');
     assert.equal(await panel.getByText('Clip 01.mkv', { exact: true }).count(), 0);
     await search.fill('clip season one');
     assert.equal(await panel.locator('.file-row').count(), 2);
@@ -195,8 +200,11 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [7, 7, 5, 4]);
     await search.fill('clip 01');
     const scopedPriority = priorityResponse();
-    await panel.getByRole('button', { name: 'Skip matches in Files', exact: true }).click();
+    await panel.getByRole('button', { name: 'Skip matches in Files', exact: true }).press('Enter');
     await scopedPriority;
+    await panel.getByText('Skipped 1 file.', { exact: true }).waitFor();
+    assert.ok(await focused(panel.getByRole('button', { name: 'Download matches in Files', exact: true })),
+      'The same folder action remains focused after saving');
     assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [0, 7, 5, 4]);
     const restoreMatch = priorityResponse();
     await panel.getByRole('button', { name: 'Download matches in Files', exact: true }).click();
@@ -204,24 +212,53 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [4, 7, 5, 4]);
     await search.clear();
     const folderPriority = priorityResponse();
-    await panel.getByRole('button', { name: 'Skip folder Files', exact: true }).click();
+    let releasePriority;
+    holdPriority = new Promise(resolve => { releasePriority = resolve; });
+    try {
+      await panel.getByRole('button', { name: 'Skip folder Files', exact: true }).press('Enter');
+      await panel.getByRole('button', { name: 'Expand Files', exact: true }).press('Enter');
+    } finally {
+      holdPriority = null;
+      releasePriority();
+    }
     await folderPriority;
     assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 4), [0, 0, 5, 4]);
     await page.waitForFunction(() => document.querySelector('[aria-label="Priority for Files2/Leave intact.txt"]')?.value === '7');
+    await panel.getByText('Skipped 2 files.', { exact: true }).waitFor();
+    assert.ok(await focused(folder), 'Saving must not steal focus after the user has moved to a folder');
+    await folder.press('Enter');
     const filter = panel.getByRole('combobox', { name: 'Filter torrent files' });
     await filter.selectOption('skipped');
     assert.equal(await panel.locator('.file-row').count(), 2);
     assert.equal(await panel.getByText('Leave intact.txt').count(), 0);
     await panel.getByRole('button', { name: 'Select matches', exact: true }).click();
     ignoredIndex = 0;
-    await page.getByLabel('Priority for selected files', { exact: true }).selectOption('4');
+    const bulkPriority = page.getByLabel('Priority for selected files', { exact: true });
+    await bulkPriority.focus();
+    await bulkPriority.selectOption('4');
     await panel.getByRole('alert').getByText(/did not apply.*1 file/).waitFor();
+    assert.ok(await focused(bulkPriority), 'Failed updates return to the bulk control for retry');
     assert.equal(await panel.locator('.file-row').count(), 1);
     await page.getByText('1 selected', { exact: false }).waitFor();
     ignoredIndex = null;
     await page.getByLabel('Priority for selected files', { exact: true }).selectOption('7');
     await panel.getByText('Updated 1 file.', { exact: true }).waitFor();
+    assert.ok(await focused(filter), 'The filter receives focus when no selected rows remain');
     assert.deepEqual(writes.at(-1)[1][1].file_priorities.slice(0, 2), [7, 4], 'Retry affects only the skipped file still visible');
+    await filter.selectOption('all');
+    await panel.getByRole('button', { name: 'Skip folder Files', exact: true }).click();
+    await panel.getByText('Skipped 2 files.', { exact: true }).waitFor();
+    await filter.selectOption('skipped');
+    const wanted = panel.getByRole('button', { name: 'Download file', exact: true });
+    await wanted.first().press('Enter');
+    await panel.getByText('Updated 1 file.', { exact: true }).waitFor();
+    assert.equal(await wanted.count(), 1);
+    assert.ok(await focused(wanted), 'When a file leaves the filter, focus follows the next visible file action');
+    const lastPriority = panel.getByLabel('Priority for Files/Season One/Clip 02.mkv', { exact: true });
+    await lastPriority.focus();
+    await lastPriority.selectOption('4');
+    await panel.getByText('No skipped files.', { exact: true }).waitFor();
+    assert.ok(await focused(filter), 'Empty results retain keyboard access to the filter');
     await filter.selectOption('all');
     await panel.getByRole('button', { name: 'Skip folder Files', exact: true }).click();
     await panel.getByText('Skipped 2 files.', { exact: true }).waitFor();

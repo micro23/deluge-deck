@@ -68,9 +68,7 @@ export function transferLayout(columns, space, preferred, saved) {
     if (index === 0) return stacked ? 128 : 164;
     const width = Math.max(...keys.map(key => readableWidths[key]));
     if (!stacked) return width;
-    // Allow for shrinking floors on the tightest tablet panes without
-    // splitting "Downloading" or reducing the percentage to a sliver.
-    if (keys.includes('state')) return space < 500 ? 116 : 98;
+    if (keys.includes('state')) return readableWidths.state;
     return Math.min(width, 86);
   });
   const weights = groups.map((keys, index) => {
@@ -80,8 +78,15 @@ export function transferLayout(columns, space, preferred, saved) {
     if (index === 0) return Math.max(340, Math.min(preferred.name, stacked ? 360 : 490));
     return Math.max(...keys.map(key => Math.min(preferred[key], readableWidths[key] * 1.4)));
   });
-  const widths = fitColumnWidths(weights, space, minimums);
   const limits = columnWidthFloors(minimums, space);
+  // Every band can put a differently sized field under the State divider.
+  // When scaling those floors would split "Downloading", use some of the
+  // resize allowance to keep the word intact. Leave 3% for the dividers.
+  const state = groups.findIndex(keys => keys.includes('state'));
+  if (state >= 0 && limits[state] < 86) {
+    limits[state] = Math.min(86, limits[state] + space * .05);
+  }
+  const widths = distributeWidths(weights, space, limits);
   const byKey = values => Object.fromEntries(columns.map((key, i) => [key, values[positions[i]]]));
   return {
     bands, widths,

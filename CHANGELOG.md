@@ -1,5 +1,11 @@
 ## 1.0.119 — live library filters, safer batch actions and smoother updates
 
+- Sort by two fields on desktop or phone. Shift-click a different heading to order ties, or type `sort` in Find torrents and commands to choose both fields and directions.
+- Search themes by full team name, jump to the selected theme, and browse previews with the phone keyboard open. Torrent details wrap long paths and tracker messages, offer copy controls, and preserve rename drafts if another client changes the name.
+- The companion checks cached compressed files after an upgrade or rollback so an old copy cannot replace the updated dashboard.
+- Keep “Downloading” on one line when all columns are enabled and improve contrast behind Darkhand’s progress labels. Reopening a tab during an unfinished refresh no longer risks a 30-second wait for the next update.
+- Keyboard focus follows file priority changes and the Add Torrent review list. A late clipboard response leaves a newer typed link alone.
+- Jump to the end of the library without hiding the last transfer behind bulk controls. Darkhand on phones now scrolls to the focused row even with thousands of torrents.
 - Choose Essentials, Downloading, Seeding or All columns and undo a preset without losing your layout. Drag a divider to preview a width, release to save or press Escape to cancel. Fixed overlapping search and session controls on Forest and short desktop windows.
 - Click a speed heading to see the fastest transfers first. Open Find torrents and commands for live filters or combine terms such as `name:"live set" -demo`, `state:downloading eta:<15m` and `seeded:>7d uploaded:>=1GB`. Missing rates stay distinct from zero. Nearly complete transfers no longer read as 100%.
 - Tracker badges now use local initials. Fetching icons directly from tracker sites is an optional browser setting in Choose columns. Deck no longer sends tracker domains to a third-party icon service.

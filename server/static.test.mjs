@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer, get } from 'node:http';
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { after, before, test } from 'node:test';
@@ -72,4 +72,82 @@ test('static routes support fresh source files, cached bundles and extensionless
   assert.equal((await request('/', { 'if-modified-since': html.headers['last-modified'] })).status, 304);
   assert.equal((await request('/themes/missing', {})).status, 404);
   assert.equal((await request('/.encoded/deck-themes.json.br', {})).status, 404);
+});
+
+test('replacing a stable URL with the same size and modification time invalidates its validator', async () => {
+  const file = path.join(dir, 'release.json');
+  const modified = new Date('2025-07-01T12:00:00Z');
+  await writeFile(file, '{"build":1}');
+  await utimes(file, modified, modified);
+  const before = await request('/release.json');
+  await writeFile(file + '.new', '{"build":2}');
+  await utimes(file + '.new', modified, modified);
+  await rename(file + '.new', file);
+  const validators = { 'if-none-match': before.headers.etag, 'if-modified-since': before.headers['last-modified'] };
+  const head = await request('/release.json', validators, 'HEAD');
+  assert.equal(head.status, 200);
+  assert.equal(head.body.length, 0);
+  assert.notEqual(head.headers.etag, before.headers.etag);
+  const after = await request('/release.json', validators);
+  assert.equal(after.headers.etag, head.headers.etag);
+  assert.equal(after.body.toString(), '{"build":2}');
+  assert.equal((await request('/release.json', { 'if-none-match': after.headers.etag }, 'HEAD')).status, 304);
+});
+
+test('a rollback to an older source cannot serve the previous build’s gzip or Brotli files', async () => {
+  const name = 'rollback.json';
+  const file = path.join(dir, name);
+  const rolledBack = JSON.stringify({ text: 'Older dashboard '.repeat(700) });
+  await writeFile(file, manifest);
+  await compressCompanionAssets().writeBundle({ dir }, { [name]: true });
+  const headers = { 'accept-encoding': 'br, gzip' };
+  const before = await request('/' + name, headers);
+  assert.equal(before.headers['content-encoding'], 'br');
+  await writeFile(file + '.new', rolledBack);
+  const older = new Date('2024-01-01T00:00:00Z');
+  await utimes(file + '.new', older, older);
+  await rename(file + '.new', file);
+  const after = await request('/' + name, headers);
+  assert.equal(after.headers['content-encoding'], undefined);
+  assert.equal(after.body.toString(), rolledBack);
+  const excluded = await request('/' + name, { 'accept-encoding': 'gzip, br, identity;q=0' }, 'HEAD');
+  assert.equal(excluded.status, 406);
+  assert.equal(excluded.body.length, 0);
+  await compressCompanionAssets().writeBundle({ dir }, { [name]: true });
+  const regenerated = await request('/' + name, headers);
+  assert.deepEqual(brotliDecompressSync(regenerated.body), after.body);
+});
+
+test('only content-addressed assets and theme packs receive immutable caching', async () => {
+  await mkdir(path.join(dir, 'themes'), { recursive: true });
+  for (const [name, immutable] of [['assets/dashboard.js', false], ['themes/forest.json', false],
+    ['themes/forest-abcdef012345.json', true], ['assets/logo-5xYy0-8_.svg', true]]) {
+    await writeFile(path.join(dir, name), 'fixture');
+    const response = await request('/' + name, {}, 'HEAD');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['cache-control'].includes('immutable'), immutable, name);
+    assert.equal(response.headers.vary, 'Accept-Encoding');
+  }
+});
+
+test('a replaced compressed representation falls back to a valid encoding and can recover', async () => {
+  const name = 'styles.css';
+  const url = '/' + name;
+  const headers = { 'accept-encoding': 'br, gzip' };
+  await writeFile(path.join(dir, name), '.deck { display: flex }\n'.repeat(100));
+  await compressCompanionAssets().writeBundle({ dir }, { [name]: true });
+  const [first, second] = await Promise.all([request(url, headers), request(url, headers)]);
+  assert.equal(first.headers['content-encoding'], 'br');
+  assert.deepEqual(second.body, first.body);
+  const broken = path.join(dir, '.encoded', name + '.br');
+  await writeFile(broken, 'broken');
+  const conditional = { ...headers, 'if-none-match': first.headers.etag };
+  const head = await request(url, conditional, 'HEAD');
+  const fallback = await request(url, conditional);
+  assert.equal(head.status, 200);
+  assert.equal(head.headers['content-encoding'], 'gzip');
+  assert.equal(head.headers['content-length'], String(fallback.body.length));
+  assert.deepEqual(gunzipSync(fallback.body), brotliDecompressSync(first.body));
+  await compressCompanionAssets().writeBundle({ dir }, { [name]: true });
+  assert.equal((await request(url, conditional)).status, 304);
 });
