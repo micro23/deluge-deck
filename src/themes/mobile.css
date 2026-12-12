@@ -52,8 +52,11 @@
     font-size:15px;
     line-height:1.35;
   }
-  :root[data-theme="halloween"] body .mobile-transfer .mobile-transfer-rates > span {
-    font-family:system-ui,sans-serif!important;
+  /* The Linux system UI font can be wider than the space for two four-digit
+     rates and a three-digit day count. Use metrically compatible faces for
+     these values. Terminal already supplies its own compact digit face. */
+  :root[data-theme]:not([data-theme="terminal"]) body .mobile-transfer .mobile-transfer-rates > span {
+    font-family:Arial,"Liberation Sans",sans-serif!important;
     letter-spacing:normal;
     font-variant-numeric:tabular-nums;
   }
