@@ -8,6 +8,25 @@ const pageSize = 50;
 const peerColumns = ['Address', 'Client', 'Country', 'Progress', 'Download', 'Upload'];
 const trackerColumns = ['Tracker', 'Tier'];
 
+function NetworkPages({ label, page, pages, onChange }) {
+  const picker = useRef(null);
+  const move = (event, next) => {
+    // The arrow just used becomes disabled at either end. Keep keyboard
+    // focus in the pager rather than dropping it onto the document.
+    if (event.detail === 0 && (next === 0 || next === pages - 1)) picker.current.focus({ preventScroll:true });
+    onChange(next);
+  };
+  return <nav className="file-pagination network-pages" aria-label={`${label} pages`}>
+    <button className="secondary-button small" disabled={page === 0} onClick={event => move(event, page - 1)}>Previous</button>
+    <select ref={picker} aria-label={`${label} page`} value={page} onChange={event => onChange(Number(event.target.value))}>
+      {Array.from({ length:pages }, (_, index) =>
+        <option key={index} value={index}>{index + 1} of {pages}</option>)}
+    </select>
+    <button className="secondary-button small" disabled={page === pages - 1} onClick={event => move(event, page + 1)}>Next</button>
+    <span className="deck-visually-hidden" role="status">Page {page + 1} of {pages}</span>
+  </nav>;
+}
+
 export function TorrentNetworkDetails({ hash, kind }) {
   const peers = kind === 'peers';
   const columns = peers ? peerColumns : trackerColumns;
@@ -19,6 +38,8 @@ export function TorrentNetworkDetails({ hash, kind }) {
   const [descending, setDescending] = useState(false);
   const [page, setPage] = useState(0);
   const poll = useRef(null);
+  const keyboardRetry = useRef(null);
+  const search = useRef(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -28,6 +49,9 @@ export function TorrentNetworkDetails({ hash, kind }) {
         const result = await rpc('web.get_torrent_status', [hash, [kind]], { signal });
         if (signal.aborted) return;
         if (!Array.isArray(result?.[kind])) throw new Error(`Deluge did not return ${kind}.`);
+        // A successful retry removes its button. Keep keyboard users in this
+        // panel unless they have moved to another control during the request.
+        if (document.activeElement !== keyboardRetry.current) keyboardRetry.current = null;
         setRows(networkRows(result[kind], kind));
         setError('');
       } catch (reason) {
@@ -47,6 +71,11 @@ export function TorrentNetworkDetails({ hash, kind }) {
     };
   }, [hash, kind]);
 
+  useEffect(() => {
+    if (keyboardRetry.current && document.activeElement === document.body) search.current?.focus({ preventScroll:true });
+    keyboardRetry.current = null;
+  }, [rows]);
+
   const filtered = useMemo(() => networkView(rows || [], { query, activeOnly, column, descending }),
     [rows, query, activeOnly, column, descending]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -64,7 +93,7 @@ export function TorrentNetworkDetails({ hash, kind }) {
     {rows !== null && <div className="network-controls">
       <label className="files-search network-search">
         <Search size={15} aria-hidden="true" />
-        <input type="search" value={query} aria-label={`Search ${kind}`}
+        <input ref={search} type="search" value={query} aria-label={`Search ${kind}`}
           placeholder={peers ? 'Address, client or country…' : 'Find a tracker…'}
           onChange={event => editSearch(event.target.value)}
           data-local-escape={query ? true : undefined}
@@ -102,18 +131,17 @@ export function TorrentNetworkDetails({ hash, kind }) {
     </div>}
     {error && <div className="file-action-error" role="alert">
       <span>{error}{rows !== null && ' Showing the last available update.'}</span>
-      <button className="secondary-button small" onClick={() => poll.current?.wake()}>Retry {kind}</button>
+      <button className="secondary-button small" onClick={event => {
+        keyboardRetry.current = event.detail === 0 ? event.currentTarget : null;
+        poll.current?.wake();
+      }}>Retry {kind}</button>
     </div>}
     <div className="network-results">
       <span role="status">{rows === null ? (error ? '' : `Loading ${kind}…`)
         : !rows.length ? `No ${kind} reported by Deluge.`
         : !filtered.length ? `No matching ${kind}.`
         : query.trim() || activeOnly ? `${filtered.length} of ${count(rows.length)}` : count(rows.length)}</span>
-      {pageCount > 1 && <nav className="file-pagination" aria-label={`${peers ? 'Peer' : 'Tracker'} pages`}>
-        <button className="secondary-button small" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
-        <span role="status">Page {currentPage + 1} of {pageCount}</span>
-        <button className="secondary-button small" disabled={currentPage + 1 === pageCount} onClick={() => setPage(currentPage + 1)}>Next</button>
-      </nav>}
+      {pageCount > 1 && <NetworkPages label={peers ? 'Peer' : 'Tracker'} page={currentPage} pages={pageCount} onChange={setPage} />}
     </div>
     {filtered.length > 0 && <div className="dh-network-scroll"><table className={peers ? 'network-peers' : 'network-trackers'} aria-label={peers ? 'Connected peers' : 'Trackers'}>
       <thead><tr>{columns.map((label, index) => <th key={label} scope="col"

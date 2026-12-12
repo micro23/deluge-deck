@@ -6,6 +6,8 @@ Press **/** to focus the library search. Choose **All torrents** and enter `is:t
 
 For the same view from any library filter, open **Find torrents and commands** with Ctrl+K or ⌘K and choose **Transferring now**. Use the keyboard button in the search field on a phone. Choosing a live filter searches the whole library.
 
+When the command palette previews matching torrents, press **Ctrl+Enter** or **⌘Enter** to see all matches in the library. Arrow keys move through commands, search tips and transfer results in the order they appear.
+
 | What you want to see | Search |
 | --- | --- |
 | Downloads moving at 1 MiB/s or faster | `down:>=1MiB/s` |
@@ -40,11 +42,19 @@ To group by state and show the fastest downloads first within each group, click 
 
 Open a torrent’s actions to see its current queue position. The first torrent is number 1. Top and Up are disabled there. A torrent outside the queue has no position to change. The message after a move shows the position Deluge reports, even if it stayed the same. Sorting by a different column only changes the order on screen.
 
+## Find a busy peer or tracker
+
+Open a torrent and choose **Peers**. Turn on **Active only** to hide idle peers, then sort by **Download** or **Upload** to put the fastest connections first. Search by address, client or country to narrow the list.
+
+**Trackers** has its own search and sort controls. Both lists show up to 50 entries per page. Use the page picker between **Previous** and **Next** to jump directly to a page. If a refresh fails, Deck labels the previous results so you know the numbers may be out of date.
+
 ## Retry a batch
 
 When Deluge confirms only some adds, those torrents leave the review list. Explicitly rejected items stay selected. If the reply is incomplete or interrupted, Deck unchecks every unconfirmed item and keeps its file choices. Check your library before using **Include torrent** to try again.
 
 ## Check a selection before acting
+
+Select several transfers to see their total size and combined download and upload speeds. The rates include selected transfers outside the visible area and update with the library. A dash means a selected transfer is missing that rate. A reported zero appears as **0 B/s**.
 
 Use the down arrow from search to reach the first result. Hold Shift while moving through the list to extend a selection. Ctrl+A or ⌘A on a focused row selects the entire filtered result, including rows outside the visible window. Confirm the selected count and size in the action bar. Escape clears the selection when a row has focus.
 

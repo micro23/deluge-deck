@@ -20,6 +20,7 @@ async function samples(page) {
       '.table-shell .sort-button', '.table-state-label', '.torrent-name strong',
       'td.rate-cell', '.progress-wrap > span', '.mobile-transfer-rates > span',
       '.mobile-transfer-meta > span', '.mobile-transfer-name',
+      '.bulk-rates > span', '.bulk-clear > span', '#bulk-size', '.bulk-actions button',
     ].join(','))) {
       const style = getComputedStyle(el);
       let opacity = 1;

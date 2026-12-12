@@ -20,6 +20,8 @@
   --core-rail-shadow: 0 2px 12px #34523a27;
 }
 
+:root[data-theme="st-patricks"] body .bulk-summary .bulk-clear > span { color:var(--st-emerald); }
+
 :root[data-theme="st-patricks"] body .sidebar {
   background:
     linear-gradient(90deg, #57704b25 0 3px, transparent 3px calc(100% - 4px), #fdf8e6 100%),

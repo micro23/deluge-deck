@@ -63,7 +63,7 @@ import {
 } from '../server/hosted-contracts.mjs';
 import { rowControlSelector, useWindowedRows } from './app/useWindowedRows.js';
 import { prepareTheme, activateTheme, loadThemeGallery, activateBaseStyles } from './app/theme-loader.js';
-import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownQuantity, knownSwarmCount, mapTorrents, queueRank, selectedSort, sortIdentity } from './app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownQuantity, knownSwarmCount, mapTorrents, queueRank, selectedSort, selectedTransferTotals, sortIdentity } from './app/torrent-model.js';
 import { api, pluginMode, rememberHostedDaemon, rpc } from './app/api.js';
 import { readDroppedTransferLink, readTransferLink } from './app/transfer-link.js';
 import { browseFiles, buildFileTree, filesFromSnapshot, fileProgressLabel, matchesFileFilter, refreshedSelection, changeFilePriorities, displayFilePriority, isEntryName, planFileRename, reconcileFilePriorities, topLevelRenameTarget } from './app/file-tree.js';
@@ -2880,6 +2880,7 @@ function CommandPalette({
   compactDashboard, toggleDashboard,
   sort, setSort,
   onClose,
+  onRun: run,
   onAdd,
   onPreferences,
   onRefresh,
@@ -2915,6 +2916,7 @@ function CommandPalette({
       .map(item => ({ ...item, count: filterTorrents(torrents, 'all', item.query).length }));
   }, [search, torrents]);
   const previewCount = 8;
+  const paletteChoices = '.command-list button, .command-list summary';
   const commands = [
     ['Add torrent', onAdd, Plus],
     ['Open Preferences', onPreferences, Settings2],
@@ -2929,10 +2931,6 @@ function CommandPalette({
       [`Remove ${target}…`, () => onSelectionAction('remove'), Trash2],
     ] : []),
   ].filter(([label, , , keywords = '']) => terms.every(term => (label.toLowerCase() + ' ' + keywords).includes(term)));
-  const run = (action) => {
-    onClose();
-    action();
-  };
   return (
     <div
       className="modal-backdrop command-backdrop"
@@ -2945,7 +2943,7 @@ function CommandPalette({
         aria-modal="true"
         aria-label="Command palette"
         onKeyDown={event => {
-          if (event.target.tagName !== 'SELECT') navigateActionButtons(event, '.command-list button');
+          if (event.target.tagName !== 'SELECT') navigateActionButtons(event, paletteChoices);
         }}
       >
         <div className="command-search">
@@ -2956,14 +2954,20 @@ function CommandPalette({
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                const first = paletteRef.current.querySelector('.command-list button, .library-sort[open] select');
-                if (first?.tagName === 'SELECT') first.focus();
+                if (event.ctrlKey || event.metaKey) {
+                  if (matches.length) run(() => onShowMatches(search));
+                  return;
+                }
+                const first = paletteRef.current.querySelector(paletteChoices);
+                const sortField = first?.closest('.library-sort[open]')?.querySelector('select');
+                if (sortField) sortField.focus();
                 else first?.click();
               }
             }}
             placeholder="Find or run…"
             dir="auto"
             aria-label="Command search"
+            aria-keyshortcuts={matches.length ? 'Control+Enter Meta+Enter' : undefined}
           />
           <button className="icon-button" onClick={onClose} aria-label="Close command palette"><X size={16} /></button>
         </div>
@@ -3033,6 +3037,7 @@ function CommandPalette({
         </div>
         <div className="command-hint">
           <kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>Enter</kbd> run · <kbd>Esc</kbd> close
+          {matches.length > 0 && <> · <kbd>Ctrl/⌘+Enter</kbd> show in library</>}
         </div>
       </section>
     </div>
@@ -3835,22 +3840,26 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
   );
 }
 function SelectionSummary({ torrents, selected, onClear, busy }) {
-  const total = useMemo(() => {
-    let bytes = 0;
-    for (const torrent of torrents) {
-      if (!selected.has(torrent.hash)) continue;
-      if (!Number.isFinite(torrent.total_size) || torrent.total_size < 0) return null;
-      bytes += torrent.total_size;
-    }
-    return formatBytes(bytes);
-  }, [torrents, selected]);
+  const { bytes, down, up } = useMemo(() => selectedTransferTotals(torrents, selected), [torrents, selected]);
   return <div className="bulk-summary">
     <button type="button" className="bulk-count bulk-clear"
       aria-label={`Clear selection of ${selected.size} ${selected.size === 1 ? 'torrent' : 'torrents'}`}
       title="Clear selection" disabled={busy} onClick={onClear}>
       <span>{selected.size} selected</span><X size={15} aria-hidden="true" />
     </button>
-    <span id="bulk-size" role="status">{total ? `${total} total` : 'Size unavailable'}</span>
+    <span id="bulk-size" role="status">{bytes === null ? 'Size unavailable' : `${formatBytes(bytes)} total`}</span>
+    <div className="bulk-rates" role="group" aria-label="Selected transfer speeds">
+      <span title="Combined download speed">
+        <ArrowDown size={14} aria-hidden="true" />
+        <span className="deck-visually-hidden">Download {down === null && 'speed unavailable'}</span>
+        {down === null ? '—' : `${formatBytes(down)}/s`}
+      </span>
+      <span title="Combined upload speed">
+        <ArrowUp size={14} aria-hidden="true" />
+        <span className="deck-visually-hidden">Upload {up === null && 'speed unavailable'}</span>
+        {up === null ? '—' : `${formatBytes(up)}/s`}
+      </span>
+    </div>
   </div>;
 }
 function RemoveModal({ targets, names, onClose, onRemove, onModalState }) {
@@ -6310,7 +6319,15 @@ function App({ pendingStartupTheme }) {
   };
   const restoreDashboard = compactDashboard ? () => changeDashboard(false) : undefined;
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const commandOrigin = useRef(null);
   const openCommands = () => {
+    const control = document.activeElement;
+    const row = control?.closest('[data-virtual-hash]');
+    commandOrigin.current = row && {
+      hash: row.dataset.virtualHash,
+      index: Number(row.dataset.virtualIndex),
+      selector: rowControlSelector(control),
+    };
     signalPopover('command');
     setMenuTorrent(null);
     setCommandPaletteOpen(true);
@@ -7384,7 +7401,17 @@ function App({ pendingStartupTheme }) {
         <CommandPalette
           compactDashboard={compactDashboard} toggleDashboard={() => changeDashboard(!compactDashboard)}
           sort={sort} setSort={setSort}
-          onClose={() => setCommandPaletteOpen(false)}
+          onClose={() => {
+            // Sorting or a live update can move the opener out of the mounted rows.
+            const source = commandOrigin.current;
+            if (source) libraryFocus.current = filtered.some(item => item.hash === source.hash)
+              ? source : { index: source.index, selector: source.selector };
+            setCommandPaletteOpen(false);
+          }}
+          onRun={action => {
+            setCommandPaletteOpen(false);
+            action();
+          }}
           onAdd={() => setAddFiles([])}
           onPreferences={openPreferences}
           onRefresh={refresh}

@@ -51,6 +51,7 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
       }
       if (kind === 'trackers') return route.fulfill({ json: { result: { trackers: [
         { url: 'https://tracker.example.test/private-fixture/announce', tier: '0' },
+        ...Array.from({ length:100 }, (_, i) => ({ url:`udp://mirror${i + 1}.example.test:6969/announce`, tier:i + 1 })),
       ] } } });
     }
     if (method === 'core.get_torrent_status') {
@@ -365,11 +366,29 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     assert.equal(networkReads, 0, 'Network panels load on demand');
     await page.getByRole('tab', { name: 'peers', exact: true }).click();
     const peers = page.getByRole('tabpanel', { name: 'peers', exact: true });
-    await peers.getByRole('button', { name: 'Retry peers' }).click();
+    await peers.getByRole('button', { name: 'Retry peers' }).press('Enter');
     await peers.getByText('507 peers', { exact: true }).waitFor();
+    const peerSearch = peers.getByRole('searchbox', { name: 'Search peers' });
+    await peers.locator('.network-search input:focus').waitFor();
     assert.equal(await peers.locator('tbody tr').count(), 50);
     await peers.getByRole('button', { name: 'Next' }).click();
     await peers.getByText('Page 2 of 11', { exact: true }).waitFor();
+    const peerPage = peers.getByRole('combobox', { name: 'Peer page', exact: true });
+    if (width <= 760 || height < 500) {
+      assert.ok(await peers.locator('select').evaluateAll(nodes => nodes.every(el => el.getBoundingClientRect().height >= 40)),
+        'Native sort and page selectors must remain large enough for touch');
+    }
+    assert.equal(await peerPage.inputValue(), '1');
+    await peerPage.selectOption('9');
+    await peers.getByRole('button', { name: 'Next' }).press('Enter');
+    assert.equal(await peerPage.inputValue(), '10');
+    assert.ok(await peerPage.evaluate(el => el === document.activeElement), 'Keyboard stays in the pager when Next becomes disabled');
+    assert.equal(await peers.locator('tbody tr').count(), 7);
+    assert.match(await peers.locator('tbody tr').last().textContent(), /Needle Client/);
+    await peerPage.selectOption('1');
+    await peers.getByRole('button', { name: 'Previous' }).press('Enter');
+    assert.ok(await peerPage.evaluate(el => el === document.activeElement), 'Keyboard stays in the pager when Previous becomes disabled');
+    await peerPage.selectOption('10');
     assert.ok(await peers.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Peer data fits the drawer');
     const peerSort = peers.getByRole('combobox', { name: 'Sort peers by' });
     await peerSort.selectOption({ label: 'Download' });
@@ -386,7 +405,6 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await peerSort.selectOption('-1');
     assert.ok((await topPeer.textContent()).includes(':5000'));
     if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({ path: `${process.env.DECK_FILE_SCREENSHOTS}/peers-${theme}-${width}.png` });
-    const peerSearch = peers.getByRole('searchbox', { name: 'Search peers' });
     await peerSearch.fill('Needle GB');
     await peers.getByRole('cell', { name: '[2001:db8::1]:5506', exact: true }).waitFor();
     assert.equal(await peers.locator('tbody tr').count(), 1, 'Matches beyond the first 500 are accessible');
@@ -396,6 +414,9 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     const trackers = page.getByRole('tabpanel', { name: 'trackers', exact: true });
     await trackers.getByRole('cell', { name: 'tracker.example.test', exact: true }).waitFor();
     await trackers.getByRole('cell', { name: '0', exact: true }).waitFor();
+    await trackers.getByRole('combobox', { name: 'Tracker page', exact:true }).selectOption('2');
+    await trackers.getByRole('cell', { name: 'mirror100.example.test', exact:true }).waitFor();
+    assert.equal(await trackers.locator('tbody tr').count(), 1);
     await trackers.getByRole('searchbox').fill('private-fixture');
     await trackers.getByText('No matching trackers.').waitFor();
     await page.getByRole('tab', { name: 'files', exact: true }).click();

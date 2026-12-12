@@ -240,9 +240,19 @@ try {
     await page.keyboard.press('Shift+End');
     assert.equal(await page.locator('.bulk-count').innerText(), '3 selected');
     assert.equal(await page.locator('#bulk-size').innerText(), '2.9 KB total');
+    const rates = page.getByRole('group', {name:'Selected transfer speeds'});
+    assert.match(await rates.getByTitle('Combined download speed').textContent(), /speed unavailable/);
+    for (const [index, torrent] of Object.entries(torrents)) {
+      torrent.download_payload_rate = (Number(index) + 1) * 1024;
+      torrent.upload_payload_rate = 0;
+    }
+    await page.waitForFunction(() =>
+      document.querySelector('.bulk-rates > span')?.textContent === 'Download 6.0 KB/s');
+    assert.equal(await rates.getByTitle('Combined upload speed').textContent(), 'Upload 0 B/s');
     await page.keyboard.press('Shift+ArrowUp');
     assert.equal(await page.locator('.bulk-count').innerText(), '2 selected');
     assert.equal(await page.locator('#bulk-size').innerText(), '2.0 KB total');
+    assert.equal(await rates.getByTitle('Combined download speed').textContent(), 'Download 3.0 KB/s');
     assert.ok(await rowButtons.nth(1).evaluate(button => button === document.activeElement));
     await page.keyboard.press('Control+k');
     const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });

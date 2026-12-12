@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { launchVerificationBrowser } from './verification-browser.mjs';
 import { settleLibrary } from './settle-library.mjs';
+import { selectionFits } from './selection-fits.mjs';
+import { formatBytes } from '../server/hosted-contracts.mjs';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(origin + '/api/health').then(r => r.json())).mode, 'demo');
@@ -22,11 +24,24 @@ try {
     await page.route('**/api/torrents', route => route.fulfill({body, contentType:'application/json'}));
     await page.goto(origin);
     await page.locator('tr[data-virtual-index="0"] input').check();
-    for (const [width,height] of [[1280,800],[820,620],[390,840],[820,380]]) {
+    const rates = page.getByRole('group', {name:'Selected transfer speeds'});
+    assert.equal(await rates.getByTitle('Combined download speed').textContent(), 'Download 7.9 MB/s');
+    assert.equal(await rates.getByTitle('Combined upload speed').textContent(), 'Upload 47.8 KB/s');
+    await page.locator('.torrent-open').first().press('Control+a');
+    await page.getByRole('button', { name:'Clear selection of ' + count + ' torrents' }).waitFor();
+    assert.equal(await rates.getByTitle('Combined download speed').textContent(),
+      'Download ' + formatBytes(8238904 * count) + '/s');
+    assert.equal(await rates.getByTitle('Combined upload speed').textContent(),
+      'Upload ' + formatBytes(48915 * count) + '/s');
+    for (const [width,height] of [[1280,800],[820,620],[761,610],[541,670],[390,840],[320,568],[820,380]]) {
       await page.setViewportSize({width,height});
       const open = width < 760 || height < 510 ? '.mobile-transfer-open' : '.torrent-open';
       await page.locator(open).first().waitFor();
       await settleLibrary(page);
+      assert.ok(await selectionFits(page), theme + ' selection toolbar at ' + width + '×' + height);
+      if (process.env.SCREENSHOT_DIR && count === 135) await page.locator('.bulk-bar').screenshot({
+        path:process.env.SCREENSHOT_DIR + '/' + theme + '-selection-' + width + '.png',
+      });
       // A selection must survive moving between the desktop and phone lists.
       await page.locator(open).first().press('Home');
       await page.locator('[data-virtual-index="0"] ' + open).press('End');

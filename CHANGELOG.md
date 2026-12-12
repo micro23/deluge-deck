@@ -1,5 +1,7 @@
 ## 1.0.119 — live library filters, safer batch actions and smoother updates
 
+- The selection bar shows live combined download and upload speeds, including selected transfers outside the visible area.
+- Use Ctrl+Enter or ⌘Enter to show all command palette matches in the library. Jump directly to any page of peers or trackers in torrent details.
 - The actions menu shows the current queue position. After a move, Deck checks the new position before reporting it. Transfers outside the queue have their movement controls disabled.
 - An interrupted batch reply leaves unconfirmed transfers unchecked in review so you can check the library before retrying.
 - Choose Compact dashboard in Find torrents and commands to fit more transfers on screen. Restoring the dashboard brings back the theme artwork and statistics. Paper’s mobile toolbar remains readable in long libraries, and Terminal gives the phone search field more space.

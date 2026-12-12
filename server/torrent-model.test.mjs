@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownSwarmCount, mapTorrents, selectedSort, sortIdentity, sortTorrents } from '../src/app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownSwarmCount, mapTorrents, selectedSort, selectedTransferTotals, sortIdentity, sortTorrents } from '../src/app/torrent-model.js';
+
+test('selection sums rates by hash across offscreen and reordered rows and updates live', () => {
+  const rows = Array.from({length:5000}, (_, i) => ({
+    hash:String(i), total_size:4096, download_payload_rate:i, upload_payload_rate:0,
+  }));
+  const selected = new Set(['0', '4999']);
+  assert.deepEqual(selectedTransferTotals(rows, selected), {bytes:8192,down:4999,up:0});
+  rows[0].upload_payload_rate = '512';
+  assert.deepEqual(selectedTransferTotals(rows.reverse(), selected), {bytes:8192,down:4999,up:512});
+});
+
+test('missing selection values leave unrelated totals available and never show partial rates', () => {
+  const rows = [
+    {hash:'a', total_size:1000, download_payload_rate:0, upload_payload_rate:1024},
+    {hash:'b', total_size:null, download_payload_rate:-1, upload_payload_rate:0},
+  ];
+  const selected = new Set(['a','b']);
+  assert.deepEqual(selectedTransferTotals(rows, selected), {bytes:null,down:null,up:1024});
+  selected.add('gone');
+  assert.deepEqual(selectedTransferTotals(rows, selected), {bytes:null,down:null,up:null});
+});
 
 test('identical polling feeds preserve snapshots even when hash enumeration changes', () => {
   const torrents = { a: { queue: 0, state: 'Paused', name: 'A' }, b: { queue: 1, state: 'Seeding', name: 'B' } };

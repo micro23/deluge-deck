@@ -300,6 +300,14 @@ body .detail-drawer[data-compact-transfer="true"] {
 }
 .network-panel .network-trackers th:last-child { width:4em; }
 .network-cell-label { display:none; }
+@container (min-width:541px) {
+  /* Reserve space for IPv6 addresses and ports. A two-letter country
+     should not claim the same width as a client name or live rate. */
+  .network-peers th:first-child { width:24%; }
+  .network-peers th:nth-child(2) { width:17%; }
+  .network-peers th:nth-child(3) { width:13%; }
+  .network-peers th:nth-child(4) { width:14%; }
+}
 @container (max-width:540px) {
   .network-peers { display:block; }
   .network-peers thead {
@@ -327,7 +335,7 @@ body .detail-drawer[data-compact-transfer="true"] {
 /* Sorting stays reachable when the peer table reflows into cards. */
 .network-controls { display:grid; grid-template-columns:minmax(0,1fr); gap:7px; }
 .network-sort { display:flex; align-items:center; gap:6px; }
-.network-sort select {
+.network-sort select, .network-pages select {
   flex:1 1 auto;
   min-width:0;
   min-height:36px;
@@ -337,6 +345,14 @@ body .detail-drawer[data-compact-transfer="true"] {
   border-radius:var(--theme-control-radius,7px);
   padding-inline:7px;
   font:600 13px system-ui,sans-serif;
+}
+.network-pages select { flex:0 1 auto; padding-inline:5px; font-variant-numeric:tabular-nums; }
+.network-pages button { flex:none; }
+.network-panel :is(.network-pages,.network-sort) button:disabled { opacity:.5; cursor:not-allowed; }
+.detail-drawer[data-compact-transfer="true"] .network-pages :is(button,select) { min-height:44px; }
+@container (max-width:320px) {
+  .network-pages { gap:4px; }
+  .network-pages button.secondary-button.small { padding-inline:6px; }
 }
 .network-sort .icon-button { flex:none; width:36px; height:36px; }
 .network-sort label {
@@ -349,7 +365,7 @@ body .detail-drawer[data-compact-transfer="true"] {
   font-size:13px;
   cursor:pointer;
 }
-.network-sort input[type="checkbox"] { width:16px; height:16px; margin:0; }
+.network-sort input[type="checkbox"] { width:16px; height:16px; margin:0; transition:none; }
 .network-sort input[type="checkbox"]:not(:checked) {
   background:transparent !important;
   border-color:var(--muted) !important;
@@ -364,4 +380,13 @@ body .detail-drawer[data-compact-transfer="true"] {
 @container (max-width:290px) {
   .network-sort label { font-size:12px; }
   .network-sort select { padding-inline:3px; font-size:12px; }
+}
+/* WebKit's native menu skin can shrink a 44px touch target to 22px. */
+.detail-drawer[data-compact-transfer="true"] .network-panel select {
+  appearance:none;
+  padding-inline-end:24px;
+  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
+  background-position:right 12px center,right 7px center;
+  background-size:5px 5px;
+  background-repeat:no-repeat;
 }

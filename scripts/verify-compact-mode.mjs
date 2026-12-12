@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { launchVerificationBrowser } from './verification-browser.mjs';
 import { settleLibrary } from './settle-library.mjs';
+import { selectionFits } from './selection-fits.mjs';
 import { THEMES } from '../src/app/themes.js';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
@@ -62,11 +63,14 @@ try {
     if (after.available < before.available + 20) problems.push([theme,'no extra space', before, after]);
     await page.reload();
     await page.locator('[data-compact-dashboard]').waitFor();
+    await page.locator('.torrent-open').first().press('Control+a');
+    await page.getByRole('button',{name:'Clear selection of 32 torrents'}).waitFor();
     for (const [width,height] of [[1280,800],[820,620],[390,844],[320,568],[820,380]]) {
       await page.setViewportSize({width,height});
       await page.locator(width < 760 || height < 510 ? '.mobile-transfer-open' : '.torrent-open').first().waitFor();
       await search.fill('Field');
       const box = await measure(page);
+      if (!await selectionFits(page)) problems.push([theme,width,height,'selected transfer toolbar']);
       if (box.overflow > 1 || !box.reachable || box.input < 48) problems.push([theme,width,height,box]);
       await search.fill('');
       if (process.env.SCREENSHOT_DIR) await page.screenshot({path:process.env.SCREENSHOT_DIR+'/'+theme+'-compact-'+width+'-'+height+'.png'});

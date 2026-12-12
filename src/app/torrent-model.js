@@ -11,6 +11,24 @@ export function knownQuantity(value) {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+// A missing measurement invalidates only its own total. Avoid reporting a
+// partial sum as the speed of the entire selection when a daemon omits a field.
+export function selectedTransferTotals(torrents, selected) {
+  const add = (total, value) => {
+    const amount = knownQuantity(value);
+    return total === null || amount === null ? null : total + amount;
+  };
+  let bytes = 0, down = 0, up = 0, matched = 0;
+  for (const torrent of torrents) {
+    if (!selected.has(torrent.hash)) continue;
+    bytes = add(bytes, torrent.total_size);
+    down = add(down, torrent.download_payload_rate);
+    up = add(up, torrent.upload_payload_rate);
+    if (++matched === selected.size) break;
+  }
+  return matched === selected.size ? { bytes, down, up } : { bytes:null, down:null, up:null };
+}
+
 export function knownProgress(value) {
   const n = knownQuantity(value);
   return n !== null && n <= 100 ? n : null;
