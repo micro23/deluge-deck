@@ -12,6 +12,8 @@ When the command palette previews matching torrents, press **Ctrl+Enter** or **â
 | --- | --- |
 | Downloads moving at 1 MiB/s or faster | `down:>=1MiB/s` |
 | Downloads reporting zero traffic | `state:"Downloading" down:0` |
+| Downloads with advertised seeds but no seed connections | `state:"Downloading" seeds:>0 connected-seeds:0` |
+| First five queue positions with no peer connections | `queue:<=5 connected-peers:0` |
 | Downloads expected to finish within 15 minutes | `state:"Downloading" eta:<=15m` |
 | Nearly finished torrents with a known progress value | `progress:>=95% progress:<100%` |
 | Large torrents reporting no seeds | `size:>2GiB seeds:0` |
@@ -27,6 +29,14 @@ Numeric filters accept `<`, `<=`, `=`, `>=` and `>`. Leaving out the comparison 
 - Sizes use bytes and rates use bytes per second by default. The units KB, MB, GB and TB use powers of 1024. For example, `1MB` and `1MiB` are equivalent.
 - Durations default to seconds. Use `s`, `m`, `h` or `d` for seconds, minutes, hours or days.
 - The progress display reserves 100% for a finished transfer. A torrent at 99.99% reads `>99.9%`. Filters compare the value received from Deluge before display rounding.
+
+## Pin searches you use often
+
+Enter a filter in the library search, then press **Ctrl+K** or **âŒ˜K**, type `pin` and choose **Pin current search in this browser**. On a phone, use the keyboard button beside search. The command palette shows the current number of matches beside each pin, even when the result is zero.
+
+Choose a pin to apply its search to **All torrents**. If you want to keep a particular state, include it in the query, for example `state:"Downloading" queue:<=5`. Queue positions start at 1. The filters `seeds` and `peers` use swarm totals. The filters `connected-seeds` and `connected-peers` use current connections reported by Deluge. Missing values never count as zero.
+
+Pinning saves the search text, including any paths or names, in this browser. Anyone using the same browser profile on this site can see it. Use the unpin button beside an entry to remove it. Ordinary searches are not saved to this list.
 
 ## Arrange a busy library
 
@@ -51,6 +61,10 @@ Open a torrent and choose **Peers**. Turn on **Active only** to hide idle peers,
 ## Retry a batch
 
 When Deluge confirms only some adds, those torrents leave the review list. Explicitly rejected items stay selected. If the reply is incomplete or interrupted, Deck unchecks every unconfirmed item and keeps its file choices. Check your library before using **Include torrent** to try again.
+
+## Navigate a large file list
+
+In **Files**, use the page picker to jump through a large torrent. If the first file on a page is inside a folder from a previous page, the path appears above the list. Changing pages preserves your file selections.
 
 ## Check a selection before acting
 

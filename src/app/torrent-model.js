@@ -1,6 +1,6 @@
 export function queueRank({ queue }) {
-  const position = queue == null || queue === '' ? NaN : Number(queue);
-  return Number.isInteger(position) && position >= 0 ? position : Number.MAX_SAFE_INTEGER;
+  const position = knownQuantity(queue);
+  return Number.isSafeInteger(position) ? position : Number.MAX_SAFE_INTEGER;
 }
 
 const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -162,12 +162,13 @@ const numericFields = {
   eta: 'eta', seeded: 'seeding_time', uploaded: 'total_uploaded',
   size: 'total_size', down: 'download_payload_rate', up: 'upload_payload_rate',
   progress: 'progress', seeds: 'total_seeds', peers: 'total_peers', ratio: 'ratio',
+  'connected-seeds': 'num_seeds', 'connected-peers': 'num_peers', queue: 'queue',
 };
 const textFields = { name: 'name', tracker: 'tracker_host', hash: 'hash', state: 'state' };
 
 function numericTerm(token) {
-  const match = /^(size|down|up|progress|seeds|peers|ratio|uploaded|eta|seeded):(>=?|<=?|=)?(\d+(?:\.\d+)?|\.\d+)(%|[smhd]|(?:[kmgt]i?)?b(?:\/s)?)?$/.exec(token);
-  if (!match) return null;
+  const match = /^([a-z-]+):(>=?|<=?|=)?(\d+(?:\.\d+)?|\.\d+)(%|[smhd]|(?:[kmgt]i?)?b(?:\/s)?)?$/.exec(token);
+  if (!match || !Object.hasOwn(numericFields, match[1])) return null;
   const [, field, operator = '=', amount, suffix = ''] = match;
   const unit = suffix.replace('ib', 'b').replace('/s', '');
   const speed = field === 'down' || field === 'up';
@@ -179,10 +180,14 @@ function numericTerm(token) {
   if (!Number.isFinite(threshold)) return null;
   const key = numericFields[field];
   const compare = comparisons[operator];
+  if (field === 'queue') return torrent => {
+    const rank = queueRank(torrent);
+    return rank !== Number.MAX_SAFE_INTEGER && compare(rank + 1, threshold);
+  };
   const read = field === 'ratio' ? shareRatio
     : field === 'eta' ? knownEta
     : field === 'progress' ? knownProgress
-    : field === 'seeds' || field === 'peers' ? knownSwarmCount : knownQuantity;
+    : ['seeds', 'peers', 'connected-seeds', 'connected-peers'].includes(field) ? knownSwarmCount : knownQuantity;
   return torrent => {
     const value = read(torrent[key]);
     return value !== null && compare(value, threshold);

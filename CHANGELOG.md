@@ -1,5 +1,7 @@
 ## 1.0.119 — live library filters, safer batch actions and smoother updates
 
+- Pin a library search in this browser and see how many transfers currently match. Filter by queue position or connected seeds and peers separately from reported swarm totals.
+- Large file lists now have a page picker and show the folder path when a page starts inside a folder. Preferences search finds visible labels, keyboard shortcuts and plugin names. Arrow keys move through matching sections.
 - The selection bar shows live combined download and upload speeds, including selected transfers outside the visible area.
 - Use Ctrl+Enter or ⌘Enter to show all command palette matches in the library. Jump directly to any page of peers or trackers in torrent details.
 - The actions menu shows the current queue position. After a move, Deck checks the new position before reporting it. Transfers outside the queue have their movement controls disabled.

@@ -6,6 +6,8 @@ Deluge Deck is a keyboard-friendly WebUI for Deluge 2.1 and 2.2. It gives you a 
 
 This checkout builds **1.0.119**.
 
+To keep a frequently used filter, enter it in library search, open the command palette and type `pin`. Choose **Pin current search in this browser**. Pinned searches include live match counts. See [how to manage pins](docs/LIBRARY.md#pin-searches-you-use-often) for storage and privacy details.
+
 ## Features
 
 The [live library guide](docs/LIBRARY.md) covers search examples, two-level sorting, narrow columns and selection shortcuts.

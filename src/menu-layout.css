@@ -397,6 +397,23 @@
 }
 .command-live button svg { flex:none; color:var(--cyan); }
 .command-live button strong { margin-left:auto; font-variant-numeric:tabular-nums; }
+.command-pins { min-width:0; display:grid; gap:4px; }
+.command-pins .pin-row { display:grid; grid-template-columns:minmax(0,1fr) 44px; gap:4px; }
+.command-pins .pin-row button, .command-list .pin-search {
+  min-width:0; min-height:44px; padding:7px 10px; background:var(--surface-2);
+  color:var(--text); border:1px solid var(--line); text-align:start;
+}
+.command-pins .pin-row button:last-child { justify-content:center; }
+.command-pins button svg { flex:none; color:var(--cyan); }
+.command-pins button span { min-width:0; }
+.command-pins .pin-row span, .pin-search small {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  overflow:hidden; white-space:normal; overflow-wrap:anywhere; line-height:1.35;
+}
+.command-pins strong { margin-left:auto; font-variant-numeric:tabular-nums; }
+.pin-search small, .pin-notice { color:var(--muted); font:500 12px/1.4 system-ui,sans-serif; }
+.pin-notice { padding:4px 10px; }
+.command-pins button:is(:hover,:focus-visible) { background:var(--cyan-soft); border-color:var(--cyan); }
 .command-list .command-live button:is(:hover,:focus-visible) { background:var(--cyan-soft); border-color:var(--cyan); }
 .command-help { color:var(--muted); font-size:12px; line-height:1.5; }
 .command-help summary { padding:10px; color:var(--text); cursor:pointer; }

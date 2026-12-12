@@ -207,6 +207,33 @@ body .detail-drawer .drawer-head h2 {
 .file-status { padding:14px; font-size:14px; color:var(--muted); }
 .file-pagination { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-block:12px; font-size:12px; }
 .file-pagination button { white-space:nowrap; }
+#drawer-panel-files .file-pagination select {
+  min-width:0;
+  min-height:36px;
+  padding-inline:6px;
+  font:600 13px system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+  color:var(--text);
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--theme-control-radius,7px);
+}
+#drawer-panel-files .file-continuation {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding:7px 9px;
+  color:var(--text);
+  background:var(--surface-2);
+  border-bottom:1px solid var(--line);
+  font:600 12px/1.35 system-ui,sans-serif;
+  overflow-wrap:anywhere;
+}
+#drawer-panel-files .file-continuation svg { flex:none; }
+@container (max-width:320px) {
+  #drawer-panel-files .file-pagination { gap:4px; }
+  #drawer-panel-files .file-pagination button { padding-inline:6px; }
+}
 @container (max-width:350px) {
   .files-search-row { grid-template-columns:minmax(0,1fr) auto; }
   .files-search-row .files-search { grid-column:1/-1; }
@@ -252,7 +279,7 @@ body .detail-drawer[data-compact-transfer="true"] {
 #drawer-panel-files .folder-priority-button { font:600 11px/1.25 system-ui,sans-serif; white-space:normal; max-width:40%; }
 .detail-drawer[data-compact-transfer="true"] :is(.file-row,.file-folder-row) > .icon-button { min-width:38px; }
 .detail-drawer[data-compact-transfer="true"] .file-pagination { margin-block:6px; }
-.detail-drawer[data-compact-transfer="true"] .file-pagination button { min-height:36px; }
+.detail-drawer[data-compact-transfer="true"] #drawer-panel-files .file-pagination :is(button,select) { min-height:44px; }
 .detail-drawer[data-compact-transfer="true"] .file-list .file-row { padding-block:4px 6px; }
 .detail-drawer[data-compact-transfer="true"] #drawer-panel-files > .file-action-error:first-child {
   position:sticky;
@@ -382,7 +409,9 @@ body .detail-drawer[data-compact-transfer="true"] {
   .network-sort select { padding-inline:3px; font-size:12px; }
 }
 /* WebKit's native menu skin can shrink a 44px touch target to 22px. */
-.detail-drawer[data-compact-transfer="true"] .network-panel select {
+.detail-drawer[data-compact-transfer="true"] .network-panel select,
+.detail-drawer[data-compact-transfer="true"] #drawer-panel-files select,
+.detail-drawer[data-compact-transfer="true"] .file-selection-dock select {
   appearance:none;
   padding-inline-end:24px;
   background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);

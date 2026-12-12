@@ -169,6 +169,22 @@ test('library search supports quoted phrases, exclusions and scoped names withou
   assert.deepEqual(filterTorrents([{name:'-test'}], 'all', '"-test"'), [{name:'-test'}]);
 });
 
+test('queue filters match displayed positions and connections are distinct from swarm totals', () => {
+  const first = { queue:0, state:'Downloading', num_seeds:0, total_seeds:9, num_peers:2, total_peers:32 };
+  const second = { queue:1, state:'Downloading', num_seeds:3, total_seeds:3, num_peers:0 };
+  const rows = [first, second, { queue:-1, num_seeds:-1, num_peers:null }, { num_seeds:1.5 },
+    { queue:' ' }, { queue:true }, { queue:false }, { queue:[] }];
+  const find = query => filterTorrents(rows, 'all', query);
+  assert.deepEqual(find('queue:1'), [first]);
+  assert.deepEqual(find('queue:<=2'), [first, second]);
+  assert.deepEqual(find('queue:0'), []);
+  assert.deepEqual(find('queue:>0 connected-peers:0'), [second]);
+  assert.deepEqual(find('connected-seeds:0 seeds:>5 connected-peers:2'), [first]);
+  assert.deepEqual(find('connected-seeds:>=1'), [second]);
+  assert.deepEqual(find('state:downloading connected-seeds:0'), [first]);
+  assert.deepEqual(find('queue:1MB'), []);
+});
+
 test('live filters use Deluge units, actual payload traffic and known values', () => {
   const downloading = { state: 'Downloading', total_size: 1.5 * 1024 ** 3, progress: 99.9, download_payload_rate: 1024, total_seeds: 0, ratio: .75 };
   const seeding = { state: 'Seeding', total_size: 1024, upload_payload_rate: 1, progress: 100, ratio: -1, total_peers: 5 };

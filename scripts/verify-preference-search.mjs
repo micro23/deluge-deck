@@ -32,14 +32,53 @@ try {
     const cache = field('Cache size in 16 KiB blocks');
     const visibleSections = () => dialog.locator('[data-preference]:visible').evaluateAll(cards => cards.map(card => card.dataset.preference));
 
+    for (const [term, section] of [
+      ['Auto-Refresh Interval','refresh'], ['Move completed to','paths'],
+      ['Cache size (16 KiB blocks)','cache'], ['Cache size in 16 KiB blocks','cache'], ['SOCKS5 with authentication','proxy'],
+      ['Command palette','shortcuts'], ['Shift+F10','shortcuts'], ['Ctrl+Enter','shortcuts'],
+    ]) {
+      await search.fill(term);
+      assert.deepEqual(await visibleSections(), [section], term + ' must find its visible setting');
+    }
+    assert.ok(await dialog.locator('.preference-shortcuts').evaluate(list => list.scrollWidth <= list.clientWidth + 1),
+      'The keyboard guide must fit without scrolling sideways');
+    await search.fill('Scheduler');
+    const chips = dialog.locator('.plugin-chip');
+    await chips.first().waitFor();
+    assert.equal(await chips.count(), 1);
+    assert.match(await chips.first().textContent(), /SchedulerEnabled/);
+    await dialog.getByText('1 matching plugin', { exact:true }).waitFor();
+    await search.fill('enabled plugins');
+    assert.equal(await chips.count(), 3);
+    await dialog.getByText('3 matching plugins', { exact:true }).waitFor();
+    await search.fill('available blocklist');
+    assert.deepEqual(await visibleSections(), ['plugins']);
+    assert.equal(await chips.count(), 1);
+    assert.match(await chips.first().textContent(), /BlocklistAvailable/);
     await search.fill('PORT');
     assert.deepEqual(await visibleSections(), ['network','proxy']);
+    const networkCard = dialog.getByRole('region', { name:'Network listening' });
+    const proxyCard = dialog.getByRole('region', { name:'Proxy', exact:true });
+    await search.press('ArrowDown');
+    assert.ok(await focused(networkCard));
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await focused(proxyCard));
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await focused(search));
+    await page.keyboard.press('ArrowUp');
+    assert.ok(await focused(proxyCard));
+    await page.keyboard.press('ArrowUp');
+    assert.ok(await focused(networkCard));
+    await page.keyboard.press('ArrowUp');
+    assert.ok(await focused(search));
     await search.fill('Port  Incoming');
     await search.press('Enter');
     assert.ok(await focused(dialog.getByRole('region', { name:'Network listening' })));
     await page.keyboard.press('Tab');
     assert.ok(await focused(port));
     await port.fill('58000-57000');
+    await port.press('ArrowDown');
+    assert.ok(await focused(port), 'Arrow navigation must leave a focused field alone');
     await port.press('Escape');
     assert.ok(await focused(search));
     assert.equal(await search.inputValue(), '');

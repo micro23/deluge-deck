@@ -9,7 +9,7 @@ const pathRows = [
   { path: 'Files/Season One/Clip 02.mkv', priority: 7 },
   { path: 'Files2/Leave intact.txt', priority: 1 },
   { path: 'Root.txt', priority: 4 },
-  ...Array.from({ length: 150 }, (_, index) => ({ path: `Archive/Recording ${index}.mkv`, priority: 4 })),
+  ...Array.from({ length: 300 }, (_, index) => ({ path: `Archive/Field sessions/Recording ${index}.mkv`, priority: 4 })),
 ];
 const fixture = pathRows.map((file, index) => ({ ...file, index, size: 45000000, progress: 0.43, availability: 0.87 }));
 for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['darkhand', 1024], ['ocean', 820, 420]]) {
@@ -201,11 +201,41 @@ for (const [theme, width, height = 750] of [['forest', 1440], ['light', 320], ['
     await panel.getByText('Clip 01.mkv', { exact: true }).waitFor();
     await search.clear();
     await completion.selectOption('all');
+    const pagePicker = panel.getByRole('combobox', { name:'File page', exact:true });
+    const clip = panel.getByRole('checkbox', { name:'Select Files/Season One/Clip 01.mkv' });
+    await clip.check();
+    await pagePicker.focus();
+    await pagePicker.selectOption('3');
+    assert.ok(await focused(pagePicker), 'The picker keeps focus when jumping directly between file pages');
+    await panel.getByText('Recording 299.mkv', { exact:true }).waitFor();
+    await panel.getByText('Archive/Field sessions', { exact:true }).waitFor();
+    assert.equal(await panel.locator('.file-row').count(), 69);
+    assert.ok(await panel.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const edge = el.getBoundingClientRect().bottom;
+      const row = el.querySelector('.file-row').getBoundingClientRect();
+      const pager = el.querySelector('.file-pagination');
+      return row.top < edge && pager.scrollWidth <= pager.clientWidth + 1;
+    }), 'The current folder and first file are exposed after paging');
+    if (process.env.DECK_FILE_SCREENSHOTS) await page.screenshot({
+      path: `${process.env.DECK_FILE_SCREENSHOTS}/file-page-${theme}-${width}.png`,
+    });
+    if (width <= 760 || height < 500) {
+      assert.ok(await pagePicker.evaluate(el => el.getBoundingClientRect().height >= 44), 'The file page picker is touch sized');
+      assert.ok(await panel.locator('.file-row .file-priority').first().evaluate(el => el.getBoundingClientRect().height >= 40),
+        'Individual file priorities remain touch sized');
+      assert.ok(await page.getByLabel('Priority for selected files', { exact:true }).evaluate(el => el.getBoundingClientRect().height >= 40),
+        'The selected-file priority stays touch sized');
+    }
+    await pagePicker.selectOption('0');
+    assert.ok(await clip.isChecked(), 'File selections survive page jumps');
+    await clip.uncheck();
+    assert.equal(await panel.locator('.file-continuation').count(), 0);
     await panel.getByRole('button', { name: /^Next$/ }).click();
-    await panel.getByText('Page 2 of 2', { exact: true }).waitFor();
-    assert.ok(await panel.locator('.file-row').count() < 80);
+    await panel.getByText('Page 2 of 4', { exact: true }).waitFor();
+    assert.equal(await panel.locator('.file-row').count(), 80);
     await panel.getByRole('button', { name: /^Previous$/ }).click();
-    await panel.getByText('Page 1 of 2', { exact: true }).waitFor();
+    await panel.getByText('Page 1 of 4', { exact: true }).waitFor();
     const folder = panel.getByRole('button', { name: 'Collapse Files', exact: true });
     await folder.press('Enter');
     assert.ok(await focused(panel.getByRole('button', { name: 'Expand Files', exact: true })), 'Collapse keeps focus on the directory');

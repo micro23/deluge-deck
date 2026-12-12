@@ -1,4 +1,5 @@
 import { LibrarySort } from './app/LibrarySort.jsx';
+import { PinnedSearches, usePinnedSearches } from './app/PinnedSearches.jsx';
 import { useColumnResize } from './app/useColumnResize.js';
 import { transferLayout } from './app/fit-column-widths.js';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -2874,9 +2875,12 @@ const LIVE_SEARCHES = [
   { label: 'Nearly finished', query: 'progress:>=90% progress:<100%', Icon: Clock3 },
   { label: 'No download traffic', query: 'state:"Downloading" down:0', Icon: CirclePause },
   { label: 'Seeding below 1.0', query: 'state:"Seeding" ratio:<1', Icon: ArrowUpFromLine },
+  { label: 'No seed connections', query: 'state:"Downloading" connected-seeds:0', Icon: WifiOff },
+  { label: 'Uploading now', query: 'up:>0', Icon: ArrowUp },
 ];
 
 function CommandPalette({
+  librarySearch,
   compactDashboard, toggleDashboard,
   sort, setSort,
   onClose,
@@ -2897,6 +2901,7 @@ function CommandPalette({
   useDialogDismiss(onClose, paletteRef);
   const target = `${selectedCount} selected ${selectedCount === 1 ? 'torrent' : 'torrents'}`;
   const search = query.trim();
+  const pins = usePinnedSearches(librarySearch, search);
   const terms = search.toLowerCase().split(/\s+/);
   const matches = useMemo(() => search ? filterTorrents(torrents, 'all', search) : [], [search, torrents]);
   const stateCounts = useMemo(() => {
@@ -2961,6 +2966,7 @@ function CommandPalette({
                 const first = paletteRef.current.querySelector(paletteChoices);
                 const sortField = first?.closest('.library-sort[open]')?.querySelector('select');
                 if (sortField) sortField.focus();
+                else if (first?.classList.contains('pin-search')) first.focus();
                 else first?.click();
               }
             }}
@@ -2972,7 +2978,7 @@ function CommandPalette({
           <button className="icon-button" onClick={onClose} aria-label="Close command palette"><X size={16} /></button>
         </div>
         <div className="command-list">
-          {!commands.length && !matches.length && !liveSearches.length && !showSort && !browseStates && !stateChoices.length && <p className="command-empty" role="status">No matching torrents or commands.</p>}
+          {!commands.length && !matches.length && !liveSearches.length && !showSort && !browseStates && !stateChoices.length && !pins.visible.length && !pins.canPin && <p className="command-empty" role="status">No matching torrents or commands.</p>}
           {commands.map(([label, action, Icon]) => (
             <button
               key={label}
@@ -3020,6 +3026,7 @@ function CommandPalette({
               </button>
             ))}
           </div>}
+          <PinnedSearches model={pins} torrents={torrents} apply={value => run(() => onShowMatches(value))} paletteRef={paletteRef} />
           {!search && <details className="command-help" onToggle={event => {
             if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: 'nearest' });
           }}>
@@ -3029,6 +3036,8 @@ function CommandPalette({
               <dt><code>tracker:example.org</code></dt><dd>Search tracker hosts</dd>
               <dt><code>path:"My Downloads"</code></dt><dd>Search a download folder</dd>
               <dt><code>size:&gt;2GB seeds:0</code></dt><dd>Find large torrents with no reported seeds</dd>
+              <dt><code>queue:&lt;=5 connected-seeds:0</code></dt><dd>Find torrents in the first five positions with no connected seeds</dd>
+              <dt><code>pin</code></dt><dd>Type this in the command palette to pin the current library search in this browser</dd>
               <dt><code>down:&gt;1MB/s</code></dt><dd>Filter by download speed</dd>
               <dt><code>state:downloading eta:&lt;15m</code></dt><dd>Find downloads due within 15 minutes</dd>
               <dt><code>seeded:&gt;7d uploaded:&gt;1GB</code></dt><dd>Check seeding time and total upload</dd>
@@ -3375,16 +3384,30 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
   const filePageCount = Math.max(1, Math.ceil(fileView.rows.length / filePageSize));
   const visibleFilePage = Math.min(filePage, filePageCount - 1);
   const visibleFileRows = fileView.rows.slice(visibleFilePage * filePageSize, (visibleFilePage + 1) * filePageSize);
+  // A page can begin hundreds of entries after its parent folder's row.
+  const firstEntry = visibleFileRows[0];
+  const firstPath = firstEntry?.folder ?? firstEntry?.file?.path;
+  const continuedFolder = firstEntry?.depth ? firstPath.slice(0, firstPath.lastIndexOf('/')) : '';
   const toggleFolder = folder => setCollapsedFolders(current => {
     const next = new Set(current);
     if (next.has(folder)) next.delete(folder);
     else next.add(folder);
     return next;
   });
-  const moveFilePage = page => {
+  const moveFilePage = (page, keepPickerFocus = false) => {
     setFilePage(page);
-    if (filePanel.current) filePanel.current.scrollTop = 0;
-    fileList.current?.focus({ preventScroll: true });
+    const panel = filePanel.current;
+    const pager = panel?.querySelector('.file-pagination');
+    if (pager) requestAnimationFrame(() => {
+      // WebKit can restore the previous scroll position while committing a
+      // native picker change. Wait until the new rows have been laid out.
+      if (!pager.isConnected) return;
+      // In short landscape windows the search controls alone can fill the
+      // panel. Keep the pager and start of the new page together in view.
+      const top = panel.scrollTop + pager.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+      panel.scrollTop = top + pager.offsetHeight + 100 > panel.clientHeight ? Math.max(0, top - 4) : 0;
+    });
+    if (!keepPickerFocus) fileList.current?.focus({ preventScroll: true });
   };
   const toggleFileSelection = (position) =>
     setSelectedFiles((current) => {
@@ -3733,7 +3756,12 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
             <div className="file-feedback" role="status">{renameState.message || fileAction.message}</div>
             {fileState.status === 'ready' && filePageCount > 1 && <nav className="file-pagination" aria-label="File pages">
               <button className="secondary-button small" onClick={() => moveFilePage(visibleFilePage - 1)} disabled={visibleFilePage === 0}>Previous</button>
-              <span role="status">Page {visibleFilePage + 1} of {filePageCount}</span>
+              <select aria-label="File page" value={visibleFilePage}
+                onChange={event => moveFilePage(Number(event.target.value), true)}>
+                {Array.from({ length:filePageCount }, (_, index) =>
+                  <option key={index} value={index}>{index + 1} of {filePageCount}</option>)}
+              </select>
+              <span className="deck-visually-hidden" role="status">Page {visibleFilePage + 1} of {filePageCount}</span>
               <button className="secondary-button small" onClick={() => moveFilePage(visibleFilePage + 1)} disabled={visibleFilePage === filePageCount - 1}>Next</button>
             </nav>}
             {fileState.status === 'loading' && <p className="file-status" role="status">Loading files…</p>}
@@ -3743,6 +3771,9 @@ function DetailDrawer({ torrent, selectedTab, onTabChange: setTab, onClose, onAc
             {fileState.status === 'ready' && (
               <div className="file-list" ref={fileList} tabIndex={-1} role="region" aria-label="Torrent files"
                 aria-busy={fileEditsBusy}>
+                {continuedFolder && <div className="file-continuation">
+                  <FolderOpen size={15} aria-hidden="true" /><bdi>{continuedFolder}</bdi>
+                </div>}
                 {!visibleFileRows.length && <p className="file-status" role="status">
                   {fileTree.fileCount ? (fileQuery.trim() ? 'No files match this search.' : `No ${filePriorityFilter} files.`) : 'Deluge has not reported any files for this torrent.'}
                 </p>}
@@ -4431,18 +4462,6 @@ const preferenceSections = {
   proxy: 'Proxy', cache: 'Disk cache', plugins: 'Plugins', celebrations: 'Completion celebrations',
   shortcuts: 'Keyboard shortcuts', native: 'Native preferences',
 };
-// Search labels and synonyms only. Never index form values or credentials.
-const preferenceTerms = {
-  refresh: 'dashboard update speed polling frequency',
-  paths: 'path folder directory move completed automatically storage',
-  network: 'listen port range incoming randomize startup',
-  proxy: 'host port type tracker peer connection socks4 socks5 http i2p authentication username password',
-  cache: 'size blocks 16 kib expiry seconds',
-  plugins: 'enabled available extensions',
-  celebrations: 'finished torrent confetti animation',
-  shortcuts: 'keys hotkeys paste magnet url theme search',
-  native: 'panel core application deluge advanced',
-};
 const savedPreferenceMessages = {
   paths: 'Paths saved.', network: 'Network settings saved.',
   proxy: 'Proxy settings saved.', cache: 'Cache settings saved.',
@@ -4523,10 +4542,20 @@ function PreferencesModal({
   const [exitTarget, setExitTarget] = useState(null);
   const [query, setQuery] = useState('');
   const searchRef = useRef(null);
-  const words = query.toLowerCase().trim().split(/\s+/);
+  const normalized = query.toLowerCase().trim();
+  const words = normalized.split(/[\s_()+–—-]+/).filter(Boolean);
+  const matchesTerms = terms => words.length ? words.every(word => terms.includes(word)) : terms.includes(normalized);
+  const pluginMatches = (name, state) => matchesTerms(`plugins extensions ${state} ${name}`.toLowerCase());
+  const enabledPlugins = plugins?.enabled.filter(name => pluginMatches(name, 'enabled')) || [];
+  const availablePlugins = plugins?.available.filter(name => !plugins.enabled.includes(name) && pluginMatches(name, 'available')) || [];
+  const pluginCount = enabledPlugins.length + availablePlugins.length;
+  const pluginSummary = !plugins ? 'Loading plugins…' : normalized
+    ? `${pluginCount} matching ${pluginCount === 1 ? 'plugin' : 'plugins'}`
+    : `${plugins.enabled.length} enabled · ${plugins.available.length} available`;
   const matches = Object.keys(preferenceSections).filter(key => {
+    if (key === 'plugins' && pluginCount) return true;
     const terms = preferenceSections[key].toLowerCase() + ' ' + preferenceTerms[key];
-    return words.every(word => terms.includes(word));
+    return matchesTerms(terms);
   });
   useLayoutEffect(() => {
     const list = dialogRef.current?.querySelector('.preferences-content');
@@ -4593,6 +4622,20 @@ function PreferencesModal({
         aria-hidden={exitTarget ? true : undefined}
         data-local-escape={query ? true : undefined}
         onKeyDown={event => {
+          if (!event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+              (event.key === 'ArrowDown' || event.key === 'ArrowUp') && matches.length) {
+            // Preserve arrow keys inside editable fields, selects and checkboxes.
+            const card = event.target.dataset.preference;
+            const fromSearch = event.target === searchRef.current;
+            if (fromSearch || card) {
+              event.preventDefault();
+              const down = event.key === 'ArrowDown';
+              const next = fromSearch ? (down ? 0 : matches.length - 1) : matches.indexOf(card) + (down ? 1 : -1);
+              if (matches[next]) jumpToSection(matches[next]);
+              else searchRef.current?.focus();
+              return;
+            }
+          }
           if (event.key !== 'Escape' || !query || event.nativeEvent.isComposing) return;
           event.preventDefault();
           event.stopPropagation();
@@ -4623,6 +4666,7 @@ function PreferencesModal({
         </div>
         <div className="preferences-jump">
           <input ref={searchRef} type="search" aria-label="Find a setting" placeholder="Find a setting…"
+            aria-keyshortcuts="ArrowDown ArrowUp Enter" title="Use ↑ or ↓ to browse matching sections, then Tab to edit"
             autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing && matches.length) {
@@ -4904,22 +4948,20 @@ function PreferencesModal({
             <div className="preferences-card-copy">
               <strong>Plugins</strong>
               {pluginsError ? <span role="status">Couldn’t load the plugin list.</span>
-                : <span>{plugins ? `${plugins.enabled.length} enabled · ${plugins.available.length} available` : 'Loading plugins…'}</span>}
+                : <span>{pluginSummary}</span>}
               {plugins && <div className="plugin-list">
-                {plugins.enabled.map((name) => (
+                {enabledPlugins.map((name) => (
                   <span key={name} className="plugin-chip enabled">
                     {name}
                     <b>Enabled</b>
                   </span>
                 ))}
-                {plugins.available
-                  .filter((name) => !plugins.enabled.includes(name))
-                  .map((name) => (
-                    <span key={name} className="plugin-chip">
-                      {name}
-                      <b>Available</b>
-                    </span>
-                  ))}
+                {availablePlugins.map((name) => (
+                  <span key={name} className="plugin-chip">
+                    {name}
+                    <b>Available</b>
+                  </span>
+                ))}
               </div>}
               {pluginsError && <button type="button" className="secondary-button small" onClick={onRetryPlugins}>Retry plugins</button>}
             </div>
@@ -4952,13 +4994,7 @@ function PreferencesModal({
               <span>Paste a magnet link or torrent URL in the library to review it.</span>
             </div>
             <dl className="preference-shortcuts">
-              {[
-                ['Command palette', 'Ctrl / ⌘ + K'], ['Focus search', '/'],
-                ['Add torrent', 'A'], ['Torrent actions', 'Shift + F10'],
-                ['Sort ties on a heading', 'Shift + Enter'], ['Move a heading', 'Shift + ← / →'],
-                ['Next theme', 'T'], ['Previous theme', 'Shift + T'],
-                ['Darkhand theme', 'D'], ['Close panel', 'Esc'],
-              ].map(([label, keys]) => <div key={label}><dt>{label}</dt><dd><kbd>{keys}</kbd></dd></div>)}
+              {preferenceShortcuts.map(([label, keys]) => <div key={label}><dt>{label}</dt><dd><kbd>{keys}</kbd></dd></div>)}
             </dl>
           </section>
           <section className="preferences-card native-preferences" data-preference="native" hidden={!matches.includes('native')} tabIndex={-1} aria-label={preferenceSections.native}>
@@ -5005,6 +5041,28 @@ function PreferencesModal({
     </div>
   );
 }
+
+const preferenceShortcuts = [
+  ['Command palette', 'Ctrl / ⌘ + K'], ['Focus search', '/'],
+  ['Show all palette matches', 'Ctrl / ⌘ + Enter'],
+  ['Add torrent', 'A'], ['Torrent actions', 'Shift + F10'],
+  ['Sort ties on a heading', 'Shift + Enter'], ['Move a heading', 'Shift + ← / →'],
+  ['Next theme', 'T'], ['Previous theme', 'Shift + T'],
+  ['Darkhand theme', 'D'], ['Close panel', 'Esc'],
+];
+// Search labels and synonyms only. Never index form values or credentials.
+const preferenceTerms = {
+  refresh: 'auto refresh dashboard updates speed polling frequency seconds',
+  paths: 'path downloads folder directory move completed to automatically storage torrents',
+  network: 'listen port range incoming randomize startup',
+  proxy: 'enable disabled host port type tracker peer connection socks4 socks5 http i2p with authentication username clear saved password',
+  cache: 'size in blocks 16 kib expiry seconds',
+  plugins: 'enabled available extensions',
+  celebrations: 'enable finished torrent confetti animation',
+  shortcuts: 'keys hotkeys paste magnet url theme search ' + preferenceShortcuts.flat().join(' ').toLowerCase(),
+  native: 'open panel core application deluge advanced settings',
+};
+
 function DeckPreferences({ daemonGeneration, onClose }) {
   const generation = useRef(daemonGeneration.current);
   const lifetime = useRef(null);
@@ -7399,6 +7457,7 @@ function App({ pendingStartupTheme }) {
       )}
       {commandPaletteOpen && viewportOverlay(
         <CommandPalette
+          librarySearch={search}
           compactDashboard={compactDashboard} toggleDashboard={() => changeDashboard(!compactDashboard)}
           sort={sort} setSort={setSort}
           onClose={() => {
