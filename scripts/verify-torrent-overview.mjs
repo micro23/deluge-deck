@@ -48,7 +48,10 @@ try {
     const overview = page.getByRole('tabpanel', { name: 'overview', exact: true });
     await overview.waitFor();
     await page.evaluate(() => document.fonts.ready);
-    const metrics = await page.locator('.detail-drawer').evaluate(drawer => {
+    const metrics = await page.locator('.detail-drawer').evaluate(async drawer => {
+      // Even a reduced-motion slide can still be on its first frame when
+      // the panel is visible. Measure the close button at its final position.
+      await Promise.all(drawer.getAnimations().filter(a => a.animationName === 'slide').map(a => a.finished));
       const panel = drawer.querySelector('#drawer-panel-overview');
       const heading = drawer.querySelector('.drawer-head h2');
       const close = drawer.querySelector('.drawer-head button').getBoundingClientRect();
