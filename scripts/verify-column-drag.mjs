@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { launchVerificationBrowser } from './verification-browser.mjs';
+import { settleLibrary } from './settle-library.mjs';
 import { tableStorageKey } from '../src/app/terminal-theme.js';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
@@ -21,16 +22,18 @@ try {
       await tab.addInitScript(theme => localStorage.setItem('deck-theme', theme), theme);
       await tab.goto(origin);
       await tab.locator('tr[data-virtual-index]').first().waitFor();
-      await tab.evaluate(() => document.fonts.ready);
+      await settleLibrary(tab);
     }
     await page.bringToFront();
     const original = await read();
     const before = await current(page);
     const handle = separator(page);
-    const rect = await handle.boundingBox();
     const dx = Number(await handle.getAttribute('aria-valuemax')) > before + 15 ? 18 : -18;
-    const point = [rect.x + rect.width / 2, rect.y + rect.height / 2];
     const drag = async () => {
+      await settleLibrary(page);
+      await handle.hover();
+      const rect = await handle.boundingBox();
+      const point = [rect.x + rect.width / 2, rect.y + rect.height / 2];
       await page.mouse.move(...point);
       await page.mouse.down();
       await page.mouse.move(point[0] + dx, point[1] + 15, { steps: 5 });

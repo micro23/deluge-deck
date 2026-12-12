@@ -619,7 +619,7 @@
   :root[data-theme="valentine"] .app-shell { min-height:100vh; }
   :root[data-theme="valentine"] .workspace { min-height:100vh; }
   :root[data-theme="valentine"] .workspace>.search-wrap { margin-bottom:14px; }
-  :root[data-theme="valentine"] .table-shell { max-height:calc(100vh - 290px); }
+  :root[data-theme="valentine"] .app-shell:not([data-compact-dashboard]) .table-shell { max-height:calc(100vh - 290px); }
 }
 
 @media (min-width:1101px) and (min-height:761px) {

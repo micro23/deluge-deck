@@ -26,7 +26,7 @@ git diff --check
 
 The UI and layout checks serve the production build from a temporary loopback demo. Use installed Chrome, set `CHROME_PATH`, or install Chromium with `npx playwright install chromium`. The layout pass exercises toolbar breakpoints, wide live values and all optional columns. It also checks transfer labels against samples of their rendered backgrounds on desktop and phone, including a selected row. To reproduce a failure, set `DECK_VERIFY_THEMES` to a comma-separated list of theme IDs and run `npm run verify:layouts` again.
 
-For visual review, run `npm run review:themes` after a production build. It saves a self-contained HTML file under `.dream-loop/<version>-review/` with the demo library at 1280, 900 and 390 pixels. The 900-pixel view enables every column. Use Compare to put two themes side by side and Actual size to inspect text without scaling. The generator checks that every screenshot decodes offline.
+For visual review, run `npm run review:themes` after a production build. It saves a self-contained HTML file under `.dream-loop/<version>-review/` with 24 fictional transfers at 1280, 900 and 390 pixels. The 900-pixel view enables every column. Use Compare to select either another theme or **Compact dashboard** for the same theme. Choose **Actual size** to inspect text without scaling. The generator checks that every screenshot decodes offline.
 
 For a plugin release, build the single source-only egg with Python 3.14:
 
@@ -59,6 +59,11 @@ Linux, macOS, and Windows. Chromium exercises the hosted plugin and standalone
 companion at full size, in a short desktop window, and at phone width. It also
 adds a paused torrent, opens the file list, and removes the torrent with the
 daemon. The profile, fixture torrent, and services are disposable.
+
+Linux also checks the library, Add Torrent review, file browser and settings
+with fictional transfers. A parallel Chromium job exercises all themes with
+standard and compact dashboards, wide values, long lists and narrow windows.
+Both checks must pass before CI attaches the release files.
 
 To reproduce the native check locally, install Python 3.12, npm dependencies,
 and a Chromium browser. Build the application and egg, then run

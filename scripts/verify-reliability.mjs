@@ -753,8 +753,11 @@ try {
     const partial = page.getByRole('dialog', { name: '1 of 2 torrents added', exact: true });
     await partial.waitFor();
     assert.match(await partial.getByRole('listitem').textContent(), /second.torrent/);
+    assert.match(await partial.textContent(), /Check your library before retrying/);
     await returnToReview();
     assert.equal(await page.getByLabel('Select first.torrent for adding', { exact: true }).count(), 0);
+    assert.equal(await page.getByLabel('Select second.torrent for adding', { exact: true }).isChecked(), false);
+    assert.ok(await page.getByRole('button', { name: 'Add to Deluge', exact: true }).isDisabled());
     await page.getByRole('button', { name: 'All', exact: true }).click();
     assert.equal(await page.getByLabel('Select second.torrent for adding', { exact: true }).isChecked(), true);
     uploadPaths = ['/tmp/second.torrent'];

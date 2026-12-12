@@ -85,15 +85,21 @@ export function assertTorrentAdded(result) {
 export function torrentBatchResult(result, names) {
   const added = [];
   const failed = [];
+  const unconfirmed = [];
+  // A short reply does not identify which upload was omitted. Only trust
+  // positional acknowledgements when the entire batch is accounted for.
   const valid = Array.isArray(result) && result.length === names.length;
   names.forEach((name, index) => {
     const item = valid ? result[index] : null;
     if (Array.isArray(item) && item[0] === true && typeof item[1] === 'string' && item[1].trim()) {
       added.push(name);
+    } else if (Array.isArray(item) && item[0] === false) {
+      const detail = typeof item[1] === 'string' ? item[1].trim() : '';
+      failed.push({ name, reason: detail || 'Deluge rejected this torrent.' });
     } else {
-      const detail = item?.[0] === false && typeof item[1] === 'string' ? item[1] : '';
-      failed.push({ name, reason: detail || 'Deluge did not confirm the add. Check for an existing torrent or invalid metadata.' });
+      unconfirmed.push(name);
+      failed.push({ name, reason: 'Deluge did not confirm this add.' });
     }
   });
-  return { added, failed };
+  return { added, failed, unconfirmed };
 }

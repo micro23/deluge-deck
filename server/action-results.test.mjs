@@ -59,6 +59,7 @@ test('batch adds distinguish confirmed torrents from failed or duplicate adds', 
   const result = torrentBatchResult([[true, 'torrent-id'], [false, 'Invalid metadata'], [true, null]], ['good.torrent', 'bad.torrent', 'duplicate.torrent']);
   assert.deepEqual(result.added, ['good.torrent']);
   assert.deepEqual(result.failed.map(item => item.name), ['bad.torrent', 'duplicate.torrent']);
+  assert.deepEqual(result.unconfirmed, ['duplicate.torrent']);
   assert.equal(result.failed[0].reason, 'Invalid metadata');
   assert.match(result.failed[1].reason, /did not confirm/);
 });
@@ -69,4 +70,17 @@ test('malformed batch results never silently drop an unconfirmed upload', () => 
     assert.equal(checked.added.length, 0);
     assert.equal(checked.failed.length, 2);
   }
+});
+
+test('only explicitly rejected uploads are safe to leave selected for retry', () => {
+  const names = ['first.torrent', 'second.torrent'];
+  for (const reply of [null, [[true, 'one']], [[true, 'one'], [false, 'bad'], [true, 'extra']]]) {
+    const result = torrentBatchResult(reply, names);
+    assert.deepEqual(result.unconfirmed, names);
+    assert.deepEqual(result.added, []);
+  }
+  const mixed = torrentBatchResult([[false, 'rejected'], [true, '  ']], names);
+  assert.deepEqual(mixed.unconfirmed, ['second.torrent']);
+  assert.equal(mixed.failed[0].reason, 'rejected');
+  assert.deepEqual(torrentBatchResult([[true, 'id'], [false, 'duplicate']], names).unconfirmed, []);
 });

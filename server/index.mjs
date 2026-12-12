@@ -335,10 +335,10 @@ class DelugeClient {
 }
 
 const demoTorrents = new Map([
-  ['a7f1c22d8e4b6a1098aa11f232d9e04d5801b8a1', { name: 'The Last Signal (2024) · 1080p WEB-DL', state: 'Downloading', progress: 68.4, total_size: 4850000000, total_done: 3317400000, total_uploaded: 1680000000, download_payload_rate: 18400000, upload_payload_rate: 2100000, eta: 824, ratio: 0.51, num_seeds: 42, total_seeds: 86, num_peers: 12, total_peers: 38, num_pieces: 1157, piece_length: 4194304, active_time: 6824, seeding_time: 0, queue: 1, tracker_host: 'tracker.cinemaclub.org', tracker_status: 'Announcing', save_path: 'D:\\Media\\Movies', time_added: 1718112000, label: 'Movies', message: '' }],
-  ['b3e1f2c9a0d441e2bd8c32a1234567890abcde12', { name: 'Ambient Worlds — Focus Vol. 03', state: 'Seeding', progress: 100, total_size: 2180000000, total_done: 2180000000, total_uploaded: 8440000000, download_payload_rate: 0, upload_payload_rate: 420000, eta: 0, ratio: 3.87, num_seeds: 0, total_seeds: 24, num_peers: 3, total_peers: 18, num_pieces: 1040, piece_length: 2097152, active_time: 186420, seeding_time: 142800, queue: 2, tracker_host: 'tracker.opentrackr.org', tracker_status: 'OK', save_path: 'D:\\Media\\Audio', time_added: 1717940200, completed_time: 1718093200, label: 'Audio', message: '' }],
-  ['d1c4a2f7e8894b70a6f4a8e2cf1200aa99887766', { name: 'Open Source Design Systems 2025', state: 'Paused', progress: 24.1, total_size: 952000000, total_done: 229000000, total_uploaded: 0, download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0, num_seeds: 15, total_seeds: 31, num_peers: 0, total_peers: 14, num_pieces: 908, piece_length: 1048576, active_time: 2380, seeding_time: 0, queue: 3, tracker_host: 'academictorrents.com', tracker_status: 'Error', save_path: 'D:\\Media\\Reference', time_added: 1717700400, label: 'Learning', message: '' }],
-  ['e8c2a33d91b84714ac2a99e7f5b05c0a11aa8822', { name: 'Sundown Circuit — Live at Primavera', state: 'Queued', progress: 0, total_size: 7360000000, total_done: 0, total_uploaded: 0, download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0, num_seeds: 4, total_seeds: 12, num_peers: 0, total_peers: 8, num_pieces: 1755, piece_length: 4194304, active_time: 0, seeding_time: 0, queue: 4, tracker_host: 'tracker.example.net', tracker_status: 'Queued', save_path: 'D:\\Media\\Music', time_added: 1718129000, label: 'Music', message: '' }],
+  ['a7f1c22d8e4b6a1098aa11f232d9e04d5801b8a1', { name: 'The Last Signal (2024) · 1080p WEB-DL', state: 'Downloading', progress: 68.4, total_size: 4850000000, total_done: 3317400000, total_uploaded: 1680000000, download_payload_rate: 18400000, upload_payload_rate: 2100000, eta: 824, ratio: 0.51, num_seeds: 42, total_seeds: 86, num_peers: 12, total_peers: 38, num_pieces: 1157, piece_length: 4194304, active_time: 6824, seeding_time: 0, queue: 0, tracker_host: 'tracker.cinemaclub.org', tracker_status: 'Announcing', save_path: 'D:\\Media\\Movies', time_added: 1718112000, label: 'Movies', message: '' }],
+  ['b3e1f2c9a0d441e2bd8c32a1234567890abcde12', { name: 'Ambient Worlds — Focus Vol. 03', state: 'Seeding', progress: 100, total_size: 2180000000, total_done: 2180000000, total_uploaded: 8440000000, download_payload_rate: 0, upload_payload_rate: 420000, eta: 0, ratio: 3.87, num_seeds: 0, total_seeds: 24, num_peers: 3, total_peers: 18, num_pieces: 1040, piece_length: 2097152, active_time: 186420, seeding_time: 142800, queue: 1, tracker_host: 'tracker.opentrackr.org', tracker_status: 'OK', save_path: 'D:\\Media\\Audio', time_added: 1717940200, completed_time: 1718093200, label: 'Audio', message: '' }],
+  ['d1c4a2f7e8894b70a6f4a8e2cf1200aa99887766', { name: 'Open Source Design Systems 2025', state: 'Paused', progress: 24.1, total_size: 952000000, total_done: 229000000, total_uploaded: 0, download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0, num_seeds: 15, total_seeds: 31, num_peers: 0, total_peers: 14, num_pieces: 908, piece_length: 1048576, active_time: 2380, seeding_time: 0, queue: 2, tracker_host: 'academictorrents.com', tracker_status: 'Error', save_path: 'D:\\Media\\Reference', time_added: 1717700400, label: 'Learning', message: '' }],
+  ['e8c2a33d91b84714ac2a99e7f5b05c0a11aa8822', { name: 'Sundown Circuit — Live at Primavera', state: 'Queued', progress: 0, total_size: 7360000000, total_done: 0, total_uploaded: 0, download_payload_rate: 0, upload_payload_rate: 0, eta: 0, ratio: 0, num_seeds: 4, total_seeds: 12, num_peers: 0, total_peers: 8, num_pieces: 1755, piece_length: 4194304, active_time: 0, seeding_time: 0, queue: 3, tracker_host: 'tracker.example.net', tracker_status: 'Queued', save_path: 'D:\\Media\\Music', time_added: 1718129000, label: 'Music', message: '' }],
 ]);
 const demoConfig = { add_paused: false, sequential_download: false, pre_allocate_storage: false, max_download_speed: 25000, max_upload_speed: 5000, max_connections_global: 200, download_location: 'D:\\Torrents', move_completed: false, move_completed_path: 'D:\\Completed', listen_ports: [6881, 6881], random_port: false, proxy: { hostname: '', port: 8080, type: 0, username: '', password: '', proxy_hostnames: true, proxy_peer_connections: true, proxy_tracker_connections: true, force_proxy: false, anonymous_mode: false }, cache_size: 512, cache_expiry: 60 };
 const demoHosts = new Map([
@@ -400,16 +400,22 @@ function demoUpdate() {
     filters: { state: ['Downloading', 'Seeding', 'Paused', 'Queued'] },
   };
 }
+function orderedDemoTorrents() {
+  return [...demoTorrents.entries()].sort((left, right) => left[1].queue - right[1].queue);
+}
+function renumberDemoQueue(ordered = orderedDemoTorrents()) {
+  ordered.forEach(([, torrent], index) => { torrent.queue = index; });
+}
 function moveDemoQueue(ids, direction) {
   const selected = new Set(ids);
-  const ordered = [...demoTorrents.entries()].sort((left, right) => Number(left[1].queue) - Number(right[1].queue));
+  const ordered = orderedDemoTorrents();
   const chosen = ordered.filter(([id]) => selected.has(id));
   const remaining = ordered.filter(([id]) => !selected.has(id));
   if (direction === 'top') ordered.splice(0, ordered.length, ...chosen, ...remaining);
   if (direction === 'bottom') ordered.splice(0, ordered.length, ...remaining, ...chosen);
   if (direction === 'up') for (let index = 1; index < ordered.length; index += 1) { if (selected.has(ordered[index][0]) && !selected.has(ordered[index - 1][0])) [ordered[index - 1], ordered[index]] = [ordered[index], ordered[index - 1]]; }
   if (direction === 'down') for (let index = ordered.length - 2; index >= 0; index -= 1) { if (selected.has(ordered[index][0]) && !selected.has(ordered[index + 1][0])) [ordered[index], ordered[index + 1]] = [ordered[index + 1], ordered[index]]; }
-  ordered.forEach(([, torrent], index) => { torrent.queue = index; });
+  renumberDemoQueue(ordered);
 }
 function addDemoTorrent(source, options = {}) {
   let url;
@@ -541,6 +547,7 @@ function demoRpc(method, params) {
   }
   if (method === 'core.remove_torrents') {
     ids.forEach(id => { demoTorrents.delete(id); demoFilePriorities.delete(id); demoFilePaths.delete(id); });
+    renumberDemoQueue();
     return [];
   }
   if (method === 'web.add_torrents') return params[0].map(file => {

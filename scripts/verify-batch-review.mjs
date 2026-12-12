@@ -20,12 +20,15 @@ try {
     const compact = width <= 760 || height <= 540;
     let available = 75;
     const batches = [];
-    await page.route('**/api/upload', route => route.fulfill({ json: { success: true, files: ['/one', '/two'] } }));
+    let uploadPaths = ['/one', '/two'];
+    await page.route('**/api/upload', route => route.fulfill({ json: { success: true, files: uploadPaths } }));
     await page.route('**/api/rpc', route => {
       const { method, params } = route.request().postDataJSON();
       if (method === 'core.get_free_space') return route.fulfill({ json: { result: available } });
       if (method === 'web.add_torrents') {
         batches.push(params[0]);
+        if (batches.length === 2) return route.fulfill({ status: 502, json: { error: { message: 'Batch reply interrupted.' } } });
+        if (batches.length === 3) return route.fulfill({ json: { result: [[true, 'retry-id']] } });
         return route.fulfill({ json: { result: [[true, 'added'], [false, 'Duplicate transfer']] } });
       }
       return route.continue();
@@ -94,8 +97,30 @@ try {
     await page.getByRole('button', { name: 'Return to review' }).click();
     await contents.getByText('second.torrent', { exact: true }).waitFor();
     assert.match(await status.textContent(), /1 torrent · 1 file · 12 B/);
+
+    // A dropped reply is ambiguous even when Deluge already accepted files.
+    // Keep the drafts but require deliberate reselection before another add.
+    uploadPaths = ['/two', '/three'];
+    await choose.setInputFiles(valid('third.torrent'));
+    await confirm.click();
+    const unknown = page.getByRole('dialog', { name: 'Add status unknown' });
+    await unknown.getByText(/Check your library before retrying/).waitFor();
+    await unknown.getByText('Batch reply interrupted.').waitFor();
+    assert.equal(await unknown.getByRole('listitem').count(), 2);
+    await unknown.getByRole('button', { name: 'Return to review' }).click();
+    await button('Include torrent').waitFor();
+    assert.ok(await confirm.isDisabled());
+    assert.equal(await status.textContent(), 'No torrents selected');
+    assert.equal(batches.length, 2, 'No automatic retries after an ambiguous add');
+    await button('Include torrent').click();
+    assert.match(await status.textContent(), /1 torrent · 1 file · 12 B/);
+    uploadPaths = ['/two'];
+    await confirm.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(batches.length, 3);
+    assert.deepEqual(batches[2].map(item => item.options.file_priorities), [[4]]);
     assert.deepEqual(errors, []);
     await page.close();
-    console.log('PASS', theme, width, 'batch issue navigation, byte totals and partial recovery');
+    console.log('PASS', theme, width, 'batch issue navigation, byte totals, partial and unconfirmed recovery');
   }
 } finally { await browser.close(); }

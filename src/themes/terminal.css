@@ -225,7 +225,7 @@
   gap:8px;
 }
 
-:root[data-theme="terminal"] .search-wrap::before { content:"[ Search:"; color:var(--muted-2); font-size:17px; white-space:nowrap; }
+:root[data-theme="terminal"] .search-wrap::before { content:"["; color:var(--muted-2); font-size:17px; white-space:nowrap; }
 :root[data-theme="terminal"] .search-wrap::after { content:"]"; color:var(--muted-2); font-size:17px; }
 :root[data-theme="terminal"] .search-wrap>svg { display:none; }
 
@@ -716,7 +716,7 @@
     overflow:visible;
   }
   :root[data-theme="terminal"] body .topbar .search-wrap:focus-within { flex-basis:200px; box-shadow:none; }
-  :root[data-theme="terminal"] body .topbar .search-wrap::before { content:"[ Search:"!important; font-size:16px; }
+  :root[data-theme="terminal"] body .topbar .search-wrap::before { content:"["!important; font-size:16px; }
   :root[data-theme="terminal"] body .topbar .search-wrap::after { content:"]"!important; font-size:16px; }
   :root[data-theme="terminal"] body .topbar .search-wrap>svg { display:none; }
   :root[data-theme="terminal"] body .topbar .search-wrap input { font-size:16px; width:0; }
@@ -886,7 +886,7 @@
   :root[data-theme="terminal"] body .workspace .stats-grid .stat-card { border:1px solid #a3a49c!important; }
   :root[data-theme="terminal"] body .workspace .stats-grid .stat-card span { font-size:12px!important; }
   :root[data-theme="terminal"] body .workspace .stats-grid .stat-card strong { font-size:18px!important; }
-  :root[data-theme="terminal"] body .mobile-brand::before { content:"[ CLI TORRENT ]"; font-size:17px; }
+  :root[data-theme="terminal"] body .mobile-brand::before { content:"[ DELUGE ]"; font-size:17px; white-space:nowrap; }
   :root[data-theme="terminal"] body .mobile-brand .brand { display:none; }
   :root[data-theme="terminal"] body .workspace { display:flex!important; flex-direction:column!important; overflow:auto; }
   :root[data-theme="terminal"] body .workspace>.mobile-transfers { order:1!important; flex:1 1 auto!important; }

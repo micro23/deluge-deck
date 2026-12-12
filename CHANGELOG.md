@@ -1,5 +1,8 @@
 ## 1.0.119 — live library filters, safer batch actions and smoother updates
 
+- The actions menu shows the current queue position. After a move, Deck checks the new position before reporting it. Transfers outside the queue have their movement controls disabled.
+- An interrupted batch reply leaves unconfirmed transfers unchecked in review so you can check the library before retrying.
+- Choose Compact dashboard in Find torrents and commands to fit more transfers on screen. Restoring the dashboard brings back the theme artwork and statistics. Paper’s mobile toolbar remains readable in long libraries, and Terminal gives the phone search field more space.
 - A folder or bulk priority change under Complete or Incomplete now skips files that left the filter before the update.
 - Fixed blank rows in the middle of long Darkhand lists on tablets. The confirmation for unsaved preferences stays clickable in WebKit.
 - Sort by two fields on desktop or phone. Shift-click a different heading to order ties, or type `sort` in Find torrents and commands to choose both fields and directions.

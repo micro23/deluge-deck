@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import { THEMES } from '../src/app/themes.js';
 import { SPORTS_CLUBS } from '../src/app/sports-clubs.js';
 import { contrastRatio } from '../server/theme-contrast.mjs';
+import { settleLibrary } from './settle-library.mjs';
 
 const origin = process.env.DECK_PREVIEW_URL || 'http://127.0.0.1:8118';
 assert.equal((await fetch(`${origin}/api/health`).then(r => r.json())).mode, 'demo', 'Use the fictional demo library');
@@ -11,6 +12,16 @@ const output = process.env.SCREENSHOT_DIR || '/tmp/deck-theme-review';
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel:'chrome', headless:true });
 const results = [];
+// Short laptops and narrower desktops share the compact telemetry strip.
+// Phone cards return to their own artwork and layout.
+const viewports = [
+  { width:1456, height:900 },
+  { width:1366, height:768, compactStats:true },
+  { width:1200, height:900, compactStats:true },
+  { width:820, height:1000, compactStats:true },
+  { width:390, height:844 },
+  { width:320, height:740 },
+];
 const redesignedThemes = {
   light: '.notebook-brand:visible',
   ocean: '.ocean-bandwidth-module',
@@ -27,15 +38,13 @@ try {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(t => localStorage.setItem('deck-theme', t), theme);
-    for (const [width,height] of [[1456,900],[1200,900],[820,1000],[390,844],[320,740]]) {
+    for (const {width, height, compactStats = false} of viewports) {
       await page.setViewportSize({width,height});
       await page.goto(origin);
       const metric = primaryMetric[theme] || '.stat-card strong';
       await page.locator(metric).first().waitFor();
       await page.waitForFunction(selector => /\d/.test(document.querySelector(selector)?.textContent || '') && document.querySelector(selector).textContent !== '0', metric);
-      await page.evaluate(() => document.fonts.ready);
-      // Auto sizing runs after font loading and ResizeObserver delivery.
-      await page.waitForTimeout(250);
+      await settleLibrary(page);
       if (redesignedThemes[theme]) {
         await page.locator(redesignedThemes[theme]).waitFor({ state: 'attached' });
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${theme} ${width}: layout fits the viewport`);
@@ -98,7 +107,7 @@ try {
             return {width:box.width,height:box.height,fits:box.left>=badge.left && box.right<=badge.right && box.top>=badge.top && box.bottom<=badge.bottom,color:getComputedStyle(node).color,background:getComputedStyle(node.parentElement).backgroundColor};
           }));
           assert.equal(icons.length,4);
-          const iconSize = width <= 900 ? 16 : width <= 1280 ? 21 : 28;
+          const iconSize = width <= 900 ? 16 : compactStats ? 21 : 28;
           assert.ok(icons.every(icon => icon.width >= iconSize && icon.height >= iconSize && icon.fits), `${theme} icons are visible and contained`);
           const hex = color => '#' + color.match(/\d+/g).slice(0,3).map(v => Number(v).toString(16).padStart(2,'0')).join('');
           assert.ok(icons.every(icon => contrastRatio(hex(icon.color),hex(icon.background)) >= 3), `${theme} icon contrast meets 3:1`);
@@ -111,7 +120,7 @@ try {
           });
         }), `${theme} masthead text fits without clipping`);
       }
-      const cards = await page.locator('.stat-card').evaluateAll((nodes, isNewSports) => nodes.map(card => {
+      const cards = await page.locator('.stat-card').evaluateAll((nodes, {isNewSports, compactStats}) => nodes.map(card => {
         const box = card.getBoundingClientRect();
         const text = card.children[1];
         const logos = [...card.querySelectorAll('.theme-detail')].map(n => n.getBoundingClientRect());
@@ -119,12 +128,12 @@ try {
           const r=el.getBoundingClientRect();
           return !r.width || (r.left >= box.left && r.right <= box.right && el.scrollWidth <= el.clientWidth+1 && (!isNewSports || (r.top >= box.top + 3 && r.bottom <= box.bottom - 3)));
         }),
-          seals:logos.length === 2 && logos.every(r => innerWidth > 760 && innerWidth <= 1280
+          seals:logos.length === 2 && logos.every(r => compactStats
             ? r.width === 0 && r.height === 0
-            : r.left >= box.left && r.right <= box.right && r.bottom <= box.bottom),
+            : r.width > 0 && r.height > 0 && r.left >= box.left && r.right <= box.right && r.bottom <= box.bottom),
           matched:logos.length === 2 && Math.abs(logos[0].width-logos[1].width)<1,
           font:parseFloat(getComputedStyle(text.querySelector('span')).fontSize)};
-      }), Boolean(SPORTS_CLUBS[theme]?.material));
+      }), {isNewSports:Boolean(SPORTS_CLUBS[theme]?.material), compactStats});
       if (theme === 'darkhand') {
         assert.equal(await page.locator('.dh-stat').count(), 6);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
@@ -163,17 +172,25 @@ try {
         el.textContent=original; return fits;
       }));
       assert.ok(stress.every(Boolean), `${theme} ${width}: long speed values overflow`);
-      await page.screenshot({path:`${output}/${theme}-${width}.png`});
+      const foreground = await page.screenshot({path:`${output}/${theme}-${width}.png`});
       // Save foreground samples and a matching background render for contrast QA.
-      const samples = await page.evaluate(() => [...document.querySelectorAll('.stat-card span,.stat-card small,.table-shell th,.state-badge,.torrent-name strong,.mobile-transfer-name')].filter(el => {
+      const samples = await page.evaluate(() => [...document.querySelectorAll('.stat-card span,.stat-card small,.table-shell .sort-button,.table-state-label,.torrent-name strong,.mobile-transfer-name')].filter(el => {
         const r=el.getBoundingClientRect();return r.width && r.height && r.x>=0 && r.right<=innerWidth && r.bottom<=innerHeight;
-      }).map(el => {const r=el.getBoundingClientRect();return {text:el.textContent,color:getComputedStyle(el).color,x:r.x,y:r.y,w:r.width,h:r.height};}));
-      await page.addStyleTag({content:'.stat-card span,.stat-card small,.table-shell th,.state-badge,.torrent-name strong,.mobile-transfer-name { color:transparent!important; text-shadow:none!important; }'});
-      await page.screenshot({path:`${output}/${theme}-${width}-background.png`});
-      results.push({theme,width,cards,samples});
+      }).map(el => {
+        const r = el.getBoundingClientRect(), color = getComputedStyle(el).color;
+        // The production CSP can block injected style tags. Hide only glyphs,
+        // preserving backgrounds and borders that depend on currentColor.
+        el.style.setProperty('-webkit-text-fill-color', 'transparent', 'important');
+        el.style.setProperty('text-shadow', 'none', 'important');
+        return {text:el.textContent,color,x:r.x,y:r.y,w:r.width,h:r.height};
+      }));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const background = await page.screenshot({path:`${output}/${theme}-${width}-background.png`});
+      assert.ok(samples.length && !foreground.equals(background), `${theme} ${width}: contrast samples must include visible text`);
+      results.push({theme,width,height,cards,samples});
     }
     assert.deepEqual(errors,[]); await page.close();
-    console.log(`Verified ${theme}: five sizes, every column resized by pointer and keyboard`);
+    console.log(`Verified ${theme}: ${viewports.length} sizes, every column resized by pointer and keyboard`);
   }
   await writeFile(`${output}/audit.json`,JSON.stringify(results));
 } finally {await browser.close();}

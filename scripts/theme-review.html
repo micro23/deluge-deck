@@ -56,7 +56,7 @@
     </div>
     <div class="pager">
       <label for="compare">Compare</label>
-      <select id="compare"><option value="">Off</option></select>
+      <select id="compare"><option value="">Off</option><option value="compact">Compact dashboard</option></select>
     </div>
     <nav aria-label="View">
       <button data-mode="0">Desktop</button>
@@ -99,8 +99,10 @@
     for (const [figure,menu] of [[get('first'), dropdown], [get('second'), compare]]) {
       figure.hidden = !menu.value;
       if (figure.hidden) continue;
-      const key = menu.value + '-' + width;
-      const name = menu.selectedOptions[0].text;
+      const compact = menu.value === 'compact';
+      const theme = compact ? dropdown : menu;
+      const key = theme.value + '-' + width + (compact ? '-compact' : '');
+      const name = theme.selectedOptions[0].text + (compact ? ' · Compact' : '');
       const img = figure.querySelector('img'), link = figure.querySelector('a');
       figure.querySelector('span').textContent = name;
       if (img.dataset.key === key) continue;

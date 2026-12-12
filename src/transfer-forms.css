@@ -390,6 +390,9 @@
 .add-failures li + li { margin-top:8px; padding-top:8px; border-top:1px solid var(--line); }
 .add-failures strong, .add-failures span { display:block; }
 .add-failures strong { color:var(--text); }
+.add-failures > strong { margin-bottom:10px; line-height:1.45; }
+.add-failures > p { margin:0; }
+.add-failures > p + ul { margin-top:10px; }
 
 /* Keep the password, feedback and submit action together on short landscape screens. */
 @media (min-width: 500px) and (max-height: 480px) {

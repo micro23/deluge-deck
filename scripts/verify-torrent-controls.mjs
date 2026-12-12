@@ -68,6 +68,8 @@ const server = http.createServer(async (req, res) => {
       failNext = false;
       return json(res, { error: { message: 'Daemon refused the action.' } });
     }
+    // The real daemon can return null without changing the position.
+    if (method === 'core.queue_down') return json(res, { result: null });
     if (method === 'core.remove_torrents') {
       const failures = [];
       for (const id of params[0]) {
@@ -151,6 +153,14 @@ try {
     });
     const firstActions = page.getByRole('button', { name: `Actions for ${names[0]}`, exact: true });
     await firstActions.click();
+    const queue = menu.getByRole('group', { name: 'Move torrent in queue' });
+    const move = name => queue.getByRole('button', { name, exact: true });
+    assert.ok(await move('Top').isDisabled());
+    assert.ok(await move('Up').isDisabled());
+    await move('Down').click();
+    await page.getByText('Queue request sent. Still at position 1.', { exact:true }).waitFor();
+    assert.deepEqual(calls.shift(), { method:'core.queue_down', params:[['0']] });
+    await firstActions.click();
     // A live queue reorder should move a button-opened menu with its transfer.
     const expectMenuAtRow = index => page.waitForFunction(index => {
       const trigger = document.querySelector('[data-virtual-hash="0"] .row-menu');
@@ -162,6 +172,11 @@ try {
     torrents[0].queue = 2;
     torrents[2].queue = 0;
     await expectMenuAtRow(2);
+    assert.ok(await move('Top').isEnabled());
+    assert.ok(await move('Up').isEnabled());
+    torrents[0].queue = -1;
+    await menu.getByText('NOT IN QUEUE', { exact:true }).waitFor();
+    assert.equal(await queue.locator('button:disabled').count(), 4);
     torrents[0].queue = 0;
     torrents[2].queue = 2;
     await expectMenuAtRow(0);

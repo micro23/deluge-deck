@@ -9,8 +9,25 @@ const reportedNumber = n => (typeof n === 'number' || typeof n === 'string' && n
 const rate = n => reportedNumber(n) && Number(n) >= 0 ? `${formatBytes(n)}/s` : '—';
 const limit = n => !reportedNumber(n) ? 'Limit unavailable' : Number(n) >= 0 ? `${n} KiB/s limit` : 'No limit';
 
-export function DarkhandSwitches({ layout, setLayout }) {
-  return <div className="dh-switches">{[['stats', 'Stats', ['above', 'below']], ['details', 'Details', ['right', 'bottom']]].map(([key, label, values]) => <div key={key} role="group" aria-label={`${label} placement`}><span>{label}</span><div>{values.map(value => <button key={value} aria-pressed={layout[key] === value} onClick={() => setLayout(current => ({ ...current, [key]: value }))}>{value[0].toUpperCase() + value.slice(1)}</button>)}</div></div>)}</div>;
+export function DarkhandSwitches({ layout, setLayout, restoreDashboard }) {
+  const groups = [['stats', 'Stats', ['above', 'below']], ['details', 'Details', ['right', 'bottom']]];
+  return <div className="dh-switches">{groups.map(([key, label, values]) =>
+    key === 'stats' && restoreDashboard
+      ? <div key={key}><div>
+          <button type="button" onClick={event => {
+            restoreDashboard();
+            if (event.detail === 0) document.querySelector('.search-wrap input')?.focus({ preventScroll:true });
+          }} title="Restore dashboard" aria-label="Show stats and restore dashboard">Show stats</button>
+        </div></div>
+      : <div key={key} role="group" aria-label={`${label} placement`}>
+          <span>{label}</span>
+          <div>{values.map(value =>
+            <button key={value} aria-pressed={layout[key] === value} onClick={() => setLayout(current => ({ ...current, [key]: value }))}>
+              {value[0].toUpperCase() + value.slice(1)}
+            </button>)}
+          </div>
+        </div>
+  )}</div>;
 }
 
 const chartTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });

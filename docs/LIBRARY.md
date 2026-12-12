@@ -28,11 +28,21 @@ Numeric filters accept `<`, `<=`, `=`, `>=` and `>`. Leaving out the comparison 
 
 ## Arrange a busy library
 
+Open **Find torrents and commands** and choose **Compact dashboard** to put the transfer list above the fold. The banner and summary cards disappear while your columns, search and selection stay in place. Choose **Restore dashboard** in the same menu, click the panel icon beside search, or use **Show stats** in Darkhand. Deck remembers this choice in the current browser when storage is available.
+
 On desktop, open **Choose visible columns** at the right edge of the heading row. **Essentials** keeps state, progress, both rates and ETA next to the name. **Downloading** adds swarm and queue information. **Seeding** focuses on uploaded bytes, upload rate, ratio and time spent seeding. **Undo preset** restores your prior layout while the menu is open.
 
 On narrow screens, read across one line at a time. The fields follow the same order as the headings above. A shared divider resizes all fields in its vertical strip. Drag it to preview, release to save, or press Escape to cancel. Double-click the divider or focus it and press Home to restore automatic sizing. Shift+Left or Shift+Right moves a focused heading.
 
 To group by state and show the fastest downloads first within each group, click **State** and Shift-click **Download**. Shift+Enter works on a focused heading. Repeat the second action to reverse its direction. Shift-click **State** to remove the second field. On any device, search for `sort` in **Find torrents and commands** to set both fields and directions. To return to queue order choose **Queue**, **Ascending**, and **No second sort**.
+
+## Check the queue
+
+Open a torrent’s actions to see its current queue position. The first torrent is number 1. Top and Up are disabled there. A torrent outside the queue has no position to change. The message after a move shows the position Deluge reports, even if it stayed the same. Sorting by a different column only changes the order on screen.
+
+## Retry a batch
+
+When Deluge confirms only some adds, those torrents leave the review list. Explicitly rejected items stay selected. If the reply is incomplete or interrupted, Deck unchecks every unconfirmed item and keeps its file choices. Check your library before using **Include torrent** to try again.
 
 ## Check a selection before acting
 

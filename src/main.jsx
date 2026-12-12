@@ -34,6 +34,8 @@ import {
   MoreHorizontal,
   Network,
   Palette,
+  PanelTopClose,
+  PanelTopOpen,
   Pause,
   Pencil,
   Play,
@@ -603,7 +605,7 @@ function ThemeMenu({ theme, setTheme }) {
     </div>
   );
 }
-function SearchField({ search, setSearch, onOpenCommands, firstResult, placeholder = 'Search torrents…' }) {
+function SearchField({ search, setSearch, onOpenCommands, restoreDashboard, firstResult, placeholder = 'Search torrents…' }) {
   const input = useRef(null);
   const clear = () => {
     setSearch('');
@@ -611,7 +613,15 @@ function SearchField({ search, setSearch, onOpenCommands, firstResult, placehold
   };
   return (
     <div className="search-wrap">
-      <Search size={17} />
+      {restoreDashboard ? (
+        <button type="button" className="restore-dashboard" aria-label="Restore dashboard"
+          title="Restore dashboard artwork and stats" onClick={event => {
+            restoreDashboard();
+            if (event.detail === 0) input.current?.focus({ preventScroll:true });
+          }}>
+          <PanelTopOpen size={17} aria-hidden="true" />
+        </button>
+      ) : <Search size={17} />}
       <input
         ref={input}
         value={search}
@@ -1539,6 +1549,7 @@ function AccountMenu({ session, onLogout, onError }) {
   );
 }
 function Topbar({
+  restoreDashboard,
   search,
   setSearch,
   onOpenCommands,
@@ -1574,7 +1585,7 @@ function Topbar({
           <h1>{{ dark: 'Midnight', sunset: 'Deluge Deck' }[theme] || 'Deluge'}</h1>
         </div>
         {layoutControls}
-        {(theme === 'darkhand' || ((theme === 'terminal' || theme === 'matrix' || theme === 'independence' || CORE_THEMES[theme]) && !mobile)) && <SearchField search={search} setSearch={setSearch} onOpenCommands={onOpenCommands} firstResult={firstResult} />}
+        {(theme === 'darkhand' || ((theme === 'terminal' || theme === 'matrix' || theme === 'independence' || CORE_THEMES[theme]) && !mobile)) && <SearchField restoreDashboard={restoreDashboard} search={search} setSearch={setSearch} onOpenCommands={onOpenCommands} firstResult={firstResult} />}
         <div className="top-actions">
           <GlobalControls
             key={daemonGeneration.current}
@@ -2866,6 +2877,7 @@ const LIVE_SEARCHES = [
 ];
 
 function CommandPalette({
+  compactDashboard, toggleDashboard,
   sort, setSort,
   onClose,
   onAdd,
@@ -2908,13 +2920,15 @@ function CommandPalette({
     ['Open Preferences', onPreferences, Settings2],
     ['Refresh torrents', onRefresh, RefreshCw],
     ['Focus search', onSearch, Search],
+    [compactDashboard ? 'Restore dashboard' : 'Compact dashboard', toggleDashboard,
+      compactDashboard ? PanelTopOpen : PanelTopClose, 'compact dashboard stats summary'],
     ...(selectedCount ? [
       [`Resume ${target}`, () => onSelectionAction('resume'), Play],
       [`Pause ${target}`, () => onSelectionAction('pause'), Pause],
       [`Recheck ${target}`, () => onSelectionAction('recheck'), RotateCcw],
       [`Remove ${target}…`, () => onSelectionAction('remove'), Trash2],
     ] : []),
-  ].filter(([label]) => terms.every(term => label.toLowerCase().includes(term)));
+  ].filter(([label, , , keywords = '']) => terms.every(term => (label.toLowerCase() + ' ' + keywords).includes(term)));
   const run = (action) => {
     onClose();
     action();
@@ -5752,6 +5766,7 @@ function AddTorrentModal({
         }, { signal });
         signal.throwIfAborted();
         setUploadProgress('');
+        let replyError;
         const result = await rpc('web.add_torrents', [
           uploaded.map((file, index) => ({
             path: file,
@@ -5766,17 +5781,32 @@ function AddTorrentModal({
               ),
             },
           })),
-        ], { signal });
+        ], { signal }).catch(reason => {
+          // Deluge Web can fail to serialize a mixed batch after the daemon
+          // accepted some uploads. Never resend to discover what succeeded.
+          replyError = reason.message;
+          return null;
+        });
         signal.throwIfAborted();
-        const { added, failed } = torrentBatchResult(result, selectedTorrents.map(file => file.name));
+        const { added, failed, unconfirmed } = torrentBatchResult(result, selectedTorrents.map(file => file.name));
         if (failed.length) {
           const remaining = added.length ? removeReviewTorrents(added) : files;
+          if (unconfirmed.length) setSelectedAddFiles(current => {
+            const next = new Set(current);
+            for (const name of unconfirmed) next.delete(name);
+            return next;
+          });
           showReviewTorrent(remaining.find(file => file.name === failed[0].name), remaining);
           if (added.length) await onAdded();
           if (signal.aborted) return;
           setError({
             title: added.length ? `${added.length} of ${selectedTorrentCount} torrents added`
+              : unconfirmed.length ? 'Add status unknown'
               : selectedTorrentCount === 1 ? 'Deluge could not add this torrent' : 'Deluge could not add these torrents',
+            warning: unconfirmed.length
+              ? 'Check your library before retrying. Deluge may have added these torrents. Unconfirmed items are unchecked in review.'
+              : null,
+            message: replyError,
             failed,
           });
           return;
@@ -5810,6 +5840,7 @@ function AddTorrentModal({
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-error-title"
+          aria-describedby={error.warning ? 'add-review-warning' : undefined}
         >
           <div className="modal-head">
             <div>
@@ -5826,9 +5857,13 @@ function AddTorrentModal({
           </div>
           <div className="modal-message-body">
             <AlertTriangle size={24} />
-            {error.failed ? <ul className="add-failures" aria-label="Torrents to review">
-              {error.failed.map(file => <li key={file.name}><strong>{file.name}</strong><span>{file.reason}</span></li>)}
-            </ul> : <p>{error.message}</p>}
+            <div className="add-failures">
+              {error.warning && <strong id="add-review-warning">{error.warning}</strong>}
+              {error.message && <p>{error.message}</p>}
+              {error.failed && <ul className="add-failures" aria-label="Torrents to review">
+                {error.failed.map(file => <li key={file.name}><strong>{file.name}</strong><span>{file.reason}</span></li>)}
+              </ul>}
+            </div>
           </div>
           <div className="modal-foot">
             <span>Your review details are still available.</span>
@@ -6267,6 +6302,13 @@ function App({ pendingStartupTheme }) {
     } catch { return { stats: 'below', details: 'bottom', collapsed: false }; }
   });
   useEffect(() => { localStorage.setItem('deck-darkhand-layout', JSON.stringify(darkhandLayout)); }, [darkhandLayout]);
+  const [compactDashboard, setCompactDashboard] = useState(() => localStorage.getItem('deck-compact-dashboard') === 'true');
+  const changeDashboard = compact => {
+    setCompactDashboard(compact);
+    if (compact) localStorage.setItem('deck-compact-dashboard', 'true');
+    else localStorage.removeItem('deck-compact-dashboard');
+  };
+  const restoreDashboard = compactDashboard ? () => changeDashboard(false) : undefined;
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const openCommands = () => {
     signalPopover('command');
@@ -6313,6 +6355,8 @@ function App({ pendingStartupTheme }) {
   const menuTrigger = useRef(null);
   const menuRowIndex = useRef(0);
   const menuHash = menuTorrent?.hash;
+  const menuRank = menuTorrent ? queueRank(menuTorrent) : Number.MAX_SAFE_INTEGER;
+  const outsideQueue = menuTorrent?.queue === -1 || menuTorrent?.queue === '-1';
   const mobileMenuOpen = Boolean(mobileLayout && menuHash);
   useModalFocus(menuRef, mobileMenuOpen);
   useDialogDismiss(() => setMenuTorrent(null), menuRef, false, mobileMenuOpen);
@@ -6535,6 +6579,7 @@ function App({ pendingStartupTheme }) {
           current &&
           (next.find((torrent) => torrent.hash === current.hash) || null),
       );
+      return next;
     } catch (reason) {
       if (!refreshGate.current.isCurrent(token)) return;
       refreshFailures.current = Math.min(refreshFailures.current + 1, 5);
@@ -6759,10 +6804,6 @@ function App({ pendingStartupTheme }) {
       resume: 'Resumed',
       recheck: 'Recheck started',
       reannounce: 'Reannounce sent',
-      queueTop: 'Moved to top',
-      queueUp: 'Moved up',
-      queueDown: 'Moved down',
-      queueBottom: 'Moved to bottom',
     };
     const generation = daemonGeneration.current;
     setActionBusy(action);
@@ -6777,8 +6818,19 @@ function App({ pendingStartupTheme }) {
         return next.size === current.size ? current : next;
       });
       setMenuTorrent(null);
-      await refresh();
+      const updated = await refresh();
       if (generation !== daemonGeneration.current) return;
+      if (action.startsWith('queue')) {
+        // Deluge also returns null when a queue move has no effect.
+        const current = updated?.find(torrent => torrent.hash === target[0]);
+        const rank = current && queueRank(current);
+        setCopied(rank == null || rank === Number.MAX_SAFE_INTEGER
+          ? 'Queue request sent. Position unavailable.'
+          : rank === menuRank
+            ? `Queue request sent. Still at position ${rank + 1}.`
+            : `Current queue position: ${rank + 1}.`);
+        return;
+      }
       setCopied(
         `${labels[action] || 'Action'} ${target.length === 1 ? 'torrent' : `${target.length} torrents`}.`,
       );
@@ -6897,7 +6949,8 @@ function App({ pendingStartupTheme }) {
   }[filter] || 'Torrents';
   return (
     <div
-      className={`app-shell ${theme === 'darkhand' ? `dh-dashboard dh-stats-${darkhandLayout.stats} dh-details-${darkhandLayout.details} ${darkhandLayout.collapsed ? 'dh-details-collapsed' : ''}` : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      className={`app-shell ${theme === 'darkhand' ? `dh-dashboard dh-stats-${compactDashboard ? 'below' : darkhandLayout.stats} dh-details-${darkhandLayout.details} ${darkhandLayout.collapsed ? 'dh-details-collapsed' : ''}` : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      data-compact-dashboard={compactDashboard || undefined}
       data-sport={SPORTS_CLUBS[theme]?.sport}
       style={theme === 'darkhand' ? { '--dh-details-width': `${darkhandLayout.width || 400}px`, '--dh-details-height': darkhandLayout.height ? `${darkhandLayout.height}px` : '30vh' } : undefined}
       onClickCapture={event => {
@@ -6938,8 +6991,9 @@ function App({ pendingStartupTheme }) {
       <main className="main-content">
         <h1 className="deck-visually-hidden">Deluge Deck torrent library</h1>
         <Topbar
+          restoreDashboard={theme === 'darkhand' ? undefined : restoreDashboard}
           daemonGeneration={daemonGeneration}
-          layoutControls={theme === 'darkhand' ? <DarkhandSwitches layout={darkhandLayout} setLayout={setDarkhandLayout} /> : null}
+          layoutControls={theme === 'darkhand' ? <DarkhandSwitches layout={darkhandLayout} setLayout={setDarkhandLayout} restoreDashboard={restoreDashboard} /> : null}
           search={search}
           setSearch={setSearch}
           onOpenCommands={openCommands}
@@ -7011,7 +7065,7 @@ function App({ pendingStartupTheme }) {
               </button>
             </div>
           )}
-          {theme !== 'darkhand' && ((theme !== 'terminal' && theme !== 'matrix' && theme !== 'independence' && !CORE_THEMES[theme]) || mobileLayout) && <SearchField search={search} setSearch={setSearch} onOpenCommands={openCommands} firstResult={firstResult} />}
+          {theme !== 'darkhand' && ((theme !== 'terminal' && theme !== 'matrix' && theme !== 'independence' && !CORE_THEMES[theme]) || mobileLayout) && <SearchField restoreDashboard={restoreDashboard} search={search} setSearch={setSearch} onOpenCommands={openCommands} firstResult={firstResult} />}
           {theme !== 'darkhand' && <div className="page-heading">
             <div>
               <h1>
@@ -7023,7 +7077,7 @@ function App({ pendingStartupTheme }) {
               <Plus size={17} /> Add torrent
             </button>
           </div>}
-          <DashboardHeader>
+          {!compactDashboard && <DashboardHeader>
             <SportsMasthead theme={theme} />
             <CoreMasthead
               onOpen={openDetails}
@@ -7076,7 +7130,7 @@ function App({ pendingStartupTheme }) {
                 trend={telemetryHistory.library}
               />
             </div>}
-          </DashboardHeader>
+          </DashboardHeader>}
           {theme === 'dark' && !mobileLayout && <div className="midnight-library-heading">
             <h2>{libraryHeading}</h2><span>{filtered.length}</span>
           </div>}
@@ -7147,7 +7201,7 @@ function App({ pendingStartupTheme }) {
               />}
             />
             {theme === 'darkhand' && <>
-              <DarkhandOverview stats={stats} counts={torrentCounts} browserSamples={telemetryHistory.browser} onPreferences={openPreferences} fresh={Boolean(lastSync) && !refreshError} daemonConnected={sessionData?.connected === true} sourceKey={sessionData?.host?.id || sessionData?.delugeUrl || 'default'} />
+              {!compactDashboard && <DarkhandOverview stats={stats} counts={torrentCounts} browserSamples={telemetryHistory.browser} onPreferences={openPreferences} fresh={Boolean(lastSync) && !refreshError} daemonConnected={sessionData?.connected === true} sourceKey={sessionData?.host?.id || sessionData?.delugeUrl || 'default'} />}
               {!mobileLayout && <DarkhandDetails layout={darkhandLayout} setLayout={setDarkhandLayout} torrentHash={detail?.hash}>
                 {detail && <DetailDrawer key={detail.hash} torrent={detail} selectedTab={detailTab} onTabChange={setDetailTab}
                   inline onClose={() => setDetail(null)} onAction={action => act(action, [detail.hash])} />}
@@ -7267,7 +7321,8 @@ function App({ pendingStartupTheme }) {
           </button>
           <hr />
           <div className="queue-section">
-            <span>QUEUE POSITION</span>
+            <span>{outsideQueue ? 'NOT IN QUEUE' : menuRank === Number.MAX_SAFE_INTEGER
+              ? 'QUEUE POSITION' : `QUEUE POSITION · ${menuRank + 1}`}</span>
             <div
               className="queue-action-grid"
               role="group"
@@ -7275,24 +7330,28 @@ function App({ pendingStartupTheme }) {
             >
               <button
                 onClick={() => act('queueTop', [menuTorrent.hash])}
+                disabled={outsideQueue || menuRank === 0}
                 title="Move to top"
               >
                 <ArrowUpFromLine size={14} /> Top
               </button>
               <button
                 onClick={() => act('queueUp', [menuTorrent.hash])}
+                disabled={outsideQueue || menuRank === 0}
                 title="Move up"
               >
                 <ArrowUp size={14} /> Up
               </button>
               <button
                 onClick={() => act('queueDown', [menuTorrent.hash])}
+                disabled={outsideQueue}
                 title="Move down"
               >
                 <ArrowDown size={14} /> Down
               </button>
               <button
                 onClick={() => act('queueBottom', [menuTorrent.hash])}
+                disabled={outsideQueue}
                 title="Move to bottom"
               >
                 <ArrowDownToLine size={14} /> Bottom
@@ -7323,6 +7382,7 @@ function App({ pendingStartupTheme }) {
       )}
       {commandPaletteOpen && viewportOverlay(
         <CommandPalette
+          compactDashboard={compactDashboard} toggleDashboard={() => changeDashboard(!compactDashboard)}
           sort={sort} setSort={setSort}
           onClose={() => setCommandPaletteOpen(false)}
           onAdd={() => setAddFiles([])}

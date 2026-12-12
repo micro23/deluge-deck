@@ -570,7 +570,7 @@
 @media (min-width:1101px) {
   :root[data-theme="halloween"] .app-shell { min-height:100vh; }
   :root[data-theme="halloween"] .workspace { min-height:100vh; }
-  :root[data-theme="halloween"] .table-shell { max-height:calc(100vh - 210px); }
+  :root[data-theme="halloween"] .app-shell:not([data-compact-dashboard]) .table-shell { max-height:calc(100vh - 210px); }
 }
 @media (max-width:1100px) {
   :root[data-theme="halloween"] .sidebar { width:190px; flex-basis:190px; }
