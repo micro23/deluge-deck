@@ -18,6 +18,24 @@ export const storage = {
     try {
       globalThis.localStorage.setItem(key, String(value));
       unsaved.delete(key);
-    } catch { unsaved.add(key); }
+      return true;
+    } catch {
+      unsaved.add(key);
+      return false;
+    }
+  },
+  removeItem(key) {
+    // Deletion still works when a larger replacement would exceed quota.
+    // A failed deletion must not resurrect a cached opt-in in this tab.
+    fallback.delete(key);
+    try {
+      globalThis.localStorage.removeItem(key);
+      unsaved.delete(key);
+      return true;
+    } catch {
+      fallback.set(key, null);
+      unsaved.add(key);
+      return false;
+    }
   },
 };

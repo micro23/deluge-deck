@@ -85,7 +85,15 @@ try {
   await remote.nth(1).waitFor();
   await chooser.click();
   assert.equal(await toggle.isChecked(), true);
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === 'deck-fetch-tracker-icons') throw new DOMException('Storage full', 'QuotaExceededError');
+      write.call(this, key, value);
+    };
+  });
   await toggle.uncheck();
+  assert.equal(await page.evaluate(() => localStorage.getItem('deck-fetch-tracker-icons')), null);
   assert.equal(await remote.count(), 0);
   assert.equal(await local.count(), 5);
   await page.reload();
@@ -101,6 +109,13 @@ try {
     return content.scrollWidth <= content.clientWidth + 1 && footer.bottom <= innerHeight && footer.left >= 0;
   }), 'The disclosure fits on a short display without moving the footer off screen');
   if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: process.env.SCREENSHOT_DIR + '/tracker-icons-compact.png' });
+  await toggle.check();
+  await page.evaluate(() => {
+    Storage.prototype.removeItem = () => { throw new DOMException('Blocked', 'SecurityError'); };
+  });
+  await toggle.uncheck();
+  await page.getByRole('alert').filter({ hasText: 'old setting may return' }).waitFor();
+  assert.equal(await remote.count(), 0);
   assert.deepEqual(outbound, [], 'No direct image loads or side channels');
   assert.deepEqual(errors, []);
   console.log('Verified local badges, explicit opt-in, direct HTTPS requests, failure fallback and persistent opt-out.');

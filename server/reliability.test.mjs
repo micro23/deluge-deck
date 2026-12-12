@@ -378,6 +378,8 @@ test('storage stays usable when browser access is blocked or writes exceed quota
     assert.equal(storage.getItem('review-missing'), null);
     storage.setItem('review-setting', 'new');
     assert.equal(storage.getItem('review-setting'), 'new');
+    assert.equal(storage.removeItem('review-setting'), false);
+    assert.equal(storage.getItem('review-setting'), null);
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => 'old', setItem() { throw new Error('Quota'); } } });
     storage.setItem('review-quota', 'new');
     assert.equal(storage.getItem('review-quota'), 'new');

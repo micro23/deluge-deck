@@ -249,13 +249,15 @@ class DelugeClient {
   }
   async login(password, hostId, isCurrent) {
     if (!password || typeof password !== 'string') throw Object.assign(new Error('Enter your Deluge Web password.'), { status: 400 });
-    const ok = await this.rpc('auth.login', [password]).catch((e) => { throw new Error(`Could not reach Deluge Web: ${e.message}`); });
-    if (typeof ok !== 'boolean') throw new Error('Deluge Web returned an invalid login response.');
-    if (!ok) throw Object.assign(new Error('Deluge rejected that password.'), { status: 401 });
-    if (!this.cookie) throw new Error('Deluge did not create a Web session.');
-    return this.discover(hostId, isCurrent);
+    return this.discover(hostId, isCurrent, async () => {
+      const ok = await this.rpc('auth.login', [password]).catch((e) => { throw new Error(`Could not reach Deluge Web: ${e.message}`); });
+      if (typeof ok !== 'boolean') throw new Error('Deluge Web returned an invalid login response.');
+      if (!ok) throw Object.assign(new Error('Deluge rejected that password.'), { status: 401 });
+      if (!this.cookie) throw new Error('Deluge did not create a Web session.');
+      return true;
+    });
   }
-  async discover(hostId, isCurrent = () => true) {
+  async discover(hostId, isCurrent = () => true, authenticate) {
     const pending = { scope: this.switchScope, controller: new AbortController() };
     const { signal } = pending.controller;
     const check = () => {
@@ -266,8 +268,15 @@ class DelugeClient {
       check();
       return this.rpc(method, params, readOnlyRpc(method) ? signal : undefined, pending);
     };
+    // A switch can start and finish during authentication. Register before
+    // either handshake so even a candidate without a browser session is
+    // invalidated. Only the read-only session check is safe to abort.
     discoveries.add(pending);
     try {
+      check();
+      const authenticated = await authenticate(signal);
+      check();
+      if (!authenticated) return signedOutSession(this.baseUrl);
       let connected;
       if (hostId) {
         const hosts = await call('web.get_hosts');
@@ -292,9 +301,9 @@ class DelugeClient {
       discoveries.delete(pending);
     }
   }
-  async authenticated() {
+  async authenticated(signal) {
     if (!this.cookie) return false;
-    const authenticated = await this.rpc('auth.check_session', []).catch((error) => {
+    const authenticated = await this.rpc('auth.check_session', [], signal).catch((error) => {
       if (error.sessionExpired) return false;
       throw error;
     });
@@ -308,12 +317,10 @@ class DelugeClient {
     return this.restoring;
   }
   async restoreSession(isCurrent) {
-    const signedOut = signedOutSession(this.baseUrl);
-    if (!await this.authenticated()) return signedOut;
     try {
-      return await this.discover(undefined, isCurrent);
+      return await this.discover(undefined, isCurrent, signal => this.authenticated(signal));
     } catch (error) {
-      if (error.sessionExpired) return signedOut;
+      if (error.sessionExpired) return signedOutSession(this.baseUrl);
       throw error;
     }
   }

@@ -1677,6 +1677,7 @@ function ColumnChooser({ columns, visibility, onToggle, onClose, onReset, custom
   const dialogRef = useRef(null);
   const [undoReset, setUndoReset] = useState(null);
   const [undoPreset, setUndoPreset] = useState(null);
+  const [iconWarning, setIconWarning] = useState('');
   useModalFocus(dialogRef);
   useDialogDismiss(onClose, dialogRef);
   const visibleCount = columns.filter(({ key }) => visibility[key]).length;
@@ -1740,10 +1741,17 @@ function ColumnChooser({ columns, visibility, onToggle, onClose, onReset, custom
           </div>
           <label className="tracker-icon-option">
             <input type="checkbox" checked={fetchIcons} aria-label="Fetch tracker icons"
-              aria-describedby="tracker-icon-notice" onChange={event => onFetchIcons(event.target.checked)} />
+              aria-describedby="tracker-icon-notice" onChange={event => {
+                const enabled = event.target.checked;
+                const saved = onFetchIcons(enabled);
+                setIconWarning(saved ? '' : enabled
+                  ? 'Browser storage is blocked. Icons are enabled only in this tab.'
+                  : 'Icons are off in this tab. Browser storage is blocked, so your old setting may return after a reload.');
+              }} />
             <span>
               <strong>Fetch tracker icons</strong>
               <small id="tracker-icon-notice">This browser contacts tracker sites directly over HTTPS. They can see your IP address and Deck’s site address.</small>
+              {iconWarning && <small role="alert">{iconWarning}</small>}
             </span>
           </label>
         </div>
@@ -2561,8 +2569,8 @@ function TorrentTable({
             visibility={columnVisibility}
             fetchIcons={fetchIcons}
             onFetchIcons={enabled => {
-              localStorage.setItem(trackerIconPreference, String(enabled));
               setFetchIcons(enabled);
+              return enabled ? localStorage.setItem(trackerIconPreference, 'true') : localStorage.removeItem(trackerIconPreference);
             }}
             onToggle={toggleColumn}
             onPreset={setColumnVisibility}

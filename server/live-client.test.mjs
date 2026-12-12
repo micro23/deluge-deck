@@ -542,6 +542,70 @@ test('loopback origin validation rejects unrelated ports, hostile hosts, and cro
   assert.equal(response.status, 403);
 });
 
+test('a selected-host login waiting on authentication cannot undo a newer daemon switch', { timeout: 5000 }, async t => {
+  const guest = browser(), active = browser();
+  connected = true;
+  const revision = (await active.connect()).headers.get(CONNECTION_HEADER);
+  let release;
+  const authenticating = new Promise(resolve => {
+    heldRpc = { method: 'auth.login', respond: res => {
+      release = () => {
+        res.setHeader('set-cookie', 'session=fixture; Path=/');
+        res.end(JSON.stringify({ result: true }));
+      };
+      resolve();
+    } };
+  });
+  t.after(() => { heldRpc = undefined; release?.(); });
+  const login = guest.request('/api/session/connect', {
+    method: 'POST', body: JSON.stringify({ url: `${upstreamUrl}/deluge`, password: 'fixture', hostId: 'online' }),
+  });
+  await authenticating;
+  calls.length = 0;
+  const switched = await active.request('/api/rpc', {
+    method: 'POST', headers: { [CONNECTION_HEADER]: revision },
+    body: JSON.stringify({ method: 'web.connect', params: ['offline'] }),
+  });
+  assert.equal(switched.status, 200);
+  release();
+  release = null;
+  const stale = await login;
+  assert.equal(stale.status, 503);
+  assert.equal(stale.headers.get('set-cookie'), null);
+  assert.deepEqual(calls.map(call => [call.method, call.params]), [['web.connect', ['offline']]]);
+  assert.equal((await active.session()).host.id, 'offline');
+  assert.equal((await active.request('/api/torrents', {
+    headers: { [CONNECTION_HEADER]: switched.headers.get(CONNECTION_HEADER) },
+  })).status, 200, 'the newer daemon revision is still valid');
+});
+
+test('a pending Web session check cannot reconnect after a newer disconnect', { timeout: 5000 }, async t => {
+  const user = browser();
+  connected = false;
+  const revision = (await user.connect()).headers.get(CONNECTION_HEADER);
+  let release;
+  const checking = new Promise(resolve => {
+    heldRpc = { method: 'auth.check_session', respond: res => {
+      release = () => res.end(JSON.stringify({ result: true }));
+      resolve();
+    } };
+  });
+  t.after(() => { heldRpc = undefined; release?.(); });
+  const restoring = user.request('/api/session');
+  await checking;
+  calls.length = 0;
+  const disconnected = await user.request('/api/rpc', {
+    method: 'POST', headers: { [CONNECTION_HEADER]: revision },
+    body: JSON.stringify({ method: 'web.disconnect', params: [] }),
+  });
+  assert.equal(disconnected.status, 200);
+  release();
+  release = null;
+  assert.equal((await restoring).status, 503);
+  assert.deepEqual(calls.map(call => call.method), ['web.disconnect']);
+  assert.equal(connected, false);
+});
+
 test('a stale restore cannot reconnect the previous daemon after another tab selects a new one', { timeout: 5000 }, async t => {
   const first = browser(), second = browser();
   connected = false;
