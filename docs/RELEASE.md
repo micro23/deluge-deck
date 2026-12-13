@@ -26,6 +26,8 @@ git diff --check
 
 The UI and layout checks serve the production build from a temporary loopback demo. Use installed Chrome, set `CHROME_PATH`, or install Chromium with `npx playwright install chromium`. The layout pass exercises toolbar breakpoints, wide live values and all optional columns. It also checks transfer labels against samples of their rendered backgrounds on desktop and phone, including a selected row. To reproduce a failure, set `DECK_VERIFY_THEMES` to a comma-separated list of theme IDs and run `npm run verify:layouts` again.
 
+When bringing over [Torrent Deck library changes](https://github.com/micro23/Torrent-Deck/pull/23), compare the desktop release with the Deluge Deck version it references. Keep later WebUI fixes. The `responsive-library` check in `npm run verify:ui` covers shared dividers, saved widths, limit and completion sorting, and scroll position across a resize. Run it in Firefox and WebKit as well as Chromium when changing the table. A browser can reclaim scrollbar space on reload, so compare saved proportions against the available table width.
+
 For visual review, run `npm run review:themes` after a production build. It saves a self-contained HTML file under `.dream-loop/<version>-review/` with 24 fictional transfers at 1280, 900 and 390 pixels. The 900-pixel view enables every column. Use Compare to select either another theme or **Compact dashboard** for the same theme. Choose **Actual size** to inspect text without scaling. The generator checks that every screenshot decodes offline.
 
 For a plugin release, build the single source-only egg with Python 3.14:

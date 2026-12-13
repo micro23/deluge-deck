@@ -318,6 +318,21 @@ try {
       await gallery.getByRole('button', { name: label, exact: true }).click();
       await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, id);
       await page.evaluate(() => document.fonts.ready);
+      if (id === 'matrix') {
+        // Use the same fixture in the installed plugin and the companion.
+        // Its per-torrent limits are unlimited and stop-at-ratio is disabled.
+        const choose = page.getByRole('button', { name:'Choose visible columns' });
+        await choose.click();
+        await page.getByRole('button', { name:'All columns', exact:true }).click();
+        await page.getByRole('button', { name:'Done', exact:true }).click();
+        const transfer = page.locator('tr[data-virtual-index="0"]');
+        for (const field of ['downloadLimit','uploadLimit'])
+          assert.equal(await transfer.locator('td[data-column="' + field + '"]').textContent(), '∞');
+        assert.equal(await transfer.locator('td[data-column="ratioLimit"]').textContent(), 'Off');
+        await choose.click();
+        await page.getByRole('button', { name:'Reset layout', exact:true }).click();
+        await page.getByRole('button', { name:'Done', exact:true }).click();
+      }
       if (id === 'yankees') {
         const path = await page.locator('.sports-venue-art img').evaluate(async image => {
           await image.decode();

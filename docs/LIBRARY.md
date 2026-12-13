@@ -44,7 +44,11 @@ Open **Find torrents and commands** and choose **Compact dashboard** to put the 
 
 On desktop, open **Choose visible columns** at the right edge of the heading row. **Essentials** keeps state, progress, both rates and ETA next to the name. **Downloading** adds swarm and queue information. **Seeding** focuses on uploaded bytes, upload rate, ratio and time spent seeding. **Undo preset** restores your prior layout while the menu is open.
 
-On narrow screens, read across one line at a time. The fields follow the same order as the headings above. A shared divider resizes all fields in its vertical strip. Drag it to preview, release to save, or press Escape to cancel. Double-click the divider or focus it and press Home to restore automatic sizing. Shift+Left or Shift+Right moves a focused heading.
+Choose **Download limit**, **Upload limit**, **Max ratio** or **Finished** to see each torrent’s limits and completion date. Click a heading to sort. An infinity symbol means unlimited speed, **Off** means Deluge will not stop at a share ratio, and a dash means the value is unavailable. Hover over a short date to see the time.
+
+On narrow screens, read across one line at a time. The fields follow the same order as the headings above. A shared divider resizes all fields in its vertical strip. Drag it to preview, release to save, or press Escape to cancel. Focus a divider and use Left or Right for keyboard adjustments. Double-click the divider or press Home to restore automatic sizing. Shift+Left or Shift+Right moves a focused heading.
+
+Wide and stacked layouts keep separate widths in this browser. Deck remembers up to 24 stacked arrangements based on the visible fields, their order and the number of lines. **Reset layout** clears both sets of widths. Choose **Undo reset** before closing the menu to bring them back.
 
 To group by state and show the fastest downloads first within each group, click **State** and Shift-click **Download**. Shift+Enter works on a focused heading. Repeat the second action to reverse its direction. Shift-click **State** to remove the second field. On any device, search for `sort` in **Find torrents and commands** to set both fields and directions. To return to queue order choose **Queue**, **Ascending**, and **No second sort**.
 

@@ -30,13 +30,27 @@ function distributeWidths(preferred, space, floors) {
 }
 
 export function resizeColumnWidths(widths, floors, index, requested) {
-  if (widths.length <= 1) return widths;
-  const space = widths.reduce((sum, width) => sum + width, 0);
-  const otherFloors = floors.filter((_, position) => position !== index);
-  const maxWidth = space - otherFloors.reduce((sum, width) => sum + width, 0);
-  const width = Math.max(floors[index], Math.min(maxWidth, requested));
-  const next = distributeWidths(widths.filter((_, position) => position !== index), space - width, otherFloors);
-  next.splice(index, 0, width);
+  if (widths.length <= 1 || !Number.isFinite(requested) || !(index in widths)) return widths;
+  const next = widths.slice();
+  const delta = Math.max(floors[index], requested) - widths[index];
+  // Borrow from the nearest neighbor first, keeping preceding dividers still
+  // until every field on the right is at its minimum.
+  const step = index === widths.length - 1 ? -1 : 1;
+  if (delta <= 0) {
+    next[index] += delta;
+    next[index + step] -= delta;
+    return next;
+  }
+  let needed = delta;
+  for (const direction of [1, -1]) {
+    for (let i = index + direction; i >= 0 && i < widths.length && needed > 0; i += direction) {
+      const take = Math.min(needed, Math.max(0, widths[i] - floors[i]));
+      next[i] -= take;
+      next[index] += take;
+      needed -= take;
+    }
+  }
+  if (needed === 0) next[index] = requested;
   return next;
 }
 
@@ -47,16 +61,23 @@ const readableWidths = {
   name: 214, state: 98, size: 70, progress: 84, download: 82, upload: 82,
   eta: 44, ratio: 60, seeds: 56, peers: 56, added: 86, seedingTime: 68,
   uploaded: 74, tracker: 110, queue: 42,
+  downloadLimit: 82, uploadLimit: 82, ratioLimit: 70, finished: 86,
 };
 
-export function transferLayout(columns, space, preferred, saved) {
+export function transferBands(columns, space) {
   const count = columns.length - 1;
   const single = columns.reduce((sum, key) => sum + readableWidths[key], 0);
   const stacked = count > 2 && space < single;
   // Balance partial bands. For example, 14 fields across three lines use
   // 5 + 5 + 4, leaving room for headings instead of squeezing in 6 + 6 + 2.
   const capacity = Math.max(2, Math.floor((space - 100) / 66));
-  const bands = stacked ? Math.max(2, Math.ceil(count / capacity)) : 1;
+  return stacked ? Math.max(2, Math.ceil(count / capacity)) : 1;
+}
+
+export function transferLayout(columns, space, preferred, saved) {
+  const count = columns.length - 1;
+  const bands = transferBands(columns, space);
+  const stacked = bands > 1;
   const across = Math.ceil(count / bands);
   const groups = Array.from({ length: across + 1 }, () => []);
   const positions = columns.map((key, index) => {
@@ -86,13 +107,17 @@ export function transferLayout(columns, space, preferred, saved) {
   if (state >= 0 && limits[state] < 86) {
     limits[state] = Math.min(86, limits[state] + space * .05);
   }
-  const widths = distributeWidths(weights, space, limits);
+  const resizeRoom = space - limits.reduce((sum, width) => sum + width, 0);
+  // Share some initial slack so a long name cannot pin every other field
+  // to its minimum. A user's actual proportions always take precedence.
+  const allowance = stacked && !columns.some(key => saved[key]) ? resizeRoom / (2 * groups.length) : 0;
+  const widths = distributeWidths(weights, space, limits.map(limit => limit + allowance));
   const byKey = values => Object.fromEntries(columns.map((key, i) => [key, values[positions[i]]]));
   return {
     bands, widths,
     resolvedColumnWidths: byKey(widths),
     floors: positions.map(i => limits[i]),
-    resizeRoom: space - limits.reduce((sum, width) => sum + width, 0),
+    resizeRoom,
     resizeColumn: (index, width) => byKey(resizeColumnWidths(widths, limits, positions[index], width)),
     resetColumn: (index, current) => {
       const next = { ...current };

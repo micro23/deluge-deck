@@ -250,6 +250,11 @@
 :root[data-theme][data-theme] body .workspace .table-shell.banded-columns .table-tools .column-menu-trigger {
   top:calc(14px * var(--table-bands) - 13px)!important;
 }
+/* Let a tall header scroll away when pinning it would hide the transfers. */
+:root[data-theme][data-theme] body .workspace .table-shell[data-crowded-header] :is(.table-tools, thead, thead th) {
+  position:relative!important;
+  top:auto!important;
+}
 
 /* A tracker can include an entire daemon error message. Bound both lines
    independently and keep the full text in the tooltip and transfer details. */

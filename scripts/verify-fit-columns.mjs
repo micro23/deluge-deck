@@ -90,7 +90,10 @@ try {
       const label = wrap.querySelector(':scope > span');
       const bounds = label.getBoundingClientRect();
       const readable = track.width > 12 && bounds.height < 25 && label.scrollWidth <= label.clientWidth + 1;
-      return readable && (bounds.top >= track.bottom || (bounds.top === track.top && bounds.bottom === track.bottom));
+      const beside = bounds.left >= track.right && Math.abs((bounds.top + bounds.bottom - track.top - track.bottom) / 2) < 1;
+      const centered = wrap.closest('[data-theme="darkhand"]') &&
+        bounds.top >= track.top - 1 && bounds.bottom <= track.bottom + 1;
+      return readable && (bounds.top >= track.bottom || beside || centered);
     }), `${theme}: progress bar and percentage fit, including Darkhand’s centered label`);
 
     const sizeHeading = page.locator('thead th[data-column="size"] .sort-button');

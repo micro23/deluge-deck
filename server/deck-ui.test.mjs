@@ -829,7 +829,8 @@ test('torrent table persists resized column widths', async () => {
   assert.match(ui, /localStorage\.getItem\(('deck-column-widths'|tableStorageKey\(theme, 'widths'\))/);
   assert.match(ui, /localStorage\.setItem\(('deck-column-widths'|tableStorageKey\(theme, 'widths'\)), JSON\.stringify\(columnWidths\)\)/);
   assert.match(ui, /return savedColumnWidths\(JSON\.parse\(localStorage\.getItem/);
-  assert.match(ui, /useColumnResize\(columnWidths, setColumnWidths\)/);
+  assert.match(ui, /useColumnResize\(activeWidths, setColumnWidths, layoutKey\)/);
+  assert.match(ui, /tableStorageKey\(theme, 'banded-widths'\)/);
   const resize = await readFile(path.join(root, 'src/app/useColumnResize.js'), 'utf8');
   assert.match(resize, /window\.addEventListener\('pointermove', move\)/);
   assert.match(resize, /window\.addEventListener\('pointerup', finish\)/);

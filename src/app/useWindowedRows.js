@@ -8,10 +8,18 @@ function scrollParent(element) {
   return window;
 }
 
+function headingEdge(list) {
+  const header = list.closest('table')?.tHead;
+  // Single-line tables stick the cells. Multi-line tables stick the entire
+  // heading, which can be taller than any one of the metric cells.
+  if (header) return Math.max(header.getBoundingClientRect().bottom,
+    header.rows[0]?.cells[0]?.getBoundingClientRect().bottom ?? 0);
+  return list.closest('.app-shell')?.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
+}
+
 function revealControl(list, container, control) {
   const bounds = container === window ? { top: 0, bottom: innerHeight } : container.getBoundingClientRect();
-  const toolbar = list.closest('table')?.tHead?.querySelector('th') || list.closest('.app-shell')?.querySelector('.topbar');
-  const top = Math.max(bounds.top, toolbar?.getBoundingClientRect().bottom ?? 0);
+  const top = Math.max(bounds.top, headingEdge(list));
   const actions = list.closest('.app-shell')?.querySelector('.bulk-bar')?.getBoundingClientRect();
   const row = control.closest('[data-virtual-index]')?.getBoundingClientRect();
   const overlapsActions = actions && row && row.right > actions.left && row.left < actions.right;
@@ -37,6 +45,7 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, first
   const pendingFocus = useRef(null);
   const lastRowFocus = useRef(null);
   const keyboardControl = useRef(null);
+  const previousRows = useRef(null);
   const [version, setVersion] = useState(0);
   const [focusedHash, setFocusedHash] = useState(null);
   const [viewport, setViewport] = useState({ top: 0, height: 800, atEnd: false });
@@ -53,11 +62,32 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, first
     heights.current.clear();
     pendingFocus.current = null;
     keyboardControl.current = null;
+    previousRows.current = null;
     setFocusedHash(null);
     if (scrollRef?.current) scrollRef.current.scrollTop = 0;
     setViewport(current => ({ ...current, top: 0, atEnd: false }));
     setVersion(value => value + 1);
   }, [resetKey, estimate, scrollRef]);
+
+  useLayoutEffect(() => {
+    const container = scrollRef?.current;
+    const header = listRef.current?.closest('table')?.tHead;
+    if (!enabled || !container || !header) return;
+    const update = () => {
+      const actions = hasSelection && container.closest('.app-shell')?.querySelector('.bulk-bar');
+      const panel = container.getBoundingClientRect();
+      const bottom = actions ? Math.min(panel.bottom, actions.getBoundingClientRect().top) : panel.bottom;
+      container.toggleAttribute('data-crowded-header', bottom - panel.top - header.getBoundingClientRect().height < 64);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(header);
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      container.removeAttribute('data-crowded-header');
+    };
+  }, [enabled, listRef, scrollRef, hasSelection]);
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -70,8 +100,7 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, first
       frame = 0;
       const rect = list.getBoundingClientRect();
       const containerRect = container === window ? { top: 0, bottom: innerHeight } : container.getBoundingClientRect();
-      const header = list.closest('table')?.tHead?.querySelector('th')?.getBoundingClientRect();
-      const start = Math.max(rect.top, containerRect.top, header?.bottom ?? 0);
+      const start = Math.max(rect.top, containerRect.top, headingEdge(list));
       const top = Math.max(0, start - rect.top);
       const height = Math.max(1, containerRect.bottom - start);
       const atEnd = scrollElement.scrollTop > 0 && rect.bottom <= containerRect.bottom + 2;
@@ -87,6 +116,8 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, first
     window.addEventListener('resize', schedule);
     const resize = new ResizeObserver(schedule);
     resize.observe(list);
+    const header = list.closest('table')?.tHead;
+    if (header) resize.observe(header);
     resize.observe(container === window ? document.documentElement : container);
     measure();
     return () => {
@@ -99,6 +130,21 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, first
       window.removeEventListener('resize', schedule);
     };
   }, [active, listRef, scrollRef, resetKey]);
+
+  useLayoutEffect(() => {
+    // When rows above the viewport rewrap, their new measured heights move
+    // every following row. Compensate without overriding deliberate jumps.
+    const previous = previousRows.current;
+    const container = scrollRef?.current;
+    previousRows.current = active && container ? { offsets, items, version } : null;
+    if (!active || !container || !previous || previous.version === version ||
+        viewport.atEnd || !container.scrollTop || pendingFocus.current ||
+        keyboardControl.current === document.activeElement) return;
+    const index = rowAt(previous.offsets, viewport.top);
+    if (previous.items[index]?.hash !== items[index]?.hash) return;
+    const delta = offsets[index] - previous.offsets[index];
+    if (Math.abs(delta) > .5) container.scrollTop += delta;
+  }, [active, offsets, items, version, scrollRef, viewport]);
 
   // Polling changes the snapshots even when all visible elements stay put.
   // Reconnecting the observer would request a fresh measurement of every row.
@@ -277,7 +323,8 @@ export function useWindowedRows(items, { listRef, scrollRef, restoreFocus, first
       if (active) page = Math.max(1, rowAt(offsets, viewport.top + viewport.height) - rowAt(offsets, viewport.top));
       else {
         const container = scrollRef?.current || scrollParent(listRef.current);
-        const height = container === window ? window.innerHeight : container.clientHeight;
+        const bounds = container === window ? { top:0, bottom:innerHeight } : container.getBoundingClientRect();
+        const height = bounds.bottom - Math.max(bounds.top, headingEdge(listRef.current));
         const rowHeight = event.target.closest('[data-virtual-index]')?.getBoundingClientRect().height || estimate;
         page = Math.max(1, Math.floor(height / rowHeight));
       }

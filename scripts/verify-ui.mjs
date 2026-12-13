@@ -12,7 +12,7 @@ const { server } = await import('../server/index.mjs');
 const checks = process.argv.includes('--layouts') ? [
   'fit-columns', 'active-transfers', 'mobile-rates', 'toolbar-fit', 'transfer-contrast', 'virtual-scroll', 'compact-mode',
 ] : [
-  'library-tools', 'library-sort', 'pinned-searches', 'column-drag', 'tracker-icons', 'batch-review', 'torrent-overview',
+  'library-tools', 'library-sort', 'pinned-searches', 'column-drag', 'responsive-library', 'tracker-icons', 'batch-review', 'torrent-overview',
   'preference-search', 'file-browser', 'speed-history', 'torrent-controls', 'selection-clearance',
   'add-layout', 'theme-menu',
 ];

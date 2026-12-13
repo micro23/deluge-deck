@@ -69,10 +69,27 @@ export function formatShareRatio(value) {
   return ratio === Infinity ? '∞' : ratio.toFixed(2);
 }
 
+// Deluge reports per-torrent limits in KiB/s and live rates in bytes/s.
+// A missing value is distinct from an explicitly unlimited transfer.
+export function speedLimitBytes(value) {
+  if (value === -1 || value === '-1') return Infinity;
+  const limit = knownQuantity(value);
+  if (limit === 0) return Infinity;
+  return limit !== null && Number.isFinite(limit * 1024) ? limit * 1024 : null;
+}
+
+export function ratioLimit(torrent) {
+  if (torrent.stop_at_ratio === false) return Infinity;
+  return torrent.stop_at_ratio === true ? knownQuantity(torrent.stop_ratio) : null;
+}
+
 function compareBy({ key, direction }) {
   const unknown = key === 'queue' ? Number.MAX_SAFE_INTEGER : null;
   const rank = key === 'queue' ? queueRank
     : key === 'eta' ? torrent => knownEta(torrent.eta)
+    : key === 'max_download_speed' || key === 'max_upload_speed' ? torrent => speedLimitBytes(torrent[key])
+    : key === 'stop_ratio' ? ratioLimit
+    : key === 'completed_time' ? torrent => knownQuantity(torrent.completed_time) || null
     : ['download_payload_rate', 'upload_payload_rate', 'total_size', 'total_uploaded', 'seeding_time'].includes(key)
       ? torrent => knownQuantity(torrent[key])
     : key === 'progress' ? torrent => knownProgress(torrent.progress)
@@ -132,6 +149,7 @@ export function createTorrentSorter() {
         if (before === after) continue;
         // Preserve stable tie ordering when the underlying queue changes.
         if (before.hash !== after.hash || !Object.is(before[key], after[key]) ||
+            ((key === 'stop_ratio' || thenBy?.key === 'stop_ratio') && before.stop_at_ratio !== after.stop_at_ratio) ||
             (thenBy && !Object.is(before[thenBy.key], after[thenBy.key]))) {
           canReuse = false;
           break;

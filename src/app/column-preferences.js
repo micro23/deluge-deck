@@ -26,3 +26,28 @@ export function savedColumnWidths(saved, columns) {
   }
   return result;
 }
+
+// Shared dividers describe a particular arrangement of visible fields. Bound
+// the history so trying many column orders cannot fill browser storage.
+const profileLimit = 24;
+
+export function savedBandedWidths(saved, columns) {
+  const profiles = {};
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return profiles;
+  for (const [key, value] of Object.entries(saved).slice(-profileLimit)) {
+    const [bands, ...fields] = key.split('|');
+    if (!/^[1-9]\d*$/.test(bands) || +bands < 2 || +bands >= fields.length ||
+        fields[0] !== 'name' || fields.length > columns.length ||
+        new Set(fields).size !== fields.length || fields.some(field => !columns.includes(field))) continue;
+    const widths = savedColumnWidths(value, fields);
+    if (Object.keys(widths).length) profiles[key] = widths;
+  }
+  return profiles;
+}
+
+export function updateBandedWidths(profiles, key, widths) {
+  const next = { ...profiles };
+  delete next[key];
+  if (Object.keys(widths).length) next[key] = widths;
+  return Object.fromEntries(Object.entries(next).slice(-profileLimit));
+}

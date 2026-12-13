@@ -12,6 +12,8 @@ const torrent = {
   progress: 99.99, state: 'Downloading', download_payload_rate: 1048500000,
   upload_payload_rate: 902310000, total_size: 4e12, ratio: 123.45,
   total_uploaded: 1e12, eta: 28998000, time_added: 1718112000,
+  max_download_speed: 965000, max_upload_speed: 98000, stop_at_ratio: true, stop_ratio: 123.45,
+  completed_time: 1728112000,
   tracker_status: 'A long tracker message '.repeat(20), tracker_host: 'announce.archive.example.org',
   num_peers: 256, total_peers: 10101, num_seeds: 230, total_seeds: 45020, queue: 0,
 };
@@ -53,6 +55,11 @@ try {
           if (range.getClientRects().length > 1) errors.push(heading.textContent + ' wraps');
         }
         if (row.tagName === 'TR') {
+          for (const key of ['downloadLimit','uploadLimit','ratioLimit','finished']) {
+            const field = row.querySelector('td[data-column="' + key + '"]');
+            if (!field || field.textContent === '—' || field.scrollWidth > field.clientWidth + 1)
+              errors.push(key + ' missing or clipped');
+          }
           const state = row.querySelector('.table-state-label');
           const text = document.createRange();
           text.selectNodeContents(state);

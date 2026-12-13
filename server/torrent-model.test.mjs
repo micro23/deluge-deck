@@ -1,6 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownSwarmCount, mapTorrents, selectedSort, selectedTransferTotals, sortIdentity, sortTorrents } from '../src/app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownSwarmCount, mapTorrents, ratioLimit, selectedSort, selectedTransferTotals, sortIdentity, sortTorrents, speedLimitBytes } from '../src/app/torrent-model.js';
+
+test('torrent speed caps distinguish KiB/s, unlimited and absent measurements', () => {
+  assert.equal(speedLimitBytes('1.5'),1536);
+  assert.equal(speedLimitBytes(0),Infinity);
+  assert.equal(speedLimitBytes(-1),Infinity);
+  for (const bad of [undefined, null, '', false, -2, 1e308]) assert.equal(speedLimitBytes(bad),null);
+  const rows = [{max_download_speed:null},{max_download_speed:-1},{max_download_speed:100},{max_download_speed:2}];
+  for (const direction of [1,-1]) {
+    const order = sortTorrents(rows,{key:'max_download_speed',direction}).map(t => t.max_download_speed);
+    assert.deepEqual(order,direction === 1 ? [2,100,-1,null] : [-1,100,2,null]);
+  }
+});
+
+test('turning off stop-at-ratio invalidates both primary and secondary cached ordering', () => {
+  const a = {hash:'a',stop_at_ratio:true,stop_ratio:1,completed_time:0};
+  const b = {hash:'b',stop_at_ratio:true,stop_ratio:2,completed_time:100};
+  const disabled = {...a,stop_at_ratio:false};
+  assert.equal(ratioLimit(disabled),Infinity);
+  assert.equal(ratioLimit({stop_ratio:1}),null);
+  const ratio = {key:'stop_ratio',direction:1};
+  for (const rule of [ratio,{key:'state',direction:1,thenBy:ratio}]) {
+    const sort = createTorrentSorter();
+    assert.deepEqual(sort([a,b],rule),[a,b]);
+    assert.deepEqual(sort([disabled,b],rule),[b,disabled]);
+  }
+  for (const direction of [-1,1])
+    assert.deepEqual(sortTorrents([a,b],{key:'completed_time',direction}),[b,a]);
+});
 
 test('selection sums rates by hash across offscreen and reordered rows and updates live', () => {
   const rows = Array.from({length:5000}, (_, i) => ({

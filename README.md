@@ -4,7 +4,9 @@ Deluge Deck is a keyboard-friendly WebUI for Deluge 2.1 and 2.2. It gives you a 
 
 [Download the latest Deluge Deck plugin](https://github.com/micro23/deluge-deck/releases/latest) · [Release history](CHANGELOG.md) · [Release and build guide](docs/RELEASE.md)
 
-This checkout builds **1.0.119**.
+This checkout builds **1.0.120**.
+
+On desktop, open **Choose visible columns** to show download and upload limits, the maximum share ratio or the completion date. [Adjust the dividers](docs/LIBRARY.md#arrange-a-busy-library) in a narrow window and your wide layout keeps its own widths.
 
 To keep a frequently used filter, enter it in library search, open the command palette and type `pin`. Choose **Pin current search in this browser**. Pinned searches include live match counts. See [how to manage pins](docs/LIBRARY.md#pin-searches-you-use-often) for storage and privacy details.
 

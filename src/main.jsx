@@ -1,8 +1,8 @@
 import { LibrarySort } from './app/LibrarySort.jsx';
 import { PinnedSearches, usePinnedSearches } from './app/PinnedSearches.jsx';
 import { useColumnResize } from './app/useColumnResize.js';
-import { transferLayout } from './app/fit-column-widths.js';
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { transferBands, transferLayout } from './app/fit-column-widths.js';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
@@ -64,7 +64,7 @@ import {
 } from '../server/hosted-contracts.mjs';
 import { rowControlSelector, useWindowedRows } from './app/useWindowedRows.js';
 import { prepareTheme, activateTheme, loadThemeGallery, activateBaseStyles } from './app/theme-loader.js';
-import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownQuantity, knownSwarmCount, mapTorrents, queueRank, selectedSort, selectedTransferTotals, sortIdentity } from './app/torrent-model.js';
+import { createTorrentSorter, filterTorrents, formatProgress, formatShareRatio, knownEta, knownProgress, knownQuantity, knownSwarmCount, mapTorrents, queueRank, ratioLimit, selectedSort, selectedTransferTotals, sortIdentity, speedLimitBytes } from './app/torrent-model.js';
 import { api, pluginMode, rememberHostedDaemon, rpc } from './app/api.js';
 import { readDroppedTransferLink, readTransferLink } from './app/transfer-link.js';
 import { browseFiles, buildFileTree, filesFromSnapshot, fileProgressLabel, matchesFileFilter, refreshedSelection, changeFilePriorities, displayFilePriority, isEntryName, planFileRename, reconcileFilePriorities, topLevelRenameTarget } from './app/file-tree.js';
@@ -74,7 +74,7 @@ import { daemonHostStatus, addedHostId, connectDaemonHost } from '../server/host
 import { changedPreferenceSections, preferenceFormValues, preferenceKeys, preferenceSectionValues, proxyFormValues, savePreferenceSection, sectionForField } from './app/preferences.js';
 import { saveDaemonConfig, assertRemovalResult, sameStoragePath, torrentOptionConfig, saveTorrentOptions, assertTorrentAdded, torrentBatchResult } from './app/action-results.js';
 import { storage as localStorage } from './app/storage.js';
-import { savedColumnOrder, savedColumnVisibility, savedColumnWidths } from './app/column-preferences.js';
+import { savedBandedWidths, savedColumnOrder, savedColumnVisibility, savedColumnWidths, updateBandedWidths } from './app/column-preferences.js';
 import { APP_VERSION } from './app/version.js';
 import { REFRESH_OPTIONS, THEMES, THEME_CATEGORIES, THEME_ORDER } from './app/themes.js';
 import { SPORTS_CLUBS } from './app/sports-clubs.js';
@@ -154,6 +154,14 @@ const rate = (value = 0) => (value ? `${formatBytes(value)}/s` : '0');
 const transferRate = value => {
   const amount = knownQuantity(value);
   return amount === null ? '—' : rate(amount);
+};
+const speedLimitText = value => {
+  const bytes = speedLimitBytes(value);
+  return bytes === Infinity ? '∞' : transferRate(bytes);
+};
+const ratioLimitText = torrent => {
+  const limit = ratioLimit(torrent);
+  return limit === Infinity ? 'Off' : formatShareRatio(limit);
 };
 const eta = (value = 0) => {
   const n = knownEta(value);
@@ -1800,7 +1808,7 @@ function ColumnChooser({ columns, visibility, onToggle, onClose, onReset, custom
         <footer className="column-chooser-foot">
           <span aria-live="polite">{undoPreset
             ? <button className="secondary-button" type="button" aria-label="Undo preset" onClick={() => { onPreset(undoPreset); setUndoPreset(null); }}>Undo preset</button>
-            : undoReset ? 'Default order, widths and columns restored.' : 'Changes are saved automatically.'}</span>
+            : undoReset ? 'Default order, widths and columns restored.' : 'Wide and stacked widths are saved separately.'}</span>
           <div className="column-chooser-actions">
             <button className="secondary-button" aria-label={undoReset ? 'Undo reset' : 'Reset layout'} disabled={!customized && !undoReset} onClick={() => {
               if (undoReset) { undoReset(); setUndoReset(null); }
@@ -1830,6 +1838,10 @@ const TABLE_COLUMN_ORDER = [
   'added',
   'tracker',
   'queue',
+  'downloadLimit',
+  'uploadLimit',
+  'ratioLimit',
+  'finished',
 ];
 // Shared default columns stay consistent across palettes; Terminal keeps its
 // own compact widths and separate stored preferences.
@@ -1850,6 +1862,7 @@ const DEFAULT_COLUMN_VISIBILITY = {
   uploaded: false,
   tracker: false,
   queue: false,
+  downloadLimit: false, uploadLimit: false, ratioLimit: false, finished: false,
 };
 // These are only the first-paint fallbacks. Once the table is mounted every
 // data column is measured from its real header and cell content. Each column,
@@ -1870,6 +1883,7 @@ const AUTO_COLUMN_FALLBACKS = {
   tracker: 150,
   queue: 70,
   uploaded: 100,
+  downloadLimit: 108, uploadLimit: 96, ratioLimit: 84, finished: 136,
 };
 const MIN_COLUMN_WIDTHS = {
   name: 220,
@@ -1887,6 +1901,7 @@ const MIN_COLUMN_WIDTHS = {
   tracker: 112,
   queue: 60,
   uploaded: 80,
+  downloadLimit: 78, uploadLimit: 78, ratioLimit: 68, finished: 86,
 };
 const MAX_COLUMN_WIDTHS = {
   name: 720,
@@ -1904,6 +1919,7 @@ const MAX_COLUMN_WIDTHS = {
   tracker: 240,
   queue: 92,
   uploaded: 160,
+  downloadLimit: 142, uploadLimit: 142, ratioLimit: 112, finished: 160,
 };
 // The checkbox and actions tracks use the same dimensions in both layouts.
 const CHECK_WIDTH = 32;
@@ -1933,6 +1949,10 @@ const TABLE_COLUMN_LABELS = {
   tracker: 'Tracker',
   queue: 'Queue',
   uploaded: 'Uploaded',
+  downloadLimit: 'Download limit',
+  uploadLimit: 'Upload limit',
+  ratioLimit: 'Max ratio',
+  finished: 'Finished',
 };
 const COMPACT_COLUMN_LABELS = {
   progress: 'Done',
@@ -1958,6 +1978,10 @@ const TABLE_SORT_KEYS = {
   tracker: 'tracker_host',
   queue: 'queue',
   uploaded: 'total_uploaded',
+  downloadLimit: 'max_download_speed',
+  uploadLimit: 'max_upload_speed',
+  ratioLimit: 'stop_ratio',
+  finished: 'completed_time',
 };
 
 const SORT_LABELS = Object.fromEntries(Object.entries(TABLE_SORT_KEYS).map(([column, key]) => [key, TABLE_COLUMN_LABELS[column]]));
@@ -2153,7 +2177,14 @@ function MobileTorrentList({ torrents, theme, selected, setSelected, selectRow, 
 }
 
 const COLUMN_MEASURE_ROWS = 16;
+const emptyWidths = {};
+const limitText = {
+  downloadLimit: torrent => speedLimitText(torrent.max_download_speed),
+  uploadLimit: torrent => speedLimitText(torrent.max_upload_speed),
+  ratioLimit: ratioLimitText,
+};
 const measurementText = {
+  ...limitText,
   name: torrent => torrent.name,
   state: torrent => torrent.state,
   size: torrent => formatBytes(torrent.total_size),
@@ -2169,6 +2200,7 @@ const measurementText = {
   tracker: torrent => `${torrent.tracker_status || ''} ${torrent.tracker_host || ''}`,
   queue: torrent => queueRank(torrent) === Number.MAX_SAFE_INTEGER ? '—' : queueRank(torrent) + 1,
   uploaded: torrent => formatBytes(torrent.total_uploaded),
+  finished: torrent => torrent.completed_time ? '00 September 0000, 00:00' : '—',
 };
 function columnMeasureKey(sample, visibleColumns) {
   // Changes to the shape of a number can affect the layout. New digits within
@@ -2227,8 +2259,14 @@ function TorrentTable({
       return {};
     }
   };
-  const [columnWidths, setColumnWidths] = useState(readWidths);
-  const [layoutWidths, startResize] = useColumnResize(columnWidths, setColumnWidths);
+  const [columnWidths, setWideWidths] = useState(readWidths);
+  const bandedKey = tableStorageKey(theme, 'banded-widths');
+  const readBandedWidths = () => {
+    try {
+      return savedBandedWidths(JSON.parse(localStorage.getItem(bandedKey)), TABLE_COLUMN_ORDER);
+    } catch { return {}; }
+  };
+  const [bandedWidths, setBandedWidths] = useState(readBandedWidths);
   const readOrder = () => {
     if (!hasCurrentColumnDefaults(theme)) return TABLE_COLUMN_ORDER;
     try {
@@ -2243,18 +2281,22 @@ function TorrentTable({
       if (event.key === null || event.key === trackerIconPreference)
         setFetchIcons(localStorage.getItem(trackerIconPreference) === 'true');
       if (event.key === null || event.key === visibilityKey) setColumnVisibility(readVisibility());
-      if (event.key === null || event.key === tableStorageKey(theme, 'widths')) setColumnWidths(readWidths());
+      if (event.key === null || event.key === tableStorageKey(theme, 'widths')) setWideWidths(readWidths());
+      if (event.key === null || event.key === bandedKey) setBandedWidths(readBandedWidths());
       if (event.key === null || event.key === tableStorageKey(theme, 'order')) setColumnOrder(readOrder());
     };
     window.addEventListener('storage', changed);
     return () => window.removeEventListener('storage', changed);
-  }, [theme, visibilityKey]);
+  }, [theme, visibilityKey, bandedKey]);
   useEffect(() => {
     localStorage.setItem(visibilityKey, JSON.stringify(columnVisibility));
   }, [columnVisibility, visibilityKey]);
   useEffect(() => {
     localStorage.setItem(tableStorageKey(theme, 'widths'), JSON.stringify(columnWidths));
   }, [columnWidths, theme]);
+  useEffect(() => {
+    localStorage.setItem(bandedKey, JSON.stringify(bandedWidths));
+  }, [bandedKey, bandedWidths]);
   useEffect(() => {
     localStorage.setItem(tableStorageKey(theme, 'order'), JSON.stringify(columnOrder));
   }, [columnOrder, theme]);
@@ -2371,6 +2413,16 @@ function TorrentTable({
     return () => observer.disconnect();
   }, [mobile, theme]);
   const tableDataWidth = Math.max(0, tableAvailableWidth - CHECK_WIDTH - ACTIONS_WIDTH);
+  const bandCount = transferBands(visibleColumns, tableDataWidth);
+  const layoutKey = [bandCount, ...visibleColumns].join('|');
+  const profile = bandCount > 1 ? layoutKey : null;
+  const setColumnWidths = useCallback(change => {
+    if (!profile) return setWideWidths(change);
+    setBandedWidths(current => updateBandedWidths(current, profile,
+      typeof change === 'function' ? change(current[profile] || {}) : change));
+  }, [profile]);
+  const activeWidths = profile ? bandedWidths[profile] || emptyWidths : columnWidths;
+  const [layoutWidths, startResize] = useColumnResize(activeWidths, setColumnWidths, layoutKey);
   const { bands, widths, resolvedColumnWidths, floors, resizeRoom, resizeColumn, resetColumn } = useMemo(
     () => transferLayout(visibleColumns, tableDataWidth, theme === 'terminal' ? terminalColumnWidths : autoColumnWidths, layoutWidths),
     [visibleColumns, tableDataWidth, theme, autoColumnWidths, layoutWidths],
@@ -2381,6 +2433,10 @@ function TorrentTable({
     const width = resolvedColumnWidths[key];
     if (theme === 'terminal' && themeLabels[key]) return themeLabels[key];
     if (key === 'progress' && width < 58) return '%';
+    if (key === 'downloadLimit' && width < 128) return '↓ Limit';
+    if (key === 'uploadLimit' && width < 112) return '↑ Limit';
+    if (key === 'ratioLimit' && width < 70) return 'R. cap';
+    if (key === 'finished' && width < 66) return 'End';
     if (key === 'queue' && width < 58) return '#';
     if (key === 'uploaded' && width < 78) return 'Sent';
     if (key === 'tracker' && width < 65) return 'Host';
@@ -2548,10 +2604,17 @@ function TorrentTable({
           data-column={key}
         >{swarmCount(torrent.num_peers, torrent.total_peers, true)}</td>
       );
-    if (key === 'added')
-      return <td key={key} data-column={key} title={torrentDate(torrent.time_added)}>
-        {torrentDate(torrent.time_added, '—', resolvedColumnWidths.added < 130)}
+    if (key === 'downloadLimit' || key === 'uploadLimit' || key === 'ratioLimit') {
+      const value = limitText[key](torrent);
+      const description = value === '∞' ? 'Unlimited' : value === '—' ? 'Unavailable' : value;
+      return <td key={key} data-column={key} title={TABLE_COLUMN_LABELS[key] + ' · ' + description}>{value}</td>;
+    }
+    if (key === 'added' || key === 'finished') {
+      const timestamp = key === 'added' ? torrent.time_added : torrent.completed_time;
+      return <td key={key} data-column={key} title={torrentDate(timestamp)}>
+        {torrentDate(timestamp, '—', resolvedColumnWidths[key] < 130)}
       </td>;
+    }
     if (key === 'seedingTime')
       return <td key={key} data-column={key}>{elapsedTime(torrent.seeding_time)}</td>;
     if (key === 'tracker')
@@ -2610,15 +2673,17 @@ function TorrentTable({
             }}
             onToggle={toggleColumn}
             onPreset={setColumnVisibility}
-            customized={Object.keys(columnWidths).length > 0 || columnOrder.some((key, index) => key !== TABLE_COLUMN_ORDER[index]) ||
+            customized={Object.keys(columnWidths).length > 0 || Object.keys(bandedWidths).length > 0 || columnOrder.some((key, index) => key !== TABLE_COLUMN_ORDER[index]) ||
               Object.keys(DEFAULT_COLUMN_VISIBILITY).some(key => columnVisibility[key] !== DEFAULT_COLUMN_VISIBILITY[key])}
             onReset={() => {
               setColumnVisibility(DEFAULT_COLUMN_VISIBILITY);
-              setColumnWidths({});
+              setWideWidths({});
+              setBandedWidths({});
               setColumnOrder(TABLE_COLUMN_ORDER);
               return () => {
                 setColumnVisibility(columnVisibility);
-                setColumnWidths(columnWidths);
+                setWideWidths(columnWidths);
+                setBandedWidths(bandedWidths);
                 setColumnOrder(columnOrder);
               };
             }}

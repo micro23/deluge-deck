@@ -11,11 +11,11 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 860 }, reducedMotion: 'reduce' });
     const page = await context.newPage();
     const other = await context.newPage();
-    const key = tableStorageKey(theme, 'widths');
+    const keys = ['widths','banded-widths'].map(setting => tableStorageKey(theme, setting));
     const errors = [];
     const separator = tab => tab.getByRole('separator', { name: 'Resize State column' });
     const current = async tab => Number(await separator(tab).getAttribute('aria-valuenow'));
-    const read = () => page.evaluate(key => localStorage.getItem(key), key);
+    const read = () => page.evaluate(keys => JSON.stringify(keys.map(key => localStorage.getItem(key))), keys);
     for (const tab of [other, page]) {
       tab.setDefaultTimeout(4000);
       tab.on('pageerror', e => errors.push(e.message));
@@ -46,6 +46,16 @@ try {
     await page.mouse.up();
     assert.equal(await current(page), before);
     assert.equal(await read(), original);
+    if (theme === 'darkhand') {
+      await drag();
+      await page.setViewportSize({width:1750,height:860});
+      await settleLibrary(page);
+      await page.mouse.up();
+      assert.equal(await read(), original, 'Changing divider groups must cancel a pending drag');
+      await page.setViewportSize({width,height:860});
+      await settleLibrary(page);
+      assert.equal(await current(page), before);
+    }
     await drag();
     await page.mouse.up();
     const after = await current(page);

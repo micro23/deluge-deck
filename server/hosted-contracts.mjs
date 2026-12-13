@@ -9,7 +9,7 @@ export const UI_KEYS = [
   'download_location', 'time_added', 'completed_time', 'active_time',
   'seeding_time', 'num_files', 'message',
   'is_auto_managed', 'sequential_download', 'prioritize_first_last',
-  'max_download_speed', 'max_upload_speed', 'distributed_copies',
+  'max_download_speed', 'max_upload_speed', 'stop_at_ratio', 'stop_ratio', 'distributed_copies',
 ];
 
 export function normalizeTorrentFiles(payload) {

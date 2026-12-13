@@ -13,9 +13,18 @@ test('column preferences fit any pane, including stale oversized saved widths', 
 test('resizing a fitted column moves its divider while preserving other minimums', () => {
   const floors = [100, 60, 40];
   const widths = [180, 60, 60];
-  assert.deepEqual(resizeColumnWidths(widths, floors, 1, 95), [153.75, 95, 51.25]);
+  assert.deepEqual(resizeColumnWidths(widths, floors, 1, 75), [180, 75, 45]);
+  assert.deepEqual(resizeColumnWidths(widths, floors, 1, 95), [165, 95, 40]);
   assert.deepEqual(resizeColumnWidths(widths, floors, 1, 250), [100, 160, 40]);
   assert.deepEqual(resizeColumnWidths([300], [100], 0, 250), [300]);
+});
+
+test('a shared divider borrows adjacent space before moving earlier columns', () => {
+  const widths = [140, 108, 80, 110], floors = [110, 108, 58, 70];
+  assert.deepEqual(resizeColumnWidths(widths, floors, 0, 180), [180, 108, 58, 92]);
+  assert.deepEqual(resizeColumnWidths(widths, floors, 1, 148), [140, 148, 58, 92]);
+  assert.deepEqual(resizeColumnWidths(widths, floors, 3, 80), [140, 108, 110, 80]);
+  assert.deepEqual(resizeColumnWidths(widths, floors, 1, NaN), widths);
 });
 
 test('fitted columns still resize when the pane equals the sum of their ideal minimums', () => {
@@ -42,7 +51,8 @@ test('narrow saved columns yield to readable widths before distributing remainin
 });
 
 const defaults = ['name', 'state', 'size', 'progress', 'download', 'upload', 'eta', 'ratio', 'seeds', 'peers', 'seedingTime'];
-const all = [...defaults, 'tracker', 'queue', 'added', 'uploaded'];
+const legacy = [...defaults, 'tracker', 'queue', 'added', 'uploaded'];
+const all = [...defaults, 'uploaded', 'added', 'tracker', 'queue', 'downloadLimit', 'uploadLimit', 'ratioLimit', 'finished'];
 const preferred = Object.fromEntries(all.map(key => [key, key === 'name' ? 450 : 105]));
 
 test('narrow panes preserve reading order and align fields under a shared divider', () => {
@@ -74,13 +84,25 @@ test('every enabled field fits after resizing, reordering, or hiding columns', (
   }
 });
 
-test('all-column views balance narrow bands without stranding two fields on a third line', () => {
-  const layout = transferLayout(all, 510, preferred, {});
+test('fourteen metrics balance narrow bands without stranding two fields on a third line', () => {
+  const layout = transferLayout(legacy, 510, preferred, {});
   assert.equal(layout.bands, 3);
   assert.equal(layout.widths.length, 6);
   assert.equal(layout.resolvedColumnWidths.state, layout.resolvedColumnWidths.eta);
   assert.equal(layout.resolvedColumnWidths.state, layout.resolvedColumnWidths.tracker);
-  assert.ok(transferLayout(all, 570, preferred, {}).resolvedColumnWidths.ratio > 42);
+  assert.ok(transferLayout(legacy, 570, preferred, {}).resolvedColumnWidths.ratio > 42);
+});
+
+test('limits and completion share the same dividers as the rates above them', () => {
+  const layout = transferLayout(all, 510, preferred, {});
+  assert.equal(layout.bands, 3);
+  assert.equal(layout.widths.length, 7);
+  const saved = layout.resizeColumn(all.indexOf('uploadLimit'), layout.resolvedColumnWidths.download + 10);
+  assert.equal(saved.uploadLimit, saved.download);
+  assert.equal(saved.ratioLimit, saved.upload);
+  assert.equal(saved.finished, saved.eta);
+  assert.deepEqual(transferLayout(all, 510, preferred, saved).widths.map(Math.round),
+    all.slice(0, 7).map(key => Math.round(saved[key])));
 });
 
 test('the State divider protects Downloading between band transitions, even after a resize', () => {

@@ -1,3 +1,9 @@
+## 1.0.120 — responsive library updates from Torrent Deck 2.19.37
+
+- Wide and stacked layouts remember separate column widths. Drag a divider or use the arrow keys to resize the fields above and below it together. The nearest columns give up space first.
+- Add **Download limit**, **Upload limit**, **Max ratio** and **Finished** from the column chooser. Sort by any of them in the plugin and the standalone companion. Existing column selections stay in place.
+- Keep your place in large libraries when rows wrap. Keyboard navigation accounts for the full heading, and the heading scrolls away when a short pane leaves too little room to read a transfer.
+
 ## 1.0.119 — live library filters, safer batch actions and smoother updates
 
 - On phones, download and upload speeds line up across rows. A clock marks the time remaining so long estimates fit beside both speeds in portrait and landscape.

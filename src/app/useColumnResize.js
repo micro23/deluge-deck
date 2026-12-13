@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 // Only a completed drag changes the saved layout. Transient widths stay
 // inside this tab, so a cancelled gesture cannot rearrange another dashboard.
-export function useColumnResize(widths, setWidths) {
+export function useColumnResize(widths, setWidths, layoutKey) {
   const drag = useRef(null);
   const [preview, setPreview] = useState(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // The same handle can represent a different group after a reflow.
+    setPreview(null);
     const stop = () => {
       const active = drag.current;
       if (!active) return;
@@ -57,7 +59,7 @@ export function useColumnResize(widths, setWidths) {
       window.removeEventListener('blur', cancel);
       window.removeEventListener('keydown', cancel, true);
     };
-  }, [setWidths]);
+  }, [setWidths, layoutKey]);
 
   const startResize = (event, width, resize) => {
     if (event.button !== 0 || drag.current) return;
